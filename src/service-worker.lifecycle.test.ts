@@ -40,11 +40,28 @@ class FakeCache {
   }
 }
 
+const STATIC_TYPES: Record<string, string> = {
+  txt: "text/plain; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  xml: "application/xml",
+  png: "image/png",
+  svg: "image/svg+xml",
+  js: "text/javascript; charset=utf-8",
+};
+const defaultContentType = (url: string): string => {
+  const ext = /\.([a-z0-9]+)$/i.exec(new URL(url).pathname)?.[1] || "";
+  return STATIC_TYPES[ext.toLowerCase()] || "text/html; charset=utf-8";
+};
+
 const loadWorker = (opts: {
   manifest: Array<{ url: string; revision: string | null }>;
   // Which asset fetches succeed during install.
   fetchOk: (url: string) => boolean;
   seedCaches?: Record<string, string[]>;
+  // The Content-Type the network answers a URL with. Default: what the host
+  // really sends — static files by their extension, and HTML for every other
+  // path (vercel.json rewrites app routes to /index.html).
+  contentType?: (url: string) => string | null;
 }) => {
   const caches = new Map<string, FakeCache>();
   for (const [name, urls] of Object.entries(opts.seedCaches || {})) {
@@ -72,12 +89,24 @@ const loadWorker = (opts: {
       ORIGIN,
     ).href;
     if (!opts.fetchOk(url)) throw new Error("offline");
+    const type = (opts.contentType || defaultContentType)(url);
+    const headers = {
+      get: (name: string) =>
+        name.toLowerCase() === "content-type" ? type : null,
+    };
     return {
       ok: true,
       status: 200,
       type: "basic",
       body: url,
-      clone: () => ({ ok: true, status: 200, type: "basic", body: url }),
+      headers,
+      clone: () => ({
+        ok: true,
+        status: 200,
+        type: "basic",
+        body: url,
+        headers,
+      }),
     };
   });
   const scope = {
@@ -207,6 +236,93 @@ describe("service worker lifecycle", () => {
       await w.cacheStorage.open("bench-coach-precache-v1")
     ).match(INDEX);
     expect(repaired).toBeDefined();
+  });
+
+  // Typing a static file's address into the bar is a "navigation" too. The
+  // worker used to store ANY successful one as index.html, so opening
+  // /robots.txt once replaced the offline shell with a text file — and the
+  // next launch without signal showed that instead of the app.
+  it("never lets a navigation to a static file overwrite the offline shell", async () => {
+    const w = loadWorker(allOnline);
+    await w.run("install");
+    await w.run("activate");
+    const precache = await w.cacheStorage.open("bench-coach-precache-v1");
+    expect((await precache.match(INDEX))?.body).toBe(INDEX);
+
+    for (const path of [
+      "/robots.txt",
+      "/manifest.json",
+      "/sitemap.xml",
+      "/icon-512.png",
+      "/icon-source.svg",
+      "/service-worker.js",
+    ]) {
+      const res = (await w.run("fetch", {
+        request: { method: "GET", url: `${ORIGIN}${path}`, mode: "navigate" },
+      })) as { body: string };
+      // The file itself is still served…
+      expect(res.body).toBe(`${ORIGIN}${path}`);
+      // …but the shell is untouched.
+      expect((await precache.match(INDEX))?.body).toBe(INDEX);
+    }
+
+    // Offline afterwards: the app still opens.
+    const off = loadWorker({
+      ...allOnline,
+      fetchOk: () => false,
+      seedCaches: {
+        "bench-coach-precache-v1": [...precache.store.keys()],
+      },
+    });
+    const shell = (await off.run("fetch", {
+      request: { method: "GET", url: `${ORIGIN}/roster`, mode: "navigate" },
+    })) as { body: string };
+    expect(shell.body).toBe(INDEX);
+  });
+
+  it("refreshes the shell only from an HTML response, whatever the path looks like", async () => {
+    const stored = async (
+      url: string,
+      contentType: string | null,
+    ): Promise<string | undefined> => {
+      const w = loadWorker({
+        manifest: MANIFEST,
+        fetchOk: () => true,
+        contentType: () => contentType,
+      });
+      await w.run("fetch", {
+        request: { method: "GET", url, mode: "navigate" },
+      });
+      const cache = await w.cacheStorage.open("bench-coach-precache-v1");
+      return (await cache.match(INDEX))?.body;
+    };
+    // App routes answer HTML — with or without a charset, any letter case.
+    for (const type of [
+      "text/html",
+      "text/html; charset=utf-8",
+      "Text/HTML;charset=UTF-8",
+    ]) {
+      expect(await stored(`${ORIGIN}/schedule`, type)).toBe(
+        `${ORIGIN}/schedule`,
+      );
+    }
+    // A route with a dot in it is still an app route if it answers HTML.
+    expect(
+      await stored(`${ORIGIN}/roster/p-1.5`, "text/html; charset=utf-8"),
+    ).toBe(`${ORIGIN}/roster/p-1.5`);
+    // Anything else is not the shell — including a missing header, and types
+    // that merely start with or mention html.
+    for (const type of [
+      null,
+      "",
+      "text/plain",
+      "application/json",
+      "application/xhtml+xml",
+      "text/htmlx",
+      "application/octet-stream; note=text/html",
+    ]) {
+      expect(await stored(`${ORIGIN}/schedule`, type)).toBeUndefined();
+    }
   });
 
   it("never intercepts cross-origin, /api/ or non-GET requests", async () => {
