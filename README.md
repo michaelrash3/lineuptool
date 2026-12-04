@@ -58,7 +58,7 @@ The whole signed-in app is **coach-facing**, split into two roles — **head** a
 - **lucide-react** for iconography (see `src/icons.tsx`)
 - **jspdf** for PDF export (lineup cards, fee sheets, treasurer/roster/eval reports); **recharts** + custom SVG charts for analytics; **qrcode** for portal share links
 - **Vercel functions** (`api/`) — two small credential-free endpoints: a proxy for GameChanger's calendar feed, and the team's own calendar subscription feed
-- **vite-plugin-pwa** (`injectManifest`) — builds `src/service-worker.js` with a generated precache manifest; installable app shell (data still needs the network)
+- **vite-plugin-pwa** (`injectManifest`) — builds `src/service-worker.js` with a generated precache manifest; installable app shell that opens offline. Firestore's local cache (see `src/firebase.ts`) keeps the last-loaded team readable with no signal and queues edits until the connection returns; first sign-in and anything not yet loaded on the device still need the network
 - **Vitest** (jsdom) test runner; **@firebase/rules-unit-testing** for the Firestore rules suite (`firestore-tests/`)
 
 ## Quickstart
