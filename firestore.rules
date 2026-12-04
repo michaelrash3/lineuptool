@@ -13,8 +13,33 @@ service cloud.firestore {
         && request.auth.token.get('firebase', {}).get('sign_in_provider', '') != 'anonymous';
     }
 
+    // A list of bare yyyy-mm-dd dates, at most `max` of them. Rules cannot
+    // loop over a list, so the ELEMENTS are checked through the one thing that
+    // sees them all: join(). Joined with commas, n real dates are exactly
+    // 11n - 1 characters of "date,date,…" — the pattern proves every piece is
+    // a date and the length proves no single element is hiding several of
+    // them (one 900 KB string of comma-separated dates would pass the pattern
+    // alone). join() itself refuses a map or a nested list, which denies the
+    // write; a number or a bool stringifies and then fails the pattern.
+    function isoDateListOk(v, max) {
+      let joined = v.join(',');
+      return v is list
+        && v.size() <= max
+        && (v.size() == 0
+            || (joined.size() == v.size() * 11 - 1
+                && joined.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}(,[0-9]{4}-[0-9]{2}-[0-9]{2})*')));
+    }
+
+    // Per-user selector doc: which teams this coach belongs to and which one
+    // is active. The owner reads it; only a COACH account writes it, and only
+    // the one doc the app uses ('teams'). Before, any session — a parent's
+    // anonymous form session included — could park unlimited documents of
+    // any id and size under its own uid.
     match /artifacts/{appId}/users/{uid}/settings/{docId} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if isCoachAccount()
+                   && request.auth.uid == uid
+                   && docId == 'teams';
     }
 
     match /artifacts/{appId}/public/data/teams/{teamId} {
@@ -42,10 +67,17 @@ service cloud.firestore {
       // would break promoted co-heads. Always evaluated against resource.data
       // (the PRE-write roles), so a write can never grant itself the very
       // privilege it needs.
+      //
+      // A 'head' role only counts while its holder is still ON the team:
+      // leaving (leaveTeamCmd) takes a coach out of `members` but, in every
+      // client so far, leaves their coachRoles entry behind. The role is not
+      // membership — a departed co-head is nobody. (The owner is head whether
+      // or not `members` lists them; legacy teams don't always.)
       function isHeadCoach() {
         return isSignedIn() && (
           resource.data.ownerId == request.auth.uid ||
-          resource.data.get('coachRoles', {}).get(request.auth.uid, '') == 'head'
+          (request.auth.uid in membersList(resource.data)
+            && resource.data.get('coachRoles', {}).get(request.auth.uid, '') == 'head')
         );
       }
 
@@ -74,6 +106,11 @@ service cloud.firestore {
       function membersAppendOnly() {
         // Every existing member must still be present after the write.
         return nextMembers().toSet().hasAll(prevMembers().toSet());
+      }
+
+      function membersNotGrown() {
+        // Nobody is on the team after the write who wasn't before it.
+        return prevMembers().toSet().hasAll(nextMembers().toSet());
       }
 
       function prevCoachRoles() {
@@ -107,6 +144,33 @@ service cloud.firestore {
         // The only delta is the caller's own UID being removed (leave-team).
         return prevMembers().toSet().difference(nextMembers().toSet())
           .hasOnly([request.auth.uid]);
+      }
+
+      // A role may only be granted or changed for someone who is on the team
+      // once the write lands (or for the owner). Removed entries are not
+      // checked — taking a departed coach's role away is exactly what should
+      // work. Without this a head could park 'head' on a uid that isn't a
+      // member, waiting for the day it becomes one. Settings only lists
+      // members, so no client write trips it.
+      function coachRolesOnlyForMembers() {
+        return nextCoachRoles().diff(prevCoachRoles()).addedKeys()
+          .union(nextCoachRoles().diff(prevCoachRoles()).changedKeys())
+          .hasOnly(nextMembers().concat([request.resource.data.get('ownerId', '')]));
+      }
+
+      // Leaving the team may take the leaver's OWN role entry with it, and
+      // nothing else: the same write removes exactly the caller from
+      // `members`, and the only coachRoles change is the caller's key
+      // disappearing. Lets an assistant clean up after themselves instead of
+      // leaving a role behind for a uid that is no longer on the team.
+      function selfLeaveClearsOwnRole() {
+        return request.auth.uid in prevMembers()
+          && !(request.auth.uid in nextMembers())
+          && selfRemoveOnly()
+          && membersNotGrown()
+          && nextCoachRoles().diff(prevCoachRoles()).affectedKeys()
+               .hasOnly([request.auth.uid])
+          && !(request.auth.uid in nextCoachRoles());
       }
 
       function venmoLinkOk(v) {
@@ -165,6 +229,14 @@ service cloud.firestore {
       allow update: if isMember(resource.data)
                     && (ownerIdUnchanged() || isCurrentOwner() || isLegitimateAutoClaim())
                     && (membersAppendOnly() || isCurrentOwner() || selfRemoveOnly())
+                    // …and never GROWS on this path unless a head coach adds
+                    // someone. A coach gets onto a team by proving the join
+                    // code (the self-join rule below), which adds exactly
+                    // themselves; before this, any assistant could write
+                    // arbitrary uids into `members` and hand out the team.
+                    // No client adds a member here: the auto-claim write
+                    // re-sends the list unchanged.
+                    && (membersNotGrown() || isHeadCoach())
                     // finances is head-coach-only (docs/FINANCES-AUDIT.md
                     // finding 3.1). Reads cannot be field-gated on a single
                     // doc, so assistants can still READ finances — a
@@ -173,7 +245,22 @@ service cloud.firestore {
                     // Without this, any member could self-promote to 'head'
                     // with a plain coachRoles write and then sail through the
                     // finances gate above.
-                    && (untouched('coachRoles') || isHeadCoach())
+                    && (untouched('coachRoles')
+                        || (isHeadCoach() && coachRolesOnlyForMembers())
+                        || selfLeaveClearsOwnRole())
+                    // The join code is how a stranger becomes a coach on this
+                    // team, so rotating it (or setting one) is a head coach's
+                    // act — it lives in Settings, which assistants never see.
+                    // An assistant who could rotate it could also swap in a
+                    // code they had already handed out.
+                    && (untouched('joinCode') || isHeadCoach())
+                    // Same for the two switches behind the parent forms:
+                    // tryoutsOpen is the gate on public tryout signups, and
+                    // tryoutShareId is the link every form hangs off (and the
+                    // gate on the other three). The controls are head-only in
+                    // the app (TryoutControlsPanel, Settings); now here too.
+                    && (untouched('tryoutsOpen') || isHeadCoach())
+                    && (untouched('tryoutShareId') || isHeadCoach())
                     // The Venmo link lands in offer letters families pay
                     // from: only a head may change it, and only to a real
                     // https Venmo address (or clear it). Checked only when it
@@ -260,7 +347,23 @@ service cloud.firestore {
       allow delete: if isCurrentOwner() && retiredFeedGone();
 
       // Team bootstrap: signed-in creator can create a new team doc when
-      // ownerId is set to their UID. A new doc can never be born with a
+      // ownerId is set to their UID — at an id that has never been a team.
+      //
+      // Every rule below (and every sibling collection) decides who is on a
+      // team by reading teams/{teamId}. Firestore has no cascading delete, so
+      // a deleted team can leave documents behind under its id — eval rounds,
+      // a family's signup the sweep missed, its form link. If the id could be
+      // created again, whoever created it would be "owner" of all of that:
+      // a parent who learned the team id from a form link only needs a Google
+      // sign-in. Two markers close it:
+      //   - deletedTeams/{teamId}, the tombstone the owner's delete writes in
+      //     the same commit (see that match block), and
+      //   - teamPublic/{teamId}, the public mirror. Only a member can write
+      //     one, so a mirror with no team doc is a team that was deleted —
+      //     which covers every team deleted before tombstones existed, or by
+      //     a cached client that doesn't write one. No brand-new id has a
+      //     mirror: the app publishes it after the team doc exists.
+      // A new doc can also never be born with a
       // dropped legacy field — evaluationEvents, tryoutSignups,
       // interestSignups, playerInfoSubmissions, availabilitySubmissions (see
       // the update-rule ratchets) — combined, each field can only ever
@@ -269,6 +372,8 @@ service cloud.firestore {
       // merges onto an existing doc and strips them too (backupSanitizer).
       allow create: if isCoachAccount()
                     && request.resource.data.ownerId == request.auth.uid
+                    && !exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/deletedTeams/$(teamId))
+                    && !exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/teamPublic/$(teamId))
                     && !('evaluationEvents' in request.resource.data)
                     && !('tryoutSignups' in request.resource.data)
                     && !('interestSignups' in request.resource.data)
@@ -345,12 +450,27 @@ service cloud.firestore {
         );
       }
       // Head coach = owner OR a member promoted to 'head' via coachRoles,
-      // matching isHeadCoach() on the team doc.
+      // matching isHeadCoach() on the team doc — including that the role only
+      // counts while its holder is still in `members`. A co-head who left
+      // keeps a coachRoles entry (no client removes it on leave); without the
+      // membership half they also kept every evaluation round on the team.
       function isTeamHead() {
         return isSignedIn() && (
           teamDoc().ownerId == request.auth.uid ||
-          teamDoc().get('coachRoles', {}).get(request.auth.uid, '') == 'head'
+          (request.auth.uid in teamDoc().get('members', [])
+            && teamDoc().get('coachRoles', {}).get(request.auth.uid, '') == 'head')
         );
+      }
+
+      // The parent-form link a public submission came in through, when the
+      // form says (`viaSlug`). Optional for now — no portal build sends it
+      // yet — but when present it must be the team's CURRENT link, so a
+      // portal that starts sending it is already held to it. Phase 2 makes it
+      // required: docs/firebase-rules-rollout.md section 12.
+      function viaSlugOk() {
+        return !('viaSlug' in request.resource.data)
+          || (request.resource.data.viaSlug is string
+              && request.resource.data.viaSlug == teamDoc().get('tryoutShareId', null));
       }
 
       // A PUBLIC writer may only create at a Firestore auto-id (20 chars),
@@ -435,9 +555,12 @@ service cloud.firestore {
       // field-scope) has been dropped; the ratchet in the base update rule
       // above keeps it from ever coming back.
       match /evalRounds/{roundId} {
-        // The signed-in caller authored this existing round.
+        // The caller authored this existing round AND is still on the team.
+        // Authorship alone is not access: a coach who left, or was removed,
+        // must not keep reading and rewriting the rounds they wrote — those
+        // are the team's evaluations of its players, not the coach's.
         function isOwnRound() {
-          return isSignedIn() && resource.data.evaluatorId == request.auth.uid;
+          return isTeamMember() && resource.data.evaluatorId == request.auth.uid;
         }
 
         // Head reads every round; an assistant reads only their own. This also
@@ -476,7 +599,8 @@ service cloud.firestore {
             'email', 'phone', 'currentTeam', 'number', 'bats', 'throws',
             'primaryPosition', 'secondaryPosition', 'comfortablePositions',
             'canPitch', 'canCatch', 'isCatcher', 'tryoutDate', 'notes',
-            'status'
+            'status',
+            'viaSlug'
           ]);
         }
         allow read: if isTeamMember();
@@ -489,6 +613,7 @@ service cloud.firestore {
                           && publicSignupIdOk(signupId)
                           && portalKeysOnly()
                           && signupCapsOk()
+                          && viaSlugOk()
                           // A public writer may only ever mint a NEW signup.
                           // Coach curation (offered/accepted/declined) drives
                           // roster projection and the advance-season deposit
@@ -506,7 +631,8 @@ service cloud.firestore {
             'id', 'submittedAt', 'firstName', 'lastName', 'dob', 'parentName',
             'email', 'phone', 'currentTeam', 'number', 'bats', 'throws',
             'primaryPosition', 'secondaryPosition', 'comfortablePositions',
-            'canPitch', 'canCatch', 'isCatcher', 'tryoutDate', 'notes'
+            'canPitch', 'canCatch', 'isCatcher', 'tryoutDate', 'notes',
+            'viaSlug'
           ]);
         }
         allow read: if isTeamMember();
@@ -517,7 +643,8 @@ service cloud.firestore {
                           && teamDoc().tryoutShareId != null
                           && publicSignupIdOk(leadId)
                           && portalKeysOnly()
-                          && signupCapsOk());
+                          && signupCapsOk()
+                          && viaSlugOk());
         allow update, delete: if isTeamMember();
       }
 
@@ -539,7 +666,8 @@ service cloud.firestore {
             'id', 'submittedAt', 'firstName', 'lastName', 'dob', 'number',
             'hatSize', 'shirtSize', 'pantsSize', 'height', 'weight',
             'school', 'grade', 'parentName', 'email', 'phone',
-            'parent2Name', 'parent2Phone', 'parent2Email', 'notes'
+            'parent2Name', 'parent2Phone', 'parent2Email', 'notes',
+            'viaSlug'
           ]);
         }
         // Mirrors the PlayerInfoPortal clamps (SIGNUP_LIMITS) with headroom,
@@ -575,7 +703,8 @@ service cloud.firestore {
                           && teamDoc().tryoutShareId != null
                           && publicSignupIdOk(subId)
                           && portalKeysOnly()
-                          && playerInfoCapsOk());
+                          && playerInfoCapsOk()
+                          && viaSlugOk());
         allow update, delete: if isTeamMember();
       }
 
@@ -609,15 +738,26 @@ service cloud.firestore {
         function portalKeysOnly() {
           return request.resource.data.keys().hasOnly([
             'id', 'submittedAt', 'firstName', 'lastName', 'dob',
-            'parentName', 'email', 'phone', 'dates', 'blocks'
+            'parentName', 'email', 'phone', 'dates', 'blocks',
+            'viaSlug'
           ]);
         }
-        // dates/blocks are lists rules can only bound in LENGTH (no
-        // per-element checks without a fixed value set). The portal caps both
-        // at 366; 400 leaves headroom. Accepted residual: a hostile element
-        // can be oversized, but it now bloats only its own per-entry doc
-        // (bounded by Firestore's 1 MiB per-doc cap) — never the shared team
-        // doc the array lanes used to grow.
+        // `dates` is what the coach's Availability tab renders and folds into
+        // the roster, so every element must be a bare yyyy-mm-dd date
+        // (isoDateListOk — a map in there used to crash the tab, and one
+        // element could be a 900 KB string). The portal caps the list at 366;
+        // 400 leaves headroom.
+        //
+        // `blocks` is the same days with an optional time window and reason:
+        // one MAP per date, in the same order (AvailabilityPortal builds both
+        // from one sorted list). Rules cannot look inside a list of maps —
+        // no loop, and join() refuses maps — so what is enforced is the
+        // count: never more blocks than dates. Accepted residual: a hostile
+        // block can still be oversized or the wrong shape, bounded by
+        // Firestore's 1 MiB per-doc cap, so the coach app must read blocks
+        // defensively. The real fix needs the portal to send them in a form
+        // rules can check; that is phase 2 in docs/firebase-rules-rollout.md
+        // section 13.
         function availabilityCapsOk() {
           return signupStrOk('id', 60)
             && signupStrOk('submittedAt', 40)
@@ -628,11 +768,11 @@ service cloud.firestore {
             && signupStrOk('email', 254)
             && signupStrOk('phone', 40)
             && (!('dates' in request.resource.data)
-                || (request.resource.data.dates is list
-                    && request.resource.data.dates.size() <= 400))
+                || isoDateListOk(request.resource.data.dates, 400))
             && (!('blocks' in request.resource.data)
                 || (request.resource.data.blocks is list
-                    && request.resource.data.blocks.size() <= 400));
+                    && request.resource.data.blocks.size()
+                         <= request.resource.data.get('dates', []).size()));
         }
         allow read: if isTeamMember();
         allow create: if isTeamMember()
@@ -640,9 +780,38 @@ service cloud.firestore {
                           && teamDoc().tryoutShareId != null
                           && publicSignupIdOk(subId)
                           && portalKeysOnly()
-                          && availabilityCapsOk());
+                          && availabilityCapsOk()
+                          && viaSlugOk());
         allow update, delete: if isTeamMember();
       }
+    }
+
+    // Tombstones for deleted teams: { deletedAt, deletedBy }, keyed by the
+    // team id. The owner's delete (deleteTeamCmd) writes one in the SAME
+    // commit that deletes the team doc, and the team create rule above
+    // refuses any id that has one — so a deleted team's id can never be
+    // claimed by someone else, along with whatever documents outlived it.
+    //
+    // Create-only, and only as part of the delete itself: the caller must own
+    // the team as it stands BEFORE the commit (get) and the team doc must be
+    // gone AFTER it (existsAfter). So a tombstone always means "this team was
+    // deleted by its owner" — nobody can plant one on a live team, or on an
+    // id they never owned. Never updated, never deleted, never listed, and
+    // not readable: no client needs to look one up, only the create rule
+    // does, and a readable collection would confirm which ids were teams.
+    //
+    // The team delete rule deliberately does NOT require a tombstone: a
+    // cached client that predates them must still be able to delete (its
+    // team stays protected by the mirror check on create).
+    match /artifacts/{appId}/public/data/deletedTeams/{teamId} {
+      allow create: if isCoachAccount()
+        && get(/databases/$(database)/documents/artifacts/$(appId)/public/data/teams/$(teamId)).data.ownerId == request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/artifacts/$(appId)/public/data/teams/$(teamId))
+        && request.resource.data.keys().hasOnly(['deletedAt', 'deletedBy'])
+        && request.resource.data.keys().hasAll(['deletedAt', 'deletedBy'])
+        && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.deletedAt is string
+        && request.resource.data.deletedAt.size() <= 40;
     }
 
     // Sanitized public mirror of a team, maintained by the coach client
@@ -689,6 +858,14 @@ service cloud.firestore {
               || (linkTeam(teamId).members != null
                   && request.auth.uid in linkTeam(teamId).members));
       }
+      // Owner, or a coachRoles 'head' who is still in `members` — the same
+      // test as isHeadCoach() on the team doc.
+      function isLinkTeamHead(teamId) {
+        return request.auth != null
+          && (linkTeam(teamId).ownerId == request.auth.uid
+              || (request.auth.uid in linkTeam(teamId).get('members', [])
+                  && linkTeam(teamId).get('coachRoles', {}).get(request.auth.uid, '') == 'head'));
+      }
       // Any signed-in session (a parent's anonymous one included) may look up
       // ONE link by its slug — `get`, never `list`.
       allow get: if request.auth != null;
@@ -700,8 +877,24 @@ service cloud.firestore {
         && request.resource.data.teamId is string
         && isLinkTeamMember(request.resource.data.teamId)
         && linkTeamAfter(request.resource.data.teamId).tryoutShareId == slug;
-      // A rotated-out link is cleaned up by a member of its team.
-      allow delete: if isCoachAccount() && isLinkTeamMember(resource.data.teamId);
+      // A rotated-out link is cleaned up by a member of its team. The LIVE
+      // link — the one that still is the team's share id — only by a head
+      // coach: deleting it takes every parent form on the team down ("Link
+      // not found"), which is the same call as rotating the link. The app
+      // only ever deletes a link from the head's rotate (useTryoutFlows) and
+      // the owner's team delete; the rotate may reach here before or after
+      // its team-doc write, and a head passes either way.
+      //
+      // Deleting a link that isn't there is allowed (it changes nothing):
+      // the owner's team delete removes the team's link, schedule, invite
+      // and feed in one commit without first reading which of them exist,
+      // and one refused no-op would fail the whole commit. It tells a caller
+      // nothing `get` doesn't already. Same on the three blocks below.
+      allow delete: if isCoachAccount()
+        && (resource == null
+            || (isLinkTeamMember(resource.data.teamId)
+                && (linkTeam(resource.data.teamId).get('tryoutShareId', null) != slug
+                    || isLinkTeamHead(resource.data.teamId))));
     }
 
     // Game and practice DAYS for the parent availability form, keyed by the
@@ -736,15 +929,18 @@ service cloud.firestore {
       allow create, update: if isCoachAccount()
         && request.resource.data.keys().hasOnly(['teamId', 'gameDays', 'practiceDays', 'updatedAt'])
         && request.resource.data.teamId is string
-        && request.resource.data.gameDays is list
-        && request.resource.data.gameDays.size() <= 150
-        && request.resource.data.practiceDays is list
-        && request.resource.data.practiceDays.size() <= 150
+        // Bare dates and nothing else (buildPortalSchedule publishes only
+        // valid yyyy-mm-dd strings): a parent's browser reads this doc, so
+        // an element can't be a map or a megabyte of text.
+        && isoDateListOk(request.resource.data.gameDays, 150)
+        && isoDateListOk(request.resource.data.practiceDays, 150)
         && isSchedTeamMember(request.resource.data.teamId)
         && schedTeam(request.resource.data.teamId).tryoutShareId == slug
         && linkIsTeams(request.resource.data.teamId)
         && (resource == null || resource.data.teamId == request.resource.data.teamId);
-      allow delete: if isCoachAccount() && isSchedTeamMember(resource.data.teamId);
+      // (A missing doc: see the portalLinks delete above.)
+      allow delete: if isCoachAccount()
+        && (resource == null || isSchedTeamMember(resource.data.teamId));
     }
 
     // The team schedule as a calendar SUBSCRIPTION: { teamId, ics, updatedAt },
@@ -786,7 +982,9 @@ service cloud.firestore {
         && feedTeam(request.resource.data.teamId).get('calendarFeedToken', null) is string
         && feedId == request.resource.data.teamId + '.'
                      + feedTeam(request.resource.data.teamId).calendarFeedToken;
-      allow delete: if isCoachAccount() && isFeedTeamMember(resource.data.teamId);
+      // (A missing doc: see the portalLinks delete above.)
+      allow delete: if isCoachAccount()
+        && (resource == null || isFeedTeamMember(resource.data.teamId));
     }
 
     // Sanitized invite lookup, keyed by join code. Replaces the old "read the
@@ -827,7 +1025,9 @@ service cloud.firestore {
         && request.resource.data.teamId == resource.data.teamId
         && isMemberOfTeam(resource.data.teamId);
       // Code rotation deletes the stale invite; limited to a team member.
-      allow delete: if isCoachAccount() && isMemberOfTeam(resource.data.teamId);
+      // (A missing doc: see the portalLinks delete above.)
+      allow delete: if isCoachAccount()
+        && (resource == null || isMemberOfTeam(resource.data.teamId));
     }
   }
 }

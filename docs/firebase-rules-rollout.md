@@ -14,11 +14,18 @@ This guide makes `firestore.rules` reproducible from the repo and safe to roll o
 
 ## Auto-deploy via GitHub Actions (default path)
 
-`.github/workflows/deploy-firestore-rules.yml` runs on every push to `main` whose diff touches `firestore.rules`, `firebase.json`, or the workflow itself. The job:
+`.github/workflows/deploy-firestore-rules.yml` runs on every push to `main` whose diff touches `firestore.rules`, `firebase.json`, or the workflow itself, and after every run of the auto-merge workflow (auto-merged PRs don't produce a push event other workflows can see). The job:
 
 1. Boots the Firestore emulator with a fake project id and parses `firestore.rules` — fails fast if the rules don't compile.
 2. Authenticates to Google Cloud using the `FIREBASE_SERVICE_ACCOUNT_JSON` repo secret.
 3. Runs `firebase deploy --only firestore:rules --project lineupgenerator-79159`.
+
+**How it decides whether to deploy.** A push or a manual run always deploys. A run triggered by auto-merge finds the commit on `main` that last changed `firestore.rules` or `firebase.json` and deploys unless that commit already has a _deployed-marker_ — an Actions cache entry (`firestore-rules-deployed-<commit>`) that a successful deploy saves as its last step. It does **not** look at whether main's newest commit touched the rules: one auto-merge sweep can squash-merge several PRs, and the old "last commit only" check silently skipped a rules change that wasn't on top. Two things follow:
+
+- A deploy that fails is retried by itself: the marker is only saved after a successful deploy, and auto-merge runs at least every 15 minutes. (A red **Deploy Firestore Rules** run still means the rules on `main` are not live yet — look at it.)
+- A marker can go missing (GitHub drops cache entries unused for a week). That costs one repeat deploy of the same file, nothing else. A revert is a new commit, so going back to an earlier rules file deploys too.
+
+Deploys are serialized (one at a time, never cancelled mid-deploy), so two runs can't publish in the wrong order. The decision and its wiring are tested by `workflow-tests/deployFirestoreRules.test.ts`, which runs the workflow's real shell steps against a throwaway git repository (`npm run test:workflows`).
 
 GitHub Actions is free for this kind of usage (the public-repo allowance covers it many times over) and `firestore:rules` deploys are free on the Firebase Spark plan, so the workflow has no marginal cost.
 
@@ -46,7 +53,7 @@ After that the workflow runs automatically on the next push to `main` that chang
 
 ### Triggering the workflow manually
 
-Open `https://github.com/michaelrash3/lineuptool/actions/workflows/deploy-firestore-rules.yml` → **Run workflow** → pick `main` → **Run workflow**. Useful for one-off republishes after editing rules in the Firebase Console by mistake.
+Open `https://github.com/michaelrash3/lineuptool/actions/workflows/deploy-firestore-rules.yml` → **Run workflow** → pick `main` → **Run workflow**. Useful for one-off republishes after editing rules in the Firebase Console by mistake. A manual run always deploys, marker or not. (If it shows as _cancelled_ because another run was queued behind it, run it again.)
 
 ### Watching a deploy
 
@@ -98,7 +105,12 @@ exit) and player-info/availability (Phase 1b exit) — where a cached portal
 client's `arrayUnion` append is denied even while tryouts are open / a share
 link stands, public mirror read/write access, and the Phase 1 + 1b portal
 subcollections (member-only read/list/update/delete; public create gated on
-the parent team's tryout state with a payload allowlist + size caps).
+the parent team's tryout state with a payload allowlist + size caps), and the
+security-review follow-ups in sections 12–16 below: the optional `viaSlug`
+link proof, element-checked date lists, deleted-team tombstones (including the
+exact delete batch), coaches who left, the head-only team fields, and the
+coach-only settings doc. Each of those pairs the exploit (denied) with what a
+cached client from before the change still sends (allowed).
 
 ## Local emulator test loop
 
@@ -122,7 +134,7 @@ Expected: full team read/write works.
 
 ### 2) Assistant coach (member)
 
-Expected: read/write allowed on team doc, but only app-allowed actions should be visible in UI.
+Expected: read/write allowed on team doc, but only app-allowed actions should be visible in UI. The head-only controls are enforced by the rules too — see section 15 for the list.
 
 - Join via invite or team code.
 - Confirm read access and assistant workflows succeed.
@@ -386,6 +398,273 @@ rollback, the head coach uses **Turn off link** on the Schedule tab.
 **A stale client.** A tab still running a build that deletes the team doc on
 its own will be refused when the team has a published feed ("Delete failed");
 reloading picks up the build that deletes both together.
+
+### 12) The form link as a secret (`viaSlug`) — two-phase
+
+**The problem.** A parent-form link is `/…-portal/<tryoutShareId>`, and the
+rules gate public submissions on the team _having_ a link
+(`tryoutShareId != null`) or on `tryoutsOpen` — never on the caller _knowing_
+it. Meanwhile `buildPublicMirror` publishes `tryoutShareId` in
+`teamPublic/{teamId}`, which anyone holding the team id can fetch. So the link
+is not a secret, and rotating it revokes nothing: a holder of the old link
+still knows the team id, reads the new share id off the mirror, and can submit
+either way.
+
+A real fix needs the forms to **send** the link they were opened with and the
+mirror to **stop publishing** it. Both are client changes that have to be live
+before the rules can insist, so this is two phases.
+
+**Shipped now (rules, backward compatible).** All four public create lanes
+(`tryoutSignups`, `interestSignups`, `playerInfoSubmissions`,
+`availabilitySubmissions`) accept one more optional field, `viaSlug`. When it
+is present it must be a string equal to the team's CURRENT `tryoutShareId`;
+when it is absent the write is judged exactly as before. No portal build
+sends it yet, so nothing changes for families today.
+
+- As a parent's anonymous session, submit each form with
+  `viaSlug: <the team's share id>` — succeeds; with any other value, an empty
+  string, `null` or a non-string — denied.
+- Rotate the link as a head coach, then submit with the OLD value — denied;
+  with the new one — succeeds.
+- Submit without `viaSlug` — still succeeds (phase 1 has not shipped).
+
+**Phase 1 (client; ship any time AFTER these rules are live).** Sending
+`viaSlug` against rules that predate it is denied by the field allowlist, so
+it must not ride in the same deploy as the rules above.
+
+1. Every portal adds `viaSlug: <the slug from its URL>` to the document it
+   creates (`TryoutsPortal`, the interest form, `PlayerInfoPortal`,
+   `AvailabilityPortal`). The coach app must tolerate the extra field on the
+   entries it reads (it can also show which link a submission came through).
+2. `resolvePortalTeam` (`src/utils/portalLinks.ts`) stops comparing the
+   mirror's `tryoutShareId` with the slug. The owned link doc
+   `portalLinks/{slug}` is already the lookup; what the comparison adds is
+   "a rotated-out link stays dead", and that moves to the link doc itself:
+   `generateTryoutShareId` deletes the old link doc in the **same batch** as
+   the team-doc write that changes the share id, instead of a best-effort
+   delete afterwards. (Only a head coach can delete a live link — section 15.)
+   A rotated link whose doc somehow survives fails at submit instead: the
+   rules reject its `viaSlug`.
+3. Let it soak. The portals are served network-first, so a parent gets the
+   new build on their next visit; a form left open in a tab is the long tail.
+   One release is the precedent (the array lanes in section 9).
+
+**Phase 2 (rules + client, after the soak).**
+
+1. `viaSlugOk()` in `firestore.rules` drops its "absent is fine" branch: every
+   public create must carry `viaSlug == teamDoc().tryoutShareId`. That also
+   subsumes the `tryoutShareId != null` gates. A stale portal tab then fails
+   loudly with its retry-or-contact-the-coach message.
+2. `buildPublicMirror` (`src/utils/tryouts.ts`) stops publishing
+   `tryoutShareId`. The mirror is written with `merge: true`, so dropping the
+   key from the projection is not enough: write `tryoutShareId: deleteField()`
+   once, or stale mirrors keep the value forever.
+3. Optionally require the old link doc to be gone when the share id changes
+   (the `retiredFeedGone` pattern: `!existsAfter(portalLinks/<old id>)`), so no
+   client can rotate without revoking.
+
+After phase 2 a team id alone lets nobody submit, and rotating the link
+actually cuts off whoever held the old one. Until then, treat the link as an
+address, not a password.
+
+### 13) Availability form: every date is a date
+
+Expected: a public availability submission's `dates` is a list of bare
+`yyyy-mm-dd` strings (at most 400), and `blocks` is a list no longer than
+`dates`. Before, both were bounded only in length: `dates: [{ x: 1 }]` crashed
+the head coach's Availability tab, and one element could be a 900 KB string.
+
+Rules cannot loop over a list, so `isoDateListOk()` checks the elements through
+`join(',')`: the joined string must match `date(,date)*` **and** be exactly
+`11 × n − 1` characters long, which rules out one element hiding many. A map
+inside the list makes `join()` fail, which denies the write. The same check now
+covers `portalSchedules` (`gameDays` / `practiceDays`), the coach-published doc
+a parent's browser reads.
+
+- As a parent's anonymous session, submit `dates: [{ x: 1 }]`, a 900 KB
+  string, `"2026-8-1"`, a number, or many dates joined into one element —
+  each denied.
+- Submit more `blocks` than `dates`, or `blocks` with no `dates` — denied.
+- Submit what the form really sends — one day; 366 days, each with a time
+  window and a 140-character reason — succeeds. Absent or empty lists succeed.
+- As a coach on the team, create a submission in any shape (the backfill
+  copies legacy entries verbatim) — succeeds.
+- The other three forms take no list a parent controls except
+  `comfortablePositions`, which is pinned to the two declared positions; a map
+  or an oversized string there, or a list/map in any text field, is denied.
+
+**Accepted residual: the contents of `blocks`.** Each block is a map
+(`{ date, startTime?, endTime?, reason? }`), and rules can neither loop over a
+list of maps nor `join()` one. What is enforced is the count. A hostile block
+can still be the wrong shape or oversized (bounded by Firestore's 1 MiB
+document limit), so **the coach app must read `blocks` defensively** — treat
+anything that isn't a string where a string is expected as absent, never
+render a block field straight into the page.
+
+**Phase 2 (rules, then client, then rules again).** Send the details in a form rules _can_
+check: a list of strings, one per date that has details, e.g.
+`blockNotes: ["2026-08-01|09:00|17:30|camp"]`, with the reason stripped of
+newlines. Joined with `\n` that is one regex
+(`date\|HH:MM?\|HH:MM?\|[^\n]{0,140}` per line), which bounds every line; the
+list length is capped as today. Unlike `dates` the lines vary in length, so an
+element can smuggle a newline — but all that buys is two well-formed notes in
+one element, and the reader splits each element on newlines. Order: (1) these rules add `blockNotes`
+to the allowlist with that check, (2) the portal sends `blockNotes` alongside
+`blocks` and the coach app prefers it, (3) one release later the rules drop
+`blocks` from the public allowlist.
+
+### 14) A deleted team's id can't be claimed (`deletedTeams`)
+
+Expected: once a team is deleted, nobody can create a team at its id again.
+Every rule decides who is on a team by reading `teams/{teamId}`, and Firestore
+does not cascade deletes — so whoever re-created a deleted team's id became
+"owner" of whatever outlived it (eval rounds, any signup the sweep missed, its
+form link and mirror). A parent who learned the team id from a form link only
+needed a Google sign-in.
+
+Two markers close it, both checked by the team **create** rule:
+
+- **`deletedTeams/{teamId}`** — a tombstone `{ deletedAt, deletedBy }` that
+  `deleteTeamCmd` writes in the same batch that deletes the team doc. It can
+  only be created by the team's owner, only in a commit that also deletes the
+  team doc, and only with exactly those two fields. It is never updated,
+  deleted, listed or read.
+- **`teamPublic/{teamId}`** — the public mirror. Only a member can write one,
+  so a mirror with no team doc behind it marks a deleted team. This covers
+  every team deleted before tombstones existed, and any team deleted by a
+  cached client that doesn't write one.
+
+The team **delete** rule deliberately does not require the tombstone: a cached
+client must still be able to delete.
+
+- As the owner, commit the delete batch — the team doc, the tombstone, and
+  deletes of the mirror, invite, form link, form schedule and calendar feed —
+  succeeds, whether or not the link, schedule and feed docs exist. (Deleting a
+  missing doc in those four collections is an allowed no-op for a coach
+  account; without that one never-created doc sank the whole batch. That was
+  already a live bug: a team with a calendar link but no published feed could
+  not be deleted.)
+- As anyone — a stranger, or the old owner — create a team at the deleted id
+  — denied. Read or list the eval rounds left under it — denied.
+- Delete the team doc alone, the way a cached client does, then try to
+  re-create the id — denied (its mirror still stands, and nobody can delete
+  an orphaned mirror).
+- Create a team at a brand-new id — succeeds.
+- Write a tombstone without deleting the team, as a co-head or assistant, for
+  an id that was never a team, with extra fields, or naming someone else —
+  each denied.
+
+**Deploy order.** Rules first. The new delete batch against rules that predate
+`deletedTeams` is refused whole ("Delete failed") — it fails closed, and works
+as soon as the rules land. A cached client against the new rules is unaffected.
+
+**What this does not do.** It does not delete anything. Documents a past
+delete left behind are still there, unreachable by any client; purging them
+needs the Admin SDK (a one-off script, like the portal-link backfill). And a
+team deleted by a cached client whose mirror was also removed by hand has no
+marker at all.
+
+### 15) Coaches who left, and what only a head coach may change
+
+**Leaving ends access.** A `coachRoles` entry of `head` only counts while its
+holder is still in `members` (the owner is head regardless). Leaving the team
+has always removed the uid from `members` and left the role entry behind, and
+the evaluation-round rules used to check the role, or authorship, without
+checking membership — so a co-head who left kept every round, and any coach
+who left kept the rounds they wrote.
+
+- As a co-head, leave the way every build so far does
+  (`members: arrayRemove(self)`) — then read, list, update or delete any eval
+  round, including your own — each denied.
+- As an assistant who left or was removed, read or rewrite your own rounds —
+  denied; the head still manages them.
+- As a coach still on the team — everything works as before. An owner missing
+  from a legacy team's `members` list is still head.
+- As a leaving coach, remove yourself **and your own role entry** in one write
+  (`members: arrayRemove(self)` + `coachRoles.<self>: deleteField()`) —
+  succeeds. Touching anyone else's entry in that write, rewriting your own
+  instead of removing it, or removing it without leaving — denied.
+- As a head coach, set a role for a uid that is not on the team — denied;
+  change a member's role, or clear a departed coach's leftover entry —
+  succeeds.
+
+Client note: the leave-with-cleanup write is only accepted by these rules. A
+client that sends it should fall back to the plain `members` removal on
+`permission-denied`, so leaving still works in the minutes between the app and
+the rules deploying.
+
+**Head-only fields on the team doc.** Besides `finances`, `coachRoles`,
+`coachVenmoLink`, `letterTemplates` and `calendarFeedToken`, a change to any
+of these now needs a head coach:
+
+| Field                      | Why                                                                                      |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `members` (adding anyone)  | Assistants could add arbitrary uids. The join code is the one way in for a non-head.     |
+| `joinCode`                 | It is how a stranger becomes a coach; rotating it lives in Settings.                     |
+| `tryoutsOpen`              | The gate on public tryout signups.                                                       |
+| `tryoutShareId`            | The parent-form link, and the gate on the other three forms.                             |
+| the live `portalLinks` doc | Deleting it takes every parent form down. A rotated-out link any coach may still delete. |
+
+Each is checked only when the value **changes**, so an assistant's save that
+re-sends one unchanged still passes, and each matches a control the app has
+only ever shown to head coaches (Settings, the Tryouts tab's setup panel).
+
+- As an assistant, add a uid to `members`, rotate or clear `joinCode`, flip
+  `tryoutsOpen`, change `tryoutShareId`, or delete the team's current link doc
+  — each denied, alone or bundled with an allowed field.
+- As the owner or a co-head — each succeeds.
+- Join with the code as a new coach — still adds exactly yourself.
+- As the sole member of a legacy unclaimed team — claim it (succeeds), then
+  use the head-only controls (succeeds). Until the claim lands the rules don't
+  see a head; the app claims on load (same accepted edge as section 8).
+
+**Left open on purpose** — an assistant's open app really does these, so they
+stay member-level: republishing the public mirror (`teamPublic`), the calendar
+feed body (`calendarFeeds`, under the head's current token only), the
+availability-form schedule days (`portalSchedules`, now date-checked), the
+invite lookup refresh (`teamInvites`), creating the link doc for the team's
+current share id, and deleting an invite, schedule or feed doc. The first four
+are republished by effects in `TeamProvider` / `useCalendarFeed` from whichever
+coach has the app open; tightening them means moving those effects behind a
+head check first.
+
+### 16) User settings docs, and what still needs configuration
+
+Expected: `users/{uid}/settings/{docId}` is readable by its uid, and writable
+only by a **coach account** and only at the one doc the app uses, `teams`.
+Before, any session — a parent's anonymous form session included — could write
+unlimited documents of any id and size under its own uid.
+
+- As a parent's anonymous session, write under your own uid (any doc id) —
+  denied. Read your own doc — allowed.
+- As a coach account, write `settings/anything-else` — denied; create, merge
+  into, read and delete `settings/teams` — succeeds.
+
+**Recommended follow-ups (not rules changes — they need console or product
+decisions).**
+
+- **App Check.** The public forms are open by design, so a determined script
+  can still create many small, valid submissions, sign in anonymously without
+  limit, or write `settings/teams` under many `{appId}` namespaces. Rules
+  bound each document; only App Check (reCAPTCHA Enterprise / Play Integrity,
+  enabled in the Firebase Console and enforced for Firestore) bounds _who is
+  calling_. Roll it out in monitor mode first: a cached client without the
+  App Check SDK is rejected once enforcement is on.
+- **Join codes.** A code is 6 characters from a 32-symbol alphabet and never
+  expires. `teamInvites` is get-only, so codes can't be listed, but they can
+  be guessed at whatever rate Firestore allows. Longer codes (10+), an
+  `expiresAt` the self-join rule checks, and rotating the code after each
+  successful join would each help; all three need client changes first.
+- **Enforcing the CSP.** `vercel.json` now sends the full policy as
+  `Content-Security-Policy-Report-Only`. It has no `report-uri`, so violations
+  only show in the browser console (as `[Report Only]` lines). Before moving
+  it to the enforcing header: open the live app with the console open, sign in
+  with Google and with an email link, load a team with a legacy logo, check
+  the weather and a PDF export, and fix whatever is reported. A report
+  collector (Sentry's CSP endpoint, or a small `/api` route) would turn that
+  into data from real devices.
+- **Workflow actions are pinned by tag, not by commit SHA** (`actions/checkout@v5`
+  and friends). Pin each to a full SHA and let Dependabot bump them.
 
 ## Sequencing the tryout-portal privacy fix
 
