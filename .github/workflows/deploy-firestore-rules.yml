@@ -8,9 +8,19 @@
 #     repo GITHUB_TOKEN, and GitHub suppresses the resulting push event from
 #     triggering other workflows — so the push:main trigger above never fires
 #     for an auto-merged PR. workflow_run IS delivered for token-driven runs,
-#     so we hang the deploy off auto-merge finishing and then check whether the
-#     newly-merged commit on main actually changed the rules before deploying.
-#   - manual dispatch.
+#     so we hang the deploy off auto-merge finishing and then check whether
+#     main carries rules that have not been deployed yet.
+#   - manual dispatch (always deploys).
+#
+# "Not deployed yet" is decided by STATE, not by the triggering event: the
+# commit on main that last changed firestore.rules / firebase.json either has
+# a deployed-marker (left by a successful run of this workflow) or it doesn't.
+# The previous check — did main's LAST commit touch the rules? — silently
+# skipped a merged rules change whenever it wasn't the newest commit, which
+# is routine: one auto-merge sweep can squash-merge several PRs. It also meant
+# a failed deploy stayed failed until someone re-ran it by hand. Now any later
+# trigger (auto-merge finishes every 15 minutes at the latest) notices the
+# missing marker and deploys.
 #
 # Required GitHub repository secrets (Settings → Secrets and variables →
 # Actions):
@@ -41,6 +51,19 @@ env:
   # this in lockstep with ci.yml's FIREBASE_TOOLS_VERSION.
   FIREBASE_TOOLS_VERSION: "15.26.0"
 
+# One deploy at a time. Each run checks out main when it STARTS, so two
+# overlapping runs could publish in the wrong order and leave an older rules
+# file live (with both markers saved, so nothing would ever correct it).
+# Queued, never cancelled mid-deploy; a run that waited sees whatever main is
+# by then, and skips if the run ahead of it already deployed that. GitHub
+# keeps only the NEWEST waiting run in a group — harmless here, because the
+# survivor decides from the marker, not from its own trigger. The one thing
+# that can be lost is a manual run's "deploy regardless" if it was the one
+# waiting: it shows as cancelled, so run it again.
+concurrency:
+  group: deploy-firestore-rules
+  cancel-in-progress: false
+
 jobs:
   validate-and-deploy:
     runs-on: ubuntu-latest
@@ -50,37 +73,69 @@ jobs:
 
     steps:
       # Always operate on the latest main: that's the branch we deploy rules
-      # from, regardless of which event triggered us. fetch-depth 2 lets the
-      # change-detection step diff the merge commit against its parent.
+      # from, regardless of which event triggered us. Full history, because
+      # the next step asks git for the commit that last changed the rules,
+      # however long ago that was.
       - name: Checkout
         uses: actions/checkout@v5
         with:
           ref: main
-          fetch-depth: 2
+          fetch-depth: 0
+
+      # The commit on main that last changed what gets deployed. Everything
+      # below is keyed on it: it changes exactly when a rules change lands —
+      # whether that commit is main's newest or sits under five others from
+      # the same auto-merge sweep — and a revert is a new commit, so going
+      # back to an earlier rules file deploys too (keying on the file's
+      # contents would call that "already deployed").
+      - name: Find the commit that last changed the rules
+        id: rules
+        run: |
+          sha="$(git log -1 --format=%H -- firestore.rules firebase.json)"
+          if [ -z "$sha" ]; then
+            echo "::error::No commit on main touches firestore.rules or firebase.json."
+            exit 1
+          fi
+          echo "Rules last changed in $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Has a run of this workflow already deployed that commit? The marker
+      # is an Actions cache entry saved at the very end of a successful
+      # deploy (see the last step). lookup-only: nothing is downloaded. If
+      # the lookup itself fails, or the entry was evicted (GitHub drops
+      # caches unused for a week), that reads as "not deployed" and costs one
+      # redundant deploy — the safe direction.
+      - name: Look for that commit's deployed-marker
+        id: marker
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .rules-deployed
+          key: firestore-rules-deployed-${{ steps.rules.outputs.sha }}
+          lookup-only: true
 
       # Decide whether to deploy. push (already path-filtered) and manual
-      # dispatch always proceed. For the auto-merge workflow_run trigger, only
-      # proceed when that run succeeded AND the just-merged commit actually
-      # touched the rules — otherwise every auto-merge (which fires on every PR)
-      # would spin up a needless deploy.
-      - name: Detect rules change
+      # dispatch always proceed — a manual run is how rules edited in the
+      # Console by mistake get overwritten, so it must never be skipped. The
+      # auto-merge trigger fires after EVERY auto-merge run, including the
+      # 15-minute sweep, so it proceeds only when the marker is missing.
+      # Whether that auto-merge run "succeeded" is deliberately not consulted:
+      # what is on main is what should be live, however it got there.
+      - name: Detect undeployed rules
         id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ALREADY_DEPLOYED: ${{ steps.marker.outputs.cache-hit }}
+          RULES_SHA: ${{ steps.rules.outputs.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            if [ "${{ github.event.workflow_run.conclusion }}" != "success" ]; then
-              echo "Auto-merge run did not succeed — skipping."
-              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if git diff --name-only HEAD~1 HEAD \
-              | grep -qE '^(firestore\.rules|firebase\.json)$'; then
-              echo "Rules changed in the latest main commit — will deploy."
-              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "Latest main commit did not touch the rules — skipping."
-              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            fi
+          if [ "$EVENT_NAME" != "workflow_run" ]; then
+            echo "Triggered by $EVENT_NAME — will deploy."
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          elif [ "$ALREADY_DEPLOYED" = "true" ]; then
+            echo "Rules commit $RULES_SHA is already deployed — skipping."
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
           else
+            echo "Rules commit $RULES_SHA has no deployed-marker — will deploy."
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -150,3 +205,22 @@ jobs:
             --project lineupgenerator-79159 \
             --non-interactive \
             --force
+
+      # Leave the marker the detect step looks for — only now, after the
+      # deploy succeeded, so a failed run is retried by the next trigger. A
+      # marker that can't be saved (it already exists after a manual re-run,
+      # or the cache service is down) must not turn a good deploy red; the
+      # worst case is one repeat deploy of the same file.
+      - name: Write the deployed-marker file
+        if: steps.detect.outputs.should_deploy == 'true'
+        env:
+          RULES_SHA: ${{ steps.rules.outputs.sha }}
+        run: echo "$RULES_SHA" > .rules-deployed
+
+      - name: Save the deployed-marker
+        if: steps.detect.outputs.should_deploy == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .rules-deployed
+          key: firestore-rules-deployed-${{ steps.rules.outputs.sha }}
