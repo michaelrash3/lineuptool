@@ -854,27 +854,37 @@ describe("useLineupActions — every roll builds the same engine input", () => {
     },
   );
 
-  it("a note the engine attaches to a built lineup reaches the coach", () => {
-    generateTournamentLineupMock.mockReturnValue({
-      lineup: newLineup,
-      battingLineup: batting,
-      tournament: newPlan,
-      warnings: ["Catcher limit of 2 innings can't be met — P1 catches 6."],
-    });
-    const { result, uiBridge, toast } = setup(
-      team("USSSA"),
-      inputsFor("USSSA"),
-    );
-    act(() => result.current.generateLineup());
-    expect(uiBridge.current.applyResult).toHaveBeenCalled();
-    expect(toast.push).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "warn",
-        title: "Lineup generated",
-        message: expect.stringContaining("Catcher limit of 2 innings"),
-      }),
-    );
-  });
+  it.each([
+    ["generateLineup", (r: any) => r.generateLineup(), "Lineup generated"],
+    [
+      "regenerateDefense",
+      (r: any) => r.regenerateDefense(),
+      "Defense re-rolled",
+    ],
+  ])(
+    "%s: a note the engine attaches to a built lineup reaches the coach",
+    (_name, run, title) => {
+      generateTournamentLineupMock.mockReturnValue({
+        lineup: newLineup,
+        battingLineup: batting,
+        tournament: newPlan,
+        warnings: ["Catcher limit of 2 innings can't be met — P1 catches 6."],
+      });
+      const { result, uiBridge, toast } = setup(
+        team("USSSA"),
+        inputsFor("USSSA"),
+      );
+      act(() => run(result.current));
+      expect(uiBridge.current.applyResult).toHaveBeenCalled();
+      expect(toast.push).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "warn",
+          title,
+          message: expect.stringContaining("Catcher limit of 2 innings"),
+        }),
+      );
+    },
+  );
 
   it.each([
     ["generateLineup", (r: any) => r.generateLineup()],
