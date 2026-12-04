@@ -5,7 +5,7 @@ import { useTeam, useUI, useConfirm, useToast } from "../contexts";
 import { PageShell } from "../components/PageShell";
 import { useBackOrFallback } from "../hooks/usePageNav";
 import { Icons } from "../icons";
-import { generateLineup, buildCompetitiveLineup } from "../lineupEngine";
+import { generateLineup, generateTournamentLineup } from "../lineupEngine";
 import {
   isGameFinalized,
   formatGameDateDisplay,
@@ -115,7 +115,7 @@ export const WhatIfLineupPage = memo(() => {
     const exec = (activePlayers: any[]) => {
       const { input, ruleSet } = buildInput(activePlayers);
       return ruleSet === "USSSA"
-        ? buildCompetitiveLineup(input as any)
+        ? generateTournamentLineup(input as any)
         : generateLineup(input as any);
     };
     return exec;

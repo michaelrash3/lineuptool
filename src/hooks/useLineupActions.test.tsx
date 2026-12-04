@@ -1023,6 +1023,36 @@ describe("useLineupActions mid-game removal — safety of the automatic fill", (
     });
   });
 
+  it("a full re-solve leaves the innings already played exactly as recorded", () => {
+    // The engine replays played innings from the players still in the game,
+    // so the hurt kid is gone from every bench he sat on earlier — his sat
+    // innings must not vanish from the saved game with him.
+    generateLineupMock.mockImplementation((input: any) => {
+      const still = new Set(input.activePlayers.map((p: any) => p.id));
+      return {
+        lineup: input.currentLineup.map((inn: any) => ({
+          ...inn,
+          BENCH: inn.BENCH.filter((b: any) => still.has(b.id)),
+        })),
+        battingLineup: [],
+      };
+    });
+    const g = game();
+    const { result, updateGame } = setup(
+      { players: roster(), games: [g] },
+      { currentGame: g },
+    );
+    // p9 sat innings 1-3 and leaves from the bench in the third: there is no
+    // spot to hand over, so the engine re-solves from that inning.
+    act(() =>
+      result.current.removePlayerMidGame("p9", { fromInning: 2, gameId: "g1" }),
+    );
+    const saved = updateGame.mock.calls[0][1].lineup;
+    expect(saved[0]).toEqual(lineup[0]);
+    expect(saved[1]).toEqual(lineup[1]);
+    expect(saved[2].BENCH.map((p: any) => p.id)).toEqual(["p8", "p7"]);
+  });
+
   it("the rebuild gets the game's pitching format and pool, like Generate", () => {
     const g = game({ pitchingFormat: "Kid Pitch" });
     const players = [

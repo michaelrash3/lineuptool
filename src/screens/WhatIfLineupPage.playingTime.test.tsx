@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { WhatIfLineupPage } from "./WhatIfLineupPage";
 import { OptimalLineupPanel } from "../components/OptimalLineupPanel";
 import { renderWithProviders } from "../test-utils";
-import { buildCompetitiveLineup } from "../lineupEngine";
+import { generateTournamentLineup } from "../lineupEngine";
 
 // The real engine still runs — the wrapper only records what it was handed,
 // which is the thing under test: the sandbox must ask for the same Tournament
@@ -14,13 +14,13 @@ vi.mock("../lineupEngine", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lineupEngine")>();
   return {
     ...actual,
-    buildCompetitiveLineup: vi.fn((input: any) =>
-      actual.buildCompetitiveLineup(input),
+    generateTournamentLineup: vi.fn((input: any) =>
+      actual.generateTournamentLineup(input),
     ),
   };
 });
 
-const competitive = buildCompetitiveLineup as unknown as ReturnType<
+const competitive = generateTournamentLineup as unknown as ReturnType<
   typeof vi.fn
 >;
 
@@ -63,7 +63,9 @@ const modesAsked = () =>
   competitive.mock.calls.map((c: any[]) => c[0].playingTime);
 
 describe("What-If sandbox — Tournament playing-time mode", () => {
-  beforeEach(() => competitive.mockClear());
+  beforeEach(() => {
+    competitive.mockClear();
+  });
 
   const open = (t: ReturnType<typeof team>) =>
     renderWithProviders(
@@ -91,7 +93,9 @@ describe("What-If sandbox — Tournament playing-time mode", () => {
 });
 
 describe("Optimal lineup preview — Tournament playing-time mode", () => {
-  beforeEach(() => competitive.mockClear());
+  beforeEach(() => {
+    competitive.mockClear();
+  });
 
   it("asks for the game's mode, else the team's", () => {
     renderWithProviders(

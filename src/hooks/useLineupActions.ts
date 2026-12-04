@@ -931,8 +931,14 @@ export const useLineupActions = ({
           });
           return;
         }
+        // Innings already played stay exactly as recorded. The engine replays
+        // them from the players still in the game, so its copy has dropped
+        // this player from every bench he sat on before leaving — and with it
+        // his sat innings from the playing-time record.
         nextLineup = Array.isArray(result.lineup)
-          ? result.lineup
+          ? result.lineup.map((inn: any, i: number) =>
+              i < fromInn ? existingLineup[i] || inn : inn,
+            )
           : existingLineup;
         rebuiltCurrent = true;
       }

@@ -3,7 +3,7 @@ import { useToday } from "../hooks/useToday";
 import { Icons } from "../icons";
 import { useTeam } from "../contexts";
 import { PlayerNameLink } from "./PlayerNameLink";
-import { generateLineup, buildCompetitiveLineup } from "../lineupEngine";
+import { generateLineup, generateTournamentLineup } from "../lineupEngine";
 import { isGameFinalized, formatGameDateDisplay } from "../utils/helpers";
 import { effectivePlayingTimeMode, leagueRuleSetLabel } from "../constants/ui";
 
@@ -72,7 +72,7 @@ export const OptimalLineupPanel = memo(() => {
       seed: 7, // stable so the preview doesn't reshuffle on every render
     };
     return ruleSet === "USSSA"
-      ? buildCompetitiveLineup(input)
+      ? generateTournamentLineup(input)
       : generateLineup(input);
     // All inputs are listed so a mid-session team-setting change (catcher cap,
     // pitching format, innings, etc.) re-runs the preview. They're primitives /

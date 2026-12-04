@@ -1,7 +1,7 @@
 // Pure helpers for the What-If Lineup Sandbox and the Lineup Rationale readout.
 //
 // They consume the lineup engine's existing output (EngineResult from
-// generateLineup / buildCompetitiveLineup) — an inning-by-inning defense plus
+// generateLineup / generateTournamentLineup) — an inning-by-inning defense plus
 // the diagnostic fields the engine already returns (qualityPenalty, why strict
 // fairness was relaxed, which innings had their rotation lock relaxed, or a
 // blocker error). No engine changes and no persistence: the sandbox re-runs the
