@@ -22,8 +22,16 @@ export const fetchGcEvents = async (feedUrl: string): Promise<GcEvent[]> => {
     throw new Error(msg);
   }
   const text = await res.text();
-  return parseGameChangerIcs(text);
+  // Cancelled events come back too, flagged `cancelled`. Left out, a game or
+  // practice cancelled in GameChanger looked exactly like one the feed had
+  // stopped listing: the game stayed on the schedule as if it were on, and the
+  // practice was deleted along with its attendance. The merges below read the
+  // flag instead (see gcEventCancelled).
+  return parseGameChangerIcs(text, { includeCancelled: true });
 };
+
+// True for a feed entry GameChanger still lists but has marked cancelled.
+export const gcEventCancelled = (ev: GcEvent): boolean => ev.cancelled === true;
 
 // Game-config defaults stamped onto newly-created games (mirrors manual add).
 export interface GcMergeDefaults {
@@ -165,6 +173,22 @@ export const mergeGcEventsIntoGames = (
   let updated = 0;
   for (const ev of events) {
     if (gcEventKind(ev) !== "game") continue;
+    const callOffIdx = ev.uid ? idxByUid.get(ev.uid) : undefined;
+    if (gcEventCancelled(ev)) {
+      // A cancelled game never becomes a new game. One already on the schedule
+      // is marked postponed (the app's word for a called-off game) — unless a
+      // coach has logged work on it or already changed its status, in which
+      // case their record wins over the feed. `gcCancelled` remembers that the
+      // FEED called it off, so only the feed can call it back on below.
+      if (callOffIdx != null) {
+        const g = next[callOffIdx];
+        if (!gameHasLoggedWork(g)) {
+          next[callOffIdx] = { ...g, status: "postponed", gcCancelled: true };
+          updated++;
+        }
+      }
+      continue;
+    }
     const fields = {
       // All-day events keep their literal feed date and have no instant
       // (null startUtc → no clock-time chip in the schedule).
@@ -184,8 +208,16 @@ export const mergeGcEventsIntoGames = (
         g.opponent !== fields.opponent ||
         g.isHome !== fields.isHome ||
         (g.location || "") !== fields.location;
-      if (changed) {
-        next[existingIdx] = { ...g, ...fields };
+      // Back on in GameChanger: undo a call-off the feed itself made. A game
+      // the coach postponed by hand (no gcCancelled) is left alone.
+      const backOn = g.gcCancelled === true && g.status === "postponed";
+      if (changed || backOn || g.gcCancelled === true) {
+        const { gcCancelled: _gcCancelled, ...rest } = g;
+        next[existingIdx] = {
+          ...rest,
+          ...fields,
+          ...(backOn ? { status: "scheduled" } : {}),
+        };
         updated++;
       }
     } else {
@@ -337,6 +369,21 @@ export const mergeGcEventsIntoPractices = (
   let updated = 0;
   for (const ev of events) {
     if (!isPracticeEvent(ev)) continue;
+    const callOffIdx = ev.uid ? idxByUid.get(ev.uid) : undefined;
+    if (gcEventCancelled(ev)) {
+      // Cancelled in GameChanger: never added, and one already here is marked
+      // cancelled rather than deleted, so its plan and attendance survive.
+      // (gcPracticesVsFeed counts it as still in the feed, so it isn't pruned.)
+      if (callOffIdx != null && next[callOffIdx].status !== "cancelled") {
+        next[callOffIdx] = {
+          ...next[callOffIdx],
+          status: "cancelled",
+          gcCancelled: true,
+        };
+        updated++;
+      }
+      continue;
+    }
     const fields = {
       date: ev.startDate,
       startUtc: ev.startUtc,
@@ -352,8 +399,16 @@ export const mergeGcEventsIntoPractices = (
         (p.startUtc ?? null) !== (fields.startUtc ?? null) ||
         (p.endUtc ?? null) !== (fields.endUtc ?? null) ||
         (p.location || "") !== fields.location;
-      if (changed) {
-        next[existingIdx] = { ...p, ...fields };
+      // Back on in GameChanger: undo a cancellation the feed itself made; one
+      // the coach cancelled by hand (no gcCancelled) stays cancelled.
+      const backOn = p.gcCancelled === true && p.status === "cancelled";
+      if (changed || backOn || p.gcCancelled === true) {
+        const { gcCancelled: _gcCancelled, ...rest } = p;
+        next[existingIdx] = {
+          ...rest,
+          ...fields,
+          ...(backOn ? { status: "scheduled" } : {}),
+        };
         updated++;
       }
     } else {

@@ -689,3 +689,103 @@ describe("practiceHasLoggedWork", () => {
     expect(practiceHasLoggedWork({ planNotes: "Infield" })).toBe(true);
   });
 });
+
+// GameChanger keeps a cancelled game or practice in the feed, marked
+// STATUS:CANCELLED. The sync reads that mark instead of treating the entry as
+// either "still on" or "gone".
+describe("events cancelled in GameChanger", () => {
+  const practice = (over: Partial<GcEvent> & { uid: string }): GcEvent =>
+    ev({
+      summary: "Trash Pandas 8u Practice",
+      opponent: null,
+      isHome: null,
+      ...over,
+    });
+
+  it("never adds a cancelled game", () => {
+    const res = mergeGcEventsIntoGames(
+      [],
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(res.added).toBe(0);
+    expect(res.games).toHaveLength(0);
+  });
+
+  it("marks a synced game postponed, and a second sync changes nothing", () => {
+    const first = mergeGcEventsIntoGames([], [ev({ uid: "a" })], defaults);
+    const off = mergeGcEventsIntoGames(
+      first.games,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(off.updated).toBe(1);
+    expect(off.games[0].status).toBe("postponed");
+    const again = mergeGcEventsIntoGames(
+      off.games,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(again.updated).toBe(0);
+    expect(again.games).toBe(off.games);
+  });
+
+  it("leaves a game the coach has logged work on alone", () => {
+    const first = mergeGcEventsIntoGames([], [ev({ uid: "a" })], defaults);
+    const played = [{ ...first.games[0], status: "final", teamScore: 4 }];
+    const res = mergeGcEventsIntoGames(
+      played,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(res.updated).toBe(0);
+    expect(res.games).toBe(played);
+  });
+
+  it("puts a game back on when GameChanger does, but not one the coach postponed", () => {
+    const first = mergeGcEventsIntoGames([], [ev({ uid: "a" })], defaults);
+    const off = mergeGcEventsIntoGames(
+      first.games,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    const backOn = mergeGcEventsIntoGames(
+      off.games,
+      [ev({ uid: "a" })],
+      defaults,
+    );
+    expect(backOn.games[0].status).toBe("scheduled");
+    expect(backOn.games[0].gcCancelled).toBeUndefined();
+
+    const byHand = [{ ...first.games[0], status: "postponed" }];
+    const res = mergeGcEventsIntoGames(byHand, [ev({ uid: "a" })], defaults);
+    expect(res.games[0].status).toBe("postponed");
+  });
+
+  it("marks a cancelled practice cancelled instead of deleting it", () => {
+    const first = mergeGcEventsIntoPractices([], [practice({ uid: "p" })]);
+    const withWork = [{ ...first.practices[0], attendance: { k1: "present" } }];
+    const feed = [
+      practice({ uid: "p", cancelled: true }),
+      ev({ uid: "g1", startDate: "2026-06-01" }),
+      ev({ uid: "g2", startDate: "2026-06-30" }),
+    ];
+    expect(gcPracticesVsFeed(withWork, feed).prune).toHaveLength(0);
+    const res = mergeGcEventsIntoPractices(withWork, feed);
+    expect(res.removed).toBe(0);
+    expect(res.practices[0].status).toBe("cancelled");
+    expect(res.practices[0].attendance).toEqual({ k1: "present" });
+    // …and a repeat sync is a no-op.
+    expect(mergeGcEventsIntoPractices(res.practices, feed).practices).toBe(
+      res.practices,
+    );
+  });
+
+  it("never adds a cancelled practice", () => {
+    const res = mergeGcEventsIntoPractices(
+      [],
+      [practice({ uid: "p", cancelled: true })],
+    );
+    expect(res.added).toBe(0);
+  });
+});
