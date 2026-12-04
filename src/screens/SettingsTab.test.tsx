@@ -652,3 +652,84 @@ describe("SettingsTab — fields that save when you're done, not per keystroke",
     });
   });
 });
+
+// A travel team that plays its best nine picks how much the bench fields in
+// Tournament-style games; the default is the engine's long-standing rotation.
+describe("SettingsTab — Tournament playing time", () => {
+  const mount = (teamOver: Record<string, unknown> = {}, path = "/settings") =>
+    renderWithProviders(
+      <MemoryRouter initialEntries={[path]}>{settingsRoutes}</MemoryRouter>,
+      {
+        team: {
+          team: { ...teamData, ...teamOver },
+          currentRole: "head",
+          realRole: "head",
+          updateTeam: jest.fn(),
+        },
+        ui: {
+          isAddingCoach: false,
+          setIsAddingCoach: jest.fn(),
+          newCoachForm: {},
+          setNewCoachForm: jest.fn(),
+        },
+      },
+    );
+
+  it("defaults to Balanced, with all four choices and what the current one means", () => {
+    mount();
+    const select = screen.getByLabelText("Tournament playing time");
+    expect(select).toHaveValue("balanced");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "Balanced",
+      "Bench plays 2+ innings",
+      "Bench plays 1+ inning",
+      "Starters play all game",
+    ]);
+    expect(select).toHaveAccessibleDescription(
+      /Nobody sits more than a third of the game\. Applies to Tournament games only — Rec games always rotate fairly/,
+    );
+  });
+
+  it("saves the choice through updateTeam", async () => {
+    const { teamValue } = mount();
+    await userEvent.selectOptions(
+      screen.getByLabelText("Tournament playing time"),
+      "starters",
+    );
+    expect(teamValue.updateTeam).toHaveBeenCalledWith({
+      tournamentPlayingTime: "starters",
+    });
+  });
+
+  it("shows the stored choice and its one-line description", () => {
+    mount({ tournamentPlayingTime: "min1" });
+    const select = screen.getByLabelText("Tournament playing time");
+    expect(select).toHaveValue("min1");
+    expect(select).toHaveAccessibleDescription(
+      /Starters stay in; each bench player gets at least 1 inning in the field/,
+    );
+  });
+
+  it("reads a value it doesn't recognise as Balanced", () => {
+    mount({ tournamentPlayingTime: "bogus" });
+    expect(screen.getByLabelText("Tournament playing time")).toHaveValue(
+      "balanced",
+    );
+  });
+
+  it("offers the Playing Time Tracking switch and stores it as a disabled feature", async () => {
+    const { teamValue } = mount({}, "/settings/features");
+    const toggle = screen.getByRole("checkbox", {
+      name: "Playing Time Tracking feature",
+    });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    expect(teamValue.updateTeam).toHaveBeenCalledWith({
+      disabledFeatures: ["playingTime"],
+    });
+  });
+});

@@ -149,6 +149,10 @@ Home → Live Game card
 
 Game day also drives `record` (W/L/RS/RA) which feeds the AppHeader badge.
 
+**Tournament playing time.** Rec games always rotate fairly. For Tournament-style (USSSA) games the head coach picks how much the bench fields — Settings → "Tournament playing time", stored as `team.tournamentPlayingTime`: `balanced` (default — nobody sits more than a third of the game), `min2` / `min1` (starters stay in; each bench player gets at least 2 / 1 innings in the field) or `starters` (the starting lineup plays every inning; the coach subs by hand). A single game can override it from the game editor's Game details → "Playing time" (`game.playingTime`; "Team default" stores nothing, which clears the field). Generate, the What-If sandbox and the Optimal Lineup panel all resolve the mode the same way — `game.playingTime || team.tournamentPlayingTime || "balanced"` — and the labels live in one table, `PLAYING_TIME_MODES` in `src/constants/ui.ts`.
+
+**Playing Time Tracking** (Settings → Features, id `playingTime`, on by default) is a separate, reporting-only switch. Off, the Bench Equity tile leaves Home, `/playing-time` bounces to `/` like any other feature-off route, and the playing-time Help article is hidden; lineup generation is not affected in any way. The Stats switch likewise takes `/season-report`, `/awards` and `/roster/:id/trend/:stat` with it.
+
 ---
 
 ## Switch teams

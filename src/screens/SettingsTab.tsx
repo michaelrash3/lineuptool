@@ -22,6 +22,9 @@ import {
   handGradedCategoriesForTeam,
   isKidPitchFormat,
   leagueRuleSetLabel,
+  PLAYING_TIME_MODES,
+  playingTimeModeInfo,
+  playingTimeModeOf,
   type EvalCategory,
 } from "../constants/ui";
 import {
@@ -1396,6 +1399,50 @@ export const SettingsTab = memo(() => {
                             : "Set a catcher limit to enable"}
                         </p>
                       </div>
+                    </div>
+                    {/* How much the bench fields in Tournament games. A travel
+                        team that plays its best nine picks one of the
+                        starter-heavy modes; the default is the rotation the
+                        engine always used. Each game can override it (game
+                        editor → Playing time). */}
+                    <div className="mt-5">
+                      <label
+                        htmlFor={`${fieldId}-tournament-playing-time`}
+                        className="block text-[10px] font-extrabold text-ink-3 uppercase tracking-widest mb-1.5"
+                      >
+                        {leagueRuleSetLabel("USSSA")} playing time
+                      </label>
+                      <select
+                        id={`${fieldId}-tournament-playing-time`}
+                        value={playingTimeModeOf(team.tournamentPlayingTime)}
+                        onChange={(e) =>
+                          updateTeam({
+                            tournamentPlayingTime: playingTimeModeOf(
+                              e.target.value,
+                            ),
+                          })
+                        }
+                        aria-describedby={`${fieldId}-tournament-playing-time-help`}
+                        className="w-full p-3 bg-surface border border-line text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--team-primary)] cursor-pointer rounded-xl shadow-sm transition-all hover:bg-surface-2"
+                      >
+                        {PLAYING_TIME_MODES.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p
+                        id={`${fieldId}-tournament-playing-time-help`}
+                        className="text-[11px] text-ink-3 mt-2 font-medium leading-snug"
+                      >
+                        {
+                          playingTimeModeInfo(team.tournamentPlayingTime)
+                            .description
+                        }
+                        . Applies to {leagueRuleSetLabel("USSSA")} games only —{" "}
+                        {leagueRuleSetLabel("NKB")} games always rotate fairly.
+                        Any game can set its own under Game details.
+                      </p>
                     </div>
                     <div className="grid grid-cols-2 gap-5 mt-5">
                       <div>

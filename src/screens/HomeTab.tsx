@@ -2159,22 +2159,27 @@ export const HomeTab = memo(() => {
                 <div className="text-[10px] font-bold uppercase tracking-widest text-ink-3 mt-1">
                   {teamAge} · {leagueRuleSetLabel(leagueRuleSet)}
                 </div>
-                <div className="flex flex-col items-end gap-1.5 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => navigate("/season-report")}
-                    className="tap-h inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-2 text-ink transition-colors"
-                  >
-                    <Icons.FileText className="w-3.5 h-3.5" /> Season Report
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate("/awards")}
-                    className="tap-h inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-2 text-ink transition-colors"
-                  >
-                    <Icons.Sparkles className="w-3.5 h-3.5" /> Awards
-                  </button>
-                </div>
+                {/* Both pages are built on the season's stats, so they go
+                    with the Stats feature (their routes bounce when it is
+                    off — App.tsx). */}
+                {featureEnabled(team, "stats") && (
+                  <div className="flex flex-col items-end gap-1.5 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate("/season-report")}
+                      className="tap-h inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-2 text-ink transition-colors"
+                    >
+                      <Icons.FileText className="w-3.5 h-3.5" /> Season Report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/awards")}
+                      className="tap-h inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-2 text-ink transition-colors"
+                    >
+                      <Icons.Sparkles className="w-3.5 h-3.5" /> Awards
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2313,14 +2318,19 @@ export const HomeTab = memo(() => {
           <StaggerItem>
             <TeamTrendTile games={games} />
           </StaggerItem>
-          <StaggerItem>
-            <BenchEquityTile
-              players={players}
-              games={games}
-              onPlayerClick={openPlayerProfile}
-              onOpenPlayingTime={() => navigate("/playing-time")}
-            />
-          </StaggerItem>
+          {/* Playing-time tracking is a module a team can switch off (a
+              travel team that doesn't balance innings): the tile and its
+              link into /playing-time go together. */}
+          {featureEnabled(team, "playingTime") && (
+            <StaggerItem>
+              <BenchEquityTile
+                players={players}
+                games={games}
+                onPlayerClick={openPlayerProfile}
+                onOpenPlayingTime={() => navigate("/playing-time")}
+              />
+            </StaggerItem>
+          )}
           <StaggerItem>
             <TeamSummaryTile players={players} isKidPitch={isKidPitch} />
           </StaggerItem>

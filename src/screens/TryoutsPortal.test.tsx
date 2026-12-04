@@ -4,13 +4,20 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { getDoc } from "firebase/firestore";
 import { answerGetDoc, portalDocs } from "./portalTestDocs";
 import { newSignupId, upsertSignupDoc } from "../utils/tryoutSignupDocs";
+import { signInAnonymously } from "firebase/auth";
+import { auth } from "../firebase";
 
 // Stub Firebase so the public portal renders without a real backend. vi.mock is
 // hoisted above the imports, so TryoutsPortal pulls in these stubs. Submits go
 // through the signup-subcollection helpers (Phase 1 of
 // docs/firestore-data-migration.md), mocked as a unit so assertions see the
 // (collection key, payload) pair rather than raw Firestore plumbing.
-vi.mock("../firebase", () => ({ auth: {}, appId: "app", db: {} }));
+vi.mock("../firebase", () => ({
+  // A visitor with no session, unless a test signs a coach in.
+  auth: { currentUser: null, authStateReady: () => Promise.resolve() },
+  appId: "app",
+  db: {},
+}));
 vi.mock("firebase/auth", () => ({
   signInAnonymously: vi.fn(() => Promise.resolve()),
 }));
@@ -369,5 +376,29 @@ describe("TryoutsPortal — a same-day tryout in a US evening", () => {
       vi.useRealTimers();
       process.env.TZ = prevTz;
     }
+  });
+});
+
+// Opening your own link in the browser you coach from used to replace the
+// coach session with an anonymous one — signing every tab out of the app.
+describe("TryoutsPortal — whose session opens the form", () => {
+  const mockSignIn = signInAnonymously as unknown as ReturnType<typeof vi.fn>;
+  beforeEach(() => mockSignIn.mockClear());
+
+  it("does not sign a signed-in coach out", async () => {
+    (auth as any).currentUser = { uid: "coach-1", isAnonymous: false };
+    try {
+      renderPortal();
+      await screen.findByText("Submit Interest");
+      expect(mockSignIn).not.toHaveBeenCalled();
+    } finally {
+      (auth as any).currentUser = null;
+    }
+  });
+
+  it("gives a visitor with no session an anonymous one", async () => {
+    renderPortal();
+    await screen.findByText("Submit Interest");
+    expect(mockSignIn).toHaveBeenCalledTimes(1);
   });
 });

@@ -16,6 +16,12 @@ import {
   type StatDisplayKind,
 } from "../../utils/stats";
 import { rosterOnly } from "../../utils/subPlayers";
+import {
+  leaderNames,
+  statLeader,
+  teamGamesPlayed,
+  type LeaderQualifier,
+} from "../../utils/statLeaders";
 
 // /season-report — End-of-Season team report: record + run diff + streak, top
 // performers, attendance leaders, and biggest eval improvers. Read-only;
@@ -32,7 +38,7 @@ interface LeaderDef {
   label: string;
   kind: StatDisplayKind;
   hi: boolean;
-  needsIp?: boolean;
+  qualifier: LeaderQualifier;
   get: (s: any) => number | undefined;
 }
 
@@ -64,21 +70,42 @@ export const SeasonReportPage = memo(() => {
         label: "Top Hitter (OPS)",
         kind: "dec3",
         hi: true,
+        qualifier: "pa",
         get: (s) => read(s, "ops"),
       },
       {
         label: "Top Average",
         kind: "dec3",
         hi: true,
+        qualifier: "pa",
         get: (s) => read(s, "avg"),
       },
-      { label: "Most HR", kind: "int", hi: true, get: (s) => read(s, "hr") },
-      { label: "Most RBI", kind: "int", hi: true, get: (s) => read(s, "rbi") },
-      { label: "Most SB", kind: "int", hi: true, get: (s) => read(s, "sb") },
+      {
+        label: "Most HR",
+        kind: "int",
+        hi: true,
+        qualifier: "count",
+        get: (s) => read(s, "hr"),
+      },
+      {
+        label: "Most RBI",
+        kind: "int",
+        hi: true,
+        qualifier: "count",
+        get: (s) => read(s, "rbi"),
+      },
+      {
+        label: "Most SB",
+        kind: "int",
+        hi: true,
+        qualifier: "count",
+        get: (s) => read(s, "sb"),
+      },
       {
         label: "Golden Glove (FPCT)",
         kind: "dec3",
         hi: true,
+        qualifier: "chances",
         get: (s) => read(s, "fFpct", "fpct"),
       },
     ];
@@ -88,37 +115,35 @@ export const SeasonReportPage = memo(() => {
           label: "Ace (ERA)",
           kind: "dec2",
           hi: false,
-          needsIp: true,
+          qualifier: "ip",
           get: (s) => read(s, "pEra", "era"),
         },
         {
           label: "Best WHIP",
           kind: "dec2",
           hi: false,
-          needsIp: true,
+          qualifier: "ip",
           get: (s) => read(s, "pWhip"),
         },
       );
     }
-    return defs
-      .map((d) => {
-        let best: any = null;
-        let bestVal: number | undefined;
-        for (const p of players) {
-          const v = d.get(p.stats);
-          if (v === undefined) continue;
-          if (d.needsIp && !(read(p.stats, "pIp", "ip") || 0)) continue;
-          if (bestVal === undefined || (d.hi ? v > bestVal : v < bestVal)) {
-            bestVal = v;
-            best = p;
-          }
-        }
-        return best
-          ? { label: d.label, player: best, value: fmt(bestVal, d.kind) }
-          : null;
-      })
-      .filter(Boolean) as Array<{ label: string; player: any; value: string }>;
-  }, [players, isKidPitch]);
+    // The shared leader rule (utils/statLeaders.ts): qualifying samples, no
+    // zero-stat "leaders", and ties named together rather than broken by
+    // roster order.
+    const gamesPlayed = teamGamesPlayed(games);
+    return defs.flatMap((d) => {
+      const lead = statLeader(players, d, gamesPlayed);
+      return lead
+        ? [
+            {
+              label: d.label,
+              names: leaderNames(lead.players),
+              value: fmt(lead.value, d.kind),
+            },
+          ]
+        : [];
+    });
+  }, [players, games, isKidPitch]);
 
   const attendance = useMemo(() => {
     const maps = [
@@ -221,7 +246,7 @@ export const SeasonReportPage = memo(() => {
     if (leaders.length) {
       lines.push("", "Top performers:");
       for (const l of leaders)
-        lines.push(`• ${l.label}: ${l.player.name} (${l.value})`);
+        lines.push(`• ${l.label}: ${l.names} (${l.value})`);
     }
     if (attendance?.teamRate != null) {
       lines.push(
@@ -322,7 +347,7 @@ export const SeasonReportPage = memo(() => {
                       {l.label}
                     </span>
                     <span className="block text-xs font-bold text-ink truncate">
-                      {l.player.name}
+                      {l.names}
                     </span>
                   </span>
                   <span className="text-sm font-black tabular-nums text-ink shrink-0">

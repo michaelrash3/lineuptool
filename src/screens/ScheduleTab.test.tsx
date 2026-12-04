@@ -1212,6 +1212,75 @@ describe("ScheduleTab — season stats follow a game in and out of the season", 
   });
 });
 
+// Travel teams coach pool play and a bracket game differently, so a game can
+// depart from the team's Tournament playing-time setting.
+describe("ScheduleTab — per-game Playing time (Tournament games)", () => {
+  it("defaults to the team's setting, named in the first option, and stores nothing", async () => {
+    renderGameEditor("USSSA", { team: { tournamentPlayingTime: "min2" } });
+    await openGameDetails();
+    const select = screen.getByLabelText("Playing time") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "Team default (Bench plays 2+ innings)",
+      "Balanced",
+      "Bench plays 2+ innings",
+      "Bench plays 1+ inning",
+      "Starters play all game",
+    ]);
+    // The line under it describes what this game will actually use.
+    expect(select).toHaveAccessibleDescription(
+      /each bench player gets at least 2 innings in the field/,
+    );
+  });
+
+  it("stores an override on the game", async () => {
+    const { teamValue } = renderGameEditor("USSSA");
+    await openGameDetails();
+    await userEvent.selectOptions(
+      screen.getByLabelText("Playing time"),
+      "starters",
+    );
+    expect(teamValue.updateGame).toHaveBeenCalledWith("g1", {
+      playingTime: "starters",
+    });
+  });
+
+  it("shows a stored override and clears it back to the team default", async () => {
+    const { teamValue } = renderGameEditor("USSSA", {
+      game: { playingTime: "min1" },
+    });
+    await openGameDetails();
+    const select = screen.getByLabelText("Playing time") as HTMLSelectElement;
+    expect(select.value).toBe("min1");
+    expect(select).toHaveAccessibleDescription(
+      /each bench player gets at least 1 inning in the field/,
+    );
+    // The fold names it too: it changes who plays how much.
+    expect(screen.getAllByText("Bench plays 1+ inning").length).toBeGreaterThan(
+      1,
+    );
+    await userEvent.selectOptions(select, "");
+    // undefined removes the field (the data layer turns a vanished key into a
+    // delete), so the game follows Settings again.
+    expect(teamValue.updateGame).toHaveBeenCalledWith("g1", {
+      playingTime: undefined,
+    });
+  });
+
+  it("is not offered on a Rec game, which always rotates fairly", async () => {
+    renderGameEditor("NKB", { game: { playingTime: "starters" } });
+    await openGameDetails();
+    expect(screen.queryByLabelText("Playing time")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Starters play all game"),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("ScheduleTab — game location saves once, not per keystroke", () => {
   it("writes on blur with the finished text", async () => {
     const { teamValue: team } = renderGameEditor("USSSA");

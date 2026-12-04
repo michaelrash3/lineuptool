@@ -201,7 +201,9 @@ describe('catcher innings "none" means no limit', () => {
 
   it("one catcher, 9 fielders: he catches every inning", () => {
     const players = catchers(11, 1);
-    const result = generateLineup(input(players, { catcherMaxInnings: "none" }));
+    const result = generateLineup(
+      input(players, { catcherMaxInnings: "none" }),
+    );
     // Was: "No eligible player for C in inning 4" — a silent cap of 3.
     expect(result.error).toBeUndefined();
     expect(countAt(result.lineup!, "C")).toEqual({ p0: 6 });
@@ -404,8 +406,9 @@ describe("rosters larger than twice the defense", () => {
       expect(result.error).toBeUndefined();
       for (let i = 1; i < 6; i++) {
         const prev = new Set(benchIds(result.lineup![i - 1]));
-        expect(benchIds(result.lineup![i]).filter((id: string) => prev.has(id)))
-          .toEqual([]);
+        expect(
+          benchIds(result.lineup![i]).filter((id: string) => prev.has(id)),
+        ).toEqual([]);
       }
     }
   });
@@ -469,14 +472,17 @@ describe("generateTournamentLineup — same-day pitch/catch rule", () => {
     // generator would pick again.
     const sameDayRoles = { caught: new Set([p1]), pitched: new Set([c1]) };
     const g2 = generateTournamentLineup(
-      tInput(players, { currentGame: { id: "g2", date: GAME.date }, sameDayRoles }),
+      tInput(players, {
+        currentGame: { id: "g2", date: GAME.date },
+        sameDayRoles,
+      }),
     );
     expect(g2.error).toBeUndefined();
     for (const inn of g2.lineup!) {
       expect(idAt(inn, "P")).not.toBe(p1);
       expect(idAt(inn, "C")).not.toBe(c1);
     }
-    expect(g2.tournament!.starters.P.id).not.toBe(p1);
+    expect(g2.tournament!.starters.P?.id).not.toBe(p1);
     expect(violations(g2.lineup!, players, 9)).toEqual([]);
   });
 
@@ -590,7 +596,9 @@ describe("generateTournamentLineup — explicit catcher cap", () => {
     // field. Only bench kids used to be considered, so the starting catcher
     // caught all six under a cap of 3.
     const players = withCatchers(9, ["p0", "p1"]);
-    const g = generateTournamentLineup(tInput(players, { catcherMaxInnings: "3" }));
+    const g = generateTournamentLineup(
+      tInput(players, { catcherMaxInnings: "3" }),
+    );
     expect(g.error).toBeUndefined();
     const caught = countAt(g.lineup!, "C");
     expect(Object.values(caught).sort()).toEqual([3, 3]);
@@ -600,7 +608,9 @@ describe("generateTournamentLineup — explicit catcher cap", () => {
 
   it("one catcher still gets a lineup, with a warning instead of an error", () => {
     const players = withCatchers(11, ["p0"]);
-    const g = generateTournamentLineup(tInput(players, { catcherMaxInnings: "2" }));
+    const g = generateTournamentLineup(
+      tInput(players, { catcherMaxInnings: "2" }),
+    );
     expect(g.error).toBeUndefined();
     expect(countAt(g.lineup!, "C")).toEqual({ p0: 6 });
     expect((g.warnings as string[])[0]).toMatch(/Catcher limit of 2 innings/);
@@ -609,7 +619,9 @@ describe("generateTournamentLineup — explicit catcher cap", () => {
 
   it("two catchers who can't meet the cap alternate rather than one catching the rest", () => {
     const players = withCatchers(11, ["p0", "p1"]);
-    const g = generateTournamentLineup(tInput(players, { catcherMaxInnings: "2" }));
+    const g = generateTournamentLineup(
+      tInput(players, { catcherMaxInnings: "2" }),
+    );
     expect(g.error).toBeUndefined();
     const caught = countAt(g.lineup!, "C");
     // 6 innings, cap 2, two gloves: 4 + 2 with a rest between stints — not
@@ -625,8 +637,45 @@ describe("generateTournamentLineup — explicit catcher cap", () => {
   it("auto and none keep one catcher all game", () => {
     const players = withCatchers(12, ["p0", "p1", "p2"]);
     for (const catcherMaxInnings of ["auto", "none"]) {
-      const g = generateTournamentLineup(tInput(players, { catcherMaxInnings }));
+      const g = generateTournamentLineup(
+        tInput(players, { catcherMaxInnings }),
+      );
       expect(Object.values(countAt(g.lineup!, "C"))).toEqual([6]);
     }
+  });
+});
+
+describe("generateTournamentLineup — the rotation never leaves a hole", () => {
+  // Three kids who can only play center (p8, p9, p10): two of them have to
+  // sit every inning. The bench repair only ever traded ONE player at a time,
+  // so in the innings the rotation wanted two of them on the field it gave
+  // up — LF and RF went out empty and two players were on neither the field
+  // nor the bench.
+  const players = [
+    ["1B", "2B", "3B", "SS", "RF", "P", "C"],
+    ["1B", "2B", "SS", "CF", "P"],
+    ["LF"],
+    ["3B"],
+    ["1B", "2B", "3B", "SS", "LF", "CF", "RF", "P"],
+    ["3B", "CF", "P"],
+    ["1B", "2B", "SS", "CF", "RF"],
+    ["1B", "CF", "RF"],
+    ["CF"],
+    ["CF", "C"],
+    ["CF", "P"],
+  ].map((comfortablePositions, i) => mk(`p${i}`, { comfortablePositions }));
+
+  it("a roster of specialists gets nine fielders and a full bench every inning", () => {
+    const g = generateTournamentLineup(
+      input(players, {
+        leagueRuleSet: "USSSA",
+        teamAge: "10U",
+        pitchingFormat: "Kid Pitch",
+        totalInnings: 7,
+        seed: 446,
+      }),
+    );
+    expect(g.error).toBeUndefined();
+    expect(violations(g.lineup!, players, 9)).toEqual([]);
   });
 });

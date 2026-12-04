@@ -74,6 +74,9 @@ const buildEngineInput = (
   pitchingFormat: game?.pitchingFormat || team.pitchingFormat,
   catcherMaxInnings: game?.catcherMaxInnings || team.catcherMaxInnings,
   catcherConsecutive: game?.catcherConsecutive ?? team.catcherConsecutive,
+  // Tournament playing-time mode: the game's own choice, else the team's,
+  // else today's balanced rotation. Only the tournament pipeline reads it.
+  playingTime: game?.playingTime || team.tournamentPlayingTime || "balanced",
   isBigGame: game?.isBigGame === true,
   ...over,
 });

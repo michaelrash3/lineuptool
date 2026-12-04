@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useState, useId } from "react";
+import { useToday } from "../hooks/useToday";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useTeam, useUI, useConfirm, useToast } from "../contexts";
 import { PageShell } from "../components/PageShell";
@@ -10,7 +11,7 @@ import {
   formatGameDateDisplay,
   playersForGame,
 } from "../utils/helpers";
-import { getLocalDateString, leagueRuleSetLabel } from "../constants/ui";
+import { effectivePlayingTimeMode, leagueRuleSetLabel } from "../constants/ui";
 import { isActiveRosterPlayer } from "../utils/rosterIntegrity";
 import {
   summarizeScenario,
@@ -47,16 +48,18 @@ export const WhatIfLineupPage = memo(() => {
     inningsCount,
     catcherMaxInnings,
     catcherConsecutive,
+    tournamentPlayingTime,
   } = team as any;
 
+  // Live, not read once inside the memo (see useToday).
+  const today = useToday();
   const upcoming = useMemo(() => {
-    const today = getLocalDateString();
     return (games || [])
       .filter((g: any) => (g.status || "scheduled") !== "postponed")
       .filter((g: any) => !isGameFinalized(g))
       .filter((g: any) => g.date && g.date >= today)
       .sort((a: any, b: any) => a.date.localeCompare(b.date));
-  }, [games]);
+  }, [games, today]);
 
   const [gameId, setGameId] = useState<string>(() => upcoming[0]?.id || "");
   const [outIds, setOutIds] = useState<Set<string>>(() => new Set());
@@ -99,6 +102,11 @@ export const WhatIfLineupPage = memo(() => {
           pitchingFormat: game.pitchingFormat || pitchingFormat,
           catcherMaxInnings,
           catcherConsecutive,
+          // The same Tournament playing-time mode the real Generate passes
+          // (useLineupActions): this game's own choice, else the team's.
+          playingTime: effectivePlayingTimeMode(game, {
+            tournamentPlayingTime,
+          }),
           seed: 7,
         },
         ruleSet,
@@ -125,6 +133,7 @@ export const WhatIfLineupPage = memo(() => {
     inningsCount,
     catcherMaxInnings,
     catcherConsecutive,
+    tournamentPlayingTime,
   ]);
 
   const scenarioPlayers = useMemo(

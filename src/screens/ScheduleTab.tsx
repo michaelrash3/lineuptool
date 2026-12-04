@@ -43,7 +43,13 @@ import {
   isoInstantToLocalTimeInput,
   localDateTimeToIso,
 } from "../utils/icsParse";
-import { allowedPitchingFormats, leagueRuleSetLabel } from "../constants/ui";
+import {
+  allowedPitchingFormats,
+  effectivePlayingTimeMode,
+  leagueRuleSetLabel,
+  PLAYING_TIME_MODES,
+  playingTimeModeInfo,
+} from "../constants/ui";
 import { LineupGrid } from "./LineupGrid";
 import {
   describeBlock,
@@ -51,6 +57,7 @@ import {
   playerBlocksOnDate,
 } from "../utils/availability";
 import { DraftInput } from "../components/DraftInput";
+import { useToday } from "../hooks/useToday";
 import { useSeasonStatsSync } from "../hooks/useSeasonStatsSync";
 import { GameActionBar } from "./schedule/GameActionBar";
 import {
@@ -281,6 +288,9 @@ export const ScheduleTab = memo(() => {
   } = team;
 
   const toast = useToast();
+  // Today's local date, kept current while the tab stays open (the "today"
+  // accent and the Start Game button follow it past midnight).
+  const todayStr = useToday();
 
   // Scrimmage toggle / score clear / score entry move a game in or out of
   // the season's counted games; the roster's derived totals follow.
@@ -529,6 +539,13 @@ export const ScheduleTab = memo(() => {
     // Rec-only knobs (Big Game, even-out-playing-time) don't apply and are hidden.
     const isTournamentGame =
       (currentGame.leagueRuleSet || leagueRuleSet) === "USSSA";
+    // This game's own playing-time choice ("" = follow the team's setting).
+    const gamePlayingTimeOverride = PLAYING_TIME_MODES.some(
+      (m) => m.value === currentGame.playingTime,
+    )
+      ? (currentGame.playingTime as string)
+      : "";
+    const gamePlayingTime = effectivePlayingTimeMode(currentGame, team);
 
     // Tournament subs only enter the picture for their own tournament's
     // games; everyone else is filtered by attendance alone.
@@ -568,6 +585,7 @@ export const ScheduleTab = memo(() => {
       isBigGame,
       applySeasonalFairness,
       isTournamentGame,
+      playingTime: gamePlayingTime,
     });
 
     return (
@@ -1081,6 +1099,56 @@ export const ScheduleTab = memo(() => {
                   <option value="11">11</option>
                 </select>
               </div>
+              {/* How much the bench fields in THIS game — pool play and a
+                  bracket game are coached differently, so a game can depart
+                  from the team's setting. Tournament-style games only: a Rec
+                  game always rotates fairly and the engine never reads this
+                  there. "Team default" stores nothing, so the game keeps
+                  following Settings. */}
+              {isTournamentGame && (
+                <div className="w-full col-span-2 sm:col-span-3 md:col-span-2">
+                  <label
+                    htmlFor={`${fieldId}-playing-time`}
+                    className="block text-[10px] font-extrabold text-ink-3 uppercase tracking-widest mb-1.5"
+                  >
+                    Playing time
+                  </label>
+                  <select
+                    id={`${fieldId}-playing-time`}
+                    value={gamePlayingTimeOverride}
+                    aria-describedby={`${fieldId}-playing-time-help`}
+                    onChange={(e) =>
+                      updateGame(selectedGameId, {
+                        // undefined, not "": the field is removed from the
+                        // game, so it follows the team setting again.
+                        playingTime: e.target.value || undefined,
+                      })
+                    }
+                    className="w-full p-2.5 bg-surface border border-line text-xs font-bold rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] cursor-pointer shadow-sm"
+                  >
+                    <option value="">
+                      Team default (
+                      {playingTimeModeInfo(team.tournamentPlayingTime).label})
+                    </option>
+                    {PLAYING_TIME_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p
+                    id={`${fieldId}-playing-time-help`}
+                    className="text-[10px] text-ink-3 font-medium mt-1.5 leading-snug"
+                  >
+                    {
+                      playingTimeModeInfo(
+                        effectivePlayingTimeMode(currentGame, team),
+                      ).description
+                    }
+                    .
+                  </p>
+                </div>
+              )}
             </div>
             {canEdit && (
               <div className="px-6 pb-6">
@@ -1935,11 +2003,6 @@ export const ScheduleTab = memo(() => {
                       : "tie"
                   : null;
                 const isEnteringScore = scoringGameId === game.id;
-                const today = new Date();
-                today.setMinutes(
-                  today.getMinutes() - today.getTimezoneOffset(),
-                );
-                const todayStr = today.toISOString().split("T")[0];
                 const isToday = game.date === todayStr;
                 const canStartInGame =
                   isToday && !isPostponed && !isFinal && game.lineup;
@@ -2293,9 +2356,6 @@ export const ScheduleTab = memo(() => {
 
         {/* Desktop season-summary rail — hidden on mobile/tablet */}
         {(() => {
-          const today = new Date();
-          today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
-          const todayStr = today.toISOString().split("T")[0];
           const finalGames = sortedGames.filter((g: any) => isGameFinalized(g));
           const upcomingGames = sortedGames.filter(
             (g: any) =>

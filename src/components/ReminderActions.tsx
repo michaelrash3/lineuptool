@@ -6,6 +6,7 @@ import {
   draftToText,
   type ReminderDraft,
 } from "../utils/reminderDraft";
+import { copyTextToClipboard } from "../utils/clipboard";
 
 // Two ways to send a reminder the coach composes themselves (the app never
 // sends mail on their behalf — see utils/reminderDraft):
@@ -46,14 +47,16 @@ export const ReminderActions = memo(
 
     const copyDraft = async () => {
       const text = draftToText(draft, recipients);
-      try {
-        await navigator.clipboard.writeText(text);
+      // The shared helper, not navigator.clipboard directly: an in-app
+      // webview (a link opened from a text) has no async Clipboard API, and
+      // calling it there threw before the toast — the button did nothing.
+      if (await copyTextToClipboard(text)) {
         toast.push({
           kind: "success",
           title: "Draft copied",
           message: "Paste it into email or a group chat.",
         });
-      } catch {
+      } else {
         toast.push({
           kind: "error",
           title: "Couldn't copy",

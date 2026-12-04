@@ -34,10 +34,15 @@ describe("rest is owed to every earlier outing, not just the latest", () => {
     expect(b.restSatisfied).toBe(false);
     expect(b.eligible).toBe(false);
     for (const d of ["2026-05-10", "2026-05-11", "2026-05-12"])
-      expect(checkPitchEligibility({ pitching: laundered } as any, d, "10U"))
-        .toBe(false);
+      expect(
+        checkPitchEligibility({ pitching: laundered } as any, d, "10U"),
+      ).toBe(false);
     expect(
-      checkPitchEligibility({ pitching: laundered } as any, "2026-05-13", "10U"),
+      checkPitchEligibility(
+        { pitching: laundered } as any,
+        "2026-05-13",
+        "10U",
+      ),
     ).toBe(true);
   });
 
@@ -77,11 +82,7 @@ describe("rest is owed to every earlier outing, not just the latest", () => {
   });
 
   it("buildPitchingPlan counts the days until the heavy start is served", () => {
-    const plan = buildPitchingPlan(
-      [arm("a", laundered)],
-      "2026-05-10",
-      "10U",
-    );
+    const plan = buildPitchingPlan([arm("a", laundered)], "2026-05-10", "10U");
     expect(plan[0]).toMatchObject({ status: "resting", daysUntilReady: 3 });
   });
 

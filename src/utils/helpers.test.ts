@@ -83,6 +83,7 @@ import {
   rollFinancesForNewSeason,
   effectiveGameType,
   gameTypeLabel,
+  slimGame,
 } from "./helpers";
 
 describe("extractAdvancedStats (section-aware GameChanger stats)", () => {
@@ -3259,5 +3260,32 @@ describe("finances money math", () => {
     // Payment from a kid no longer rostered still shows, with a fallback name.
     expect(rows[6].label).toBe("Team fee — Player");
     expect(transactionLedger(null)).toEqual([]);
+  });
+});
+
+describe("slimGame keeps a game's own settings", () => {
+  // slimGame runs on every lineup save (autosave, Save Game Data, finalize).
+  // It may only trim the roster snapshots inside the lineup — a per-game
+  // override stored beside them must come out the other side untouched, or
+  // the coach's choice is lost the next time the lineup saves.
+  it("keeps the per-game Tournament playing-time override", () => {
+    const fat = {
+      id: "g1",
+      date: "2026-06-20",
+      playingTime: "starters" as const,
+      lineup: [{ P: { id: "p1", name: "Ava", stats: { ab: 40 } } }],
+      battingLineup: [{ id: "p1", name: "Ava", stats: { ab: 40 } }],
+      originalLineup: [{ P: { id: "p1", name: "Ava", stats: { ab: 40 } } }],
+    };
+    const slim = slimGame(fat as any) as any;
+    expect(slim.playingTime).toBe("starters");
+    // …while still doing its job: the heavy per-player data is gone.
+    expect(slim.lineup[0].P.stats).toBeUndefined();
+    expect(slim.lineup[0].P.id).toBe("p1");
+  });
+
+  it("does not invent a playing-time value for a game without one", () => {
+    const slim = slimGame({ id: "g2", date: "2026-06-21", lineup: [] } as any);
+    expect(slim).not.toHaveProperty("playingTime");
   });
 });

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { signInAnonymously } from "firebase/auth";
 import { auth, appId, db } from "../firebase";
 import { APP_NAME } from "../constants/ui";
 import {
@@ -13,6 +12,7 @@ import {
 import { newSignupId, upsertSignupDoc } from "../utils/tryoutSignupDocs";
 import { applyTeamInkVars } from "../utils/contrast";
 import { reportError } from "../utils/errorReporter";
+import { ensurePortalSession } from "../utils/portalAuth";
 import { resolvePortalTeam } from "../utils/portalLinks";
 import { Button, Eyebrow } from "../components/shared";
 import { Icons } from "../icons";
@@ -164,7 +164,10 @@ export const PlayerInfoPortal = () => {
     };
     const init = async () => {
       try {
-        await signInAnonymously(auth);
+        // Not signInAnonymously() outright: that would replace a signed-in
+        // coach's session and sign them out of the app (see
+        // ensurePortalSession).
+        await ensurePortalSession(auth);
       } catch (err) {
         reportError(err, { source: "PlayerInfoPortal.signInAnonymously" });
       }

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { signInAnonymously } from "firebase/auth";
 import { getDoc } from "firebase/firestore";
 import { auth, appId, db } from "../firebase";
 import { APP_NAME } from "../constants/ui";
@@ -17,6 +16,7 @@ import {
 import { newSignupId, upsertSignupDoc } from "../utils/tryoutSignupDocs";
 import { applyTeamInkVars } from "../utils/contrast";
 import { reportError } from "../utils/errorReporter";
+import { ensurePortalSession } from "../utils/portalAuth";
 import { resolvePortalTeam } from "../utils/portalLinks";
 import { portalScheduleRef } from "../utils/portalSchedule";
 import { dateToIsoLocal } from "../utils/dates";
@@ -36,6 +36,10 @@ const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
 // The family's LOCAL today: UTC's has already rolled over by a US evening,
 // which greyed out the rest of today as "past".
 const todayIso = () => dateToIsoLocal(new Date());
+
+// A sane ceiling on dates per submission (a full year), under the rules' 400.
+const MAX_SUBMIT_DATES = 366;
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Human-friendly chip label, e.g. "2026-07-04" → "Jul 4". UTC parts so the
 // label never drifts a day across timezones.
@@ -328,7 +332,10 @@ export const AvailabilityPortal = () => {
     };
     const init = async () => {
       try {
-        await signInAnonymously(auth);
+        // Not signInAnonymously() outright: that would replace a signed-in
+        // coach's session and sign them out of the app (see
+        // ensurePortalSession).
+        await ensurePortalSession(auth);
       } catch (err) {
         reportError(err, { source: "AvailabilityPortal.signInAnonymously" });
       }
@@ -441,7 +448,14 @@ export const AvailabilityPortal = () => {
       );
     if (form.email.trim() && !isValidEmail(form.email))
       return setError("Please enter a valid email address.");
-    if (sortedDates.length === 0)
+    // What the security rules accept for `dates`: bare yyyy-mm-dd strings,
+    // at most 400 — and never more `blocks` than `dates`. Built here from ONE
+    // list (each date once, exactly one block per date, whatever time window
+    // it carries), so a submission can't be refused for its shape.
+    const submitDates = [...new Set(sortedDates)]
+      .filter((d) => ISO_DAY_RE.test(d))
+      .slice(0, MAX_SUBMIT_DATES);
+    if (submitDates.length === 0)
       return setError("Add at least one date your player is unavailable.");
 
     setError(null);
@@ -460,9 +474,8 @@ export const AvailabilityPortal = () => {
       parentName: clampText(form.parentName, SIGNUP_LIMITS.name),
       email: clampText(form.email, SIGNUP_LIMITS.email),
       phone: clampText(form.phone, SIGNUP_LIMITS.phone),
-      // Cap the payload — a sane ceiling on dates per submission.
-      dates: sortedDates.slice(0, 366),
-      blocks: sortedDates.slice(0, 366).map((date) => ({
+      dates: submitDates,
+      blocks: submitDates.map((date) => ({
         date,
         ...(dateDetails[date]?.startTime
           ? { startTime: dateDetails[date].startTime }

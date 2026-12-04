@@ -4,6 +4,7 @@ import { screen, fireEvent, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { StatsTab } from "./StatsTab";
 import { renderWithProviders } from "../test-utils";
+import { dateToIsoLocal } from "../utils/dates";
 
 // The PDF export lazy-loads jspdf and does real canvas work; mock the whole
 // renderer so the screen test only asserts the button wires through to it. The
@@ -317,6 +318,11 @@ describe("StatsTab", () => {
   });
 
   it("surfaces an arm-care banner for an overused Kid-Pitch pitcher", () => {
+    const daysAgo = (n: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() - n);
+      return dateToIsoLocal(d);
+    };
     const kidPitch = {
       ...team,
       pitchingFormat: "Kid Pitch",
@@ -327,11 +333,13 @@ describe("StatsTab", () => {
           number: "1",
           stats: {},
           pitching: {
-            log: [
-              { date: "2026-05-01", pitches: 20 },
-              { date: "2026-05-02", pitches: 20 },
-              { date: "2026-05-03", pitches: 20 },
-            ],
+            // The last three days, relative to the run date: overuse flags
+            // are about "right now" and lapse a week after the last outing,
+            // so fixed calendar dates stop raising one as soon as they age.
+            log: [daysAgo(2), daysAgo(1), daysAgo(0)].map((date) => ({
+              date,
+              pitches: 20,
+            })),
           },
         },
       ],

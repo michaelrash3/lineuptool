@@ -71,3 +71,36 @@ describe("toggleFeature", () => {
     expect(toggleFeature(null, "stats", true)).toEqual([]);
   });
 });
+
+// Playing-time tracking is a reporting module a travel team can switch off.
+describe("playingTime feature", () => {
+  it("is in the catalog, right after Stats, labelled for the Settings switch", () => {
+    const ids = TOGGLEABLE_FEATURES.map((f) => f.id);
+    expect(ids).toContain("playingTime");
+    expect(ids.indexOf("playingTime")).toBe(ids.indexOf("stats") + 1);
+    const entry = TOGGLEABLE_FEATURES.find((f) => f.id === "playingTime")!;
+    expect(entry.label).toBe("Playing Time Tracking");
+    expect(entry.description).toMatch(/playing-time report/i);
+    expect(entry.description).toMatch(/dashboard/i);
+  });
+
+  it("is on by default and stored only as a disabled entry", () => {
+    expect(featureEnabled({}, "playingTime")).toBe(true);
+    expect(featureEnabled({ disabledFeatures: [] }, "playingTime")).toBe(true);
+    const off = toggleFeature([], "playingTime", false);
+    expect(off).toEqual(["playingTime"]);
+    expect(featureEnabled({ disabledFeatures: off }, "playingTime")).toBe(
+      false,
+    );
+    expect(toggleFeature(off, "playingTime", true)).toEqual([]);
+  });
+
+  it("is independent of the Stats switch", () => {
+    expect(featureEnabled({ disabledFeatures: ["stats"] }, "playingTime")).toBe(
+      true,
+    );
+    expect(featureEnabled({ disabledFeatures: ["playingTime"] }, "stats")).toBe(
+      true,
+    );
+  });
+});

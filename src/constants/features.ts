@@ -9,8 +9,8 @@
 // this catalog and can never be turned off.
 //
 // Scope: a toggle hides the TAB and its routes — or, for module-scoped
-// features like "tournaments", the panels/sections that make up the module
-// on a core tab. Shared portal links (tryout signup, availability, player
+// features like "tournaments" and "playingTime", the panels/sections/pages
+// that make up the module on a core tab. Shared portal links (tryout signup, availability, player
 // info) keep working — closing public intake is its own control (e.g.
 // tryoutsOpen), not this switch.
 
@@ -19,6 +19,7 @@ export type TeamFeatureId =
   | "development"
   | "practices"
   | "stats"
+  | "playingTime"
   | "depthChart"
   | "tryouts"
   | "interest"
@@ -56,6 +57,16 @@ export const TOGGLEABLE_FEATURES: ToggleableFeature[] = [
     id: "stats",
     label: "Stats",
     description: "Season stat lines, leaders, and GameChanger imports.",
+  },
+  {
+    // A REPORTING switch only: it hides the season playing-time report and
+    // the dashboard's Bench Equity tile. How lineups are generated is set
+    // elsewhere (Rec games always rotate fairly; Tournament games follow the
+    // team's Tournament playing time setting) and is not affected.
+    id: "playingTime",
+    label: "Playing Time Tracking",
+    description:
+      "Season playing-time report and the playing-time tiles on the dashboard. Turn off if your team doesn't balance innings — lineups are built the same either way.",
   },
   {
     id: "depthChart",

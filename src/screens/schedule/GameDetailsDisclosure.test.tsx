@@ -53,6 +53,24 @@ describe("gameDetailsSummary", () => {
     ]);
   });
 
+  it("flags a Tournament game whose bench isn't on the default rotation", () => {
+    const tourney = { ...base, leagueRuleSet: "USSSA", isTournamentGame: true };
+    expect(
+      gameDetailsSummary({ ...tourney, playingTime: "starters" }).flags,
+    ).toEqual(["Starters play all game"]);
+    expect(
+      gameDetailsSummary({ ...tourney, playingTime: "min1" }).flags,
+    ).toEqual(["Bench plays 1+ inning"]);
+    // The default says nothing, and a Rec game never reads the setting.
+    expect(
+      gameDetailsSummary({ ...tourney, playingTime: "balanced" }).flags,
+    ).toEqual([]);
+    expect(gameDetailsSummary(tourney).flags).toEqual([]);
+    expect(
+      gameDetailsSummary({ ...base, playingTime: "starters" }).flags,
+    ).toEqual([]);
+  });
+
   it("puts home or away and the field with the date", () => {
     expect(
       gameDetailsSummary({ ...base, isHome: false, location: " Field 3 " })

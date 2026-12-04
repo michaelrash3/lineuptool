@@ -294,6 +294,9 @@ export interface Game {
   // Per-game pitching-format override (e.g. one Machine Pitch tournament game
   // on a Kid Pitch team). Falls back to team.pitchingFormat everywhere.
   pitchingFormat?: string;
+  // Per-game override of the team's Tournament playing-time mode. Absent / ""
+  // = use team.tournamentPlayingTime. Read only for Tournament (USSSA) games.
+  playingTime?: PlayingTimeMode | "";
   // Per-game imported stat lines (the season CSV filtered to this game), keyed
   // by player id. When per-game lines exist for a player, their season stats
   // are DERIVED by summing these lines (counting stats sum, rates recompute /
@@ -786,6 +789,9 @@ export interface Team {
   defenseSize?: string;
   battingSize?: string;
   inningsCount?: string;
+  // How much bench players field in Tournament (USSSA) games — see
+  // PlayingTimeMode. Absent = "balanced". Rec games ignore it.
+  tournamentPlayingTime?: PlayingTimeMode;
   // Pitch-count rule set: a preset id ("littleLeague", …) or "custom". Custom
   // reads customPitchLimit (one daily max for the team's age) + optional
   // customRestTiers. Absent = Little League / Pitch Smart default.
@@ -1368,6 +1374,16 @@ export interface PlayerProfile {
   battingValue: number;
 }
 
+// How much bench players (present players who did not earn a starting spot)
+// field in a Tournament (USSSA) game. The starting lineup is the same in every
+// mode; only the rotation behind it changes.
+//   "balanced"  today's rotation: everyone sits at most a third of the game
+//   "min2"      each bench player fields at least 2 innings; starters sit only
+//               as much as that takes
+//   "min1"      the same with 1 inning
+//   "starters"  the starting lineup plays every inning; the bench only bats
+export type PlayingTimeMode = "balanced" | "min2" | "min1" | "starters";
+
 // Top-level argument bundle for generateLineup / generateBattingOnly. Stays
 // permissive (lots of optionals) — call sites (useLineupActions and friends,
 // extracted from App.tsx) pass a slightly different shape on each path.
@@ -1410,6 +1426,9 @@ export interface EngineInput {
   // explicit cap) forces a catcher's innings to be back-to-back.
   catcherMaxInnings?: string;
   catcherConsecutive?: boolean;
+  // Tournament playing-time mode (see PlayingTimeMode). Read ONLY by
+  // generateTournamentLineup; absent or unrecognised = "balanced".
+  playingTime?: PlayingTimeMode;
   // Mid-game removal regeneration. When `fromInning > 0`, the engine pre-fills
   // innings `0..fromInning-1` from `currentLineup` and seeds its per-player
   // state from those placements, so the catcher 2-inning cap / P-cap / OF
@@ -1423,7 +1442,10 @@ export interface EngineInput {
 // paths populate `error` only.
 // One planned tournament substitution: `in` enters at `inning` replacing
 // `out` at `position`; the starter returns at `returnInning` (null when the
-// game is too short for a return stint).
+// game is too short for a return stint). In the starter-first playing-time
+// modes these are read back off the finished grid (describeSubstitutions):
+// `in` comes off the bench at `position`, `out` goes to it, and
+// `returnInning` is the inning `out` is next on the field.
 export interface TournamentSubstitution {
   inning: number; // 1-based
   returnInning: number | null; // 1-based

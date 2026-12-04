@@ -733,9 +733,9 @@ describe("useLineupActions — every roll builds the same engine input", () => {
   it("Re-roll Defense keeps the coach's first-inning pins (the chosen pitcher)", () => {
     const { result } = setup(team("NKB"), inputsFor("NKB"));
     act(() => result.current.regenerateDefense());
-    expect(generateLineupMock.mock.calls[0][0].firstInningOverridesById).toEqual(
-      { P: "p3" },
-    );
+    expect(
+      generateLineupMock.mock.calls[0][0].firstInningOverridesById,
+    ).toEqual({ P: "p3" });
   });
 
   it("Re-roll Defense on a Tournament game runs the tournament pipeline and keeps its plan", () => {
@@ -761,6 +761,32 @@ describe("useLineupActions — every roll builds the same engine input", () => {
       (uiBridge.current.applyResult as jest.Mock).mock.calls[0][0].tournament,
     ).toBe(newPlan);
   });
+
+  // Tournament playing-time mode: the game's own choice, else the team's,
+  // else "balanced" — and the same answer on Generate and on a re-roll.
+  const tournamentRolls = rolls.slice(0, 2);
+  it.each(tournamentRolls)(
+    "%s: the Tournament playing-time mode reaches the engine (game, then team, then balanced)",
+    (_name, run) => {
+      const modeFor = (teamMode?: string, gameMode?: string) => {
+        generateTournamentLineupMock.mockClear();
+        const inputs = inputsFor("USSSA");
+        if (gameMode !== undefined) inputs.currentGame.playingTime = gameMode;
+        const { result } = setup(
+          { ...team("USSSA"), tournamentPlayingTime: teamMode },
+          inputs,
+        );
+        act(() => run(result.current));
+        return generateTournamentLineupMock.mock.calls[0][0].playingTime;
+      };
+      expect(modeFor()).toBe("balanced");
+      expect(modeFor("min2")).toBe("min2");
+      // "" on the game = "use the team's".
+      expect(modeFor("min2", "")).toBe("min2");
+      expect(modeFor("min2", "starters")).toBe("starters");
+      expect(modeFor(undefined, "min1")).toBe("min1");
+    },
+  );
 
   it("Re-roll Defense on a Rec game carries the new quality score", () => {
     const { result, uiBridge } = setup(team("NKB"), inputsFor("NKB"));
@@ -885,7 +911,12 @@ describe("useLineupActions mid-game removal — safety of the automatic fill", (
     BENCH: bench.map(slim),
   });
   // p9 has sat the most by inning index 2, then p8, then p7.
-  const lineup = [inning([9, 8]), inning([9, 7]), inning([9, 8, 7]), inning([8])];
+  const lineup = [
+    inning([9, 8]),
+    inning([9, 7]),
+    inning([9, 8, 7]),
+    inning([8]),
+  ];
   const roster = (over: Record<string, any> = {}) =>
     Array.from({ length: 10 }, (_, i) => ({
       id: `p${i}`,
