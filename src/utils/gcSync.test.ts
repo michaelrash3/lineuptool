@@ -697,7 +697,7 @@ describe("events cancelled in GameChanger", () => {
   const practice = (over: Partial<GcEvent> & { uid: string }): GcEvent =>
     ev({
       summary: "Trash Pandas 8u Practice",
-      opponent: null,
+      opponent: undefined,
       isHome: null,
       ...over,
     });

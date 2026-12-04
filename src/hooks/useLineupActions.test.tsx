@@ -1037,20 +1037,21 @@ describe("useLineupActions mid-game removal — safety of the automatic fill", (
         battingLineup: [],
       };
     });
-    const g = game();
+    // p0 sat the first inning and has pitched since. Replacing a pitcher is
+    // always the engine's call, so this is a full re-solve from inning 2.
+    const played = { ...inning([0, 9]), P: slim(5) };
+    const g = game({ lineup: [played, inning([5, 9]), inning([5, 9])] });
     const { result, updateGame } = setup(
       { players: roster(), games: [g] },
       { currentGame: g },
     );
-    // p9 sat innings 1-3 and leaves from the bench in the third: there is no
-    // spot to hand over, so the engine re-solves from that inning.
     act(() =>
-      result.current.removePlayerMidGame("p9", { fromInning: 2, gameId: "g1" }),
+      result.current.removePlayerMidGame("p0", { fromInning: 1, gameId: "g1" }),
     );
+    expect(generateLineupMock.mock.calls[0][0].fromInning).toBe(1);
     const saved = updateGame.mock.calls[0][1].lineup;
-    expect(saved[0]).toEqual(lineup[0]);
-    expect(saved[1]).toEqual(lineup[1]);
-    expect(saved[2].BENCH.map((p: any) => p.id)).toEqual(["p8", "p7"]);
+    expect(saved[0]).toEqual(played);
+    expect(saved[1].BENCH.map((p: any) => p.id)).toEqual(["p5", "p9"]);
   });
 
   it("the rebuild gets the game's pitching format and pool, like Generate", () => {
