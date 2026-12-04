@@ -2131,6 +2131,7 @@ export const SettingsTab = memo(() => {
               {settingsMenu === "advanced" && (
                 <TeamManagementPanel
                   teams={teams}
+                  isOwner={Boolean(user?.uid) && team.ownerId === user.uid}
                   leaveTeamCmd={leaveTeamCmd}
                   deleteTeamCmd={deleteTeamCmd}
                 />

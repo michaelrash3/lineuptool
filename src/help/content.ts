@@ -1176,7 +1176,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "What gets cleared",
-        body: "Games, current-season stats, and evaluation rounds reset for the new season. Released players leave the active roster; accepted tryout signups you promote come onto it. Archiving also frees storage space in the team document.",
+        body: "Games, current-season stats, and evaluation rounds reset for the new season, along with injury statuses, the catching log, manual award picks, the tryout phase and each player's Returning answer. Released players leave the active roster — and the depth chart and fee-exemption list with it; accepted tryout signups you promote come onto it. Archiving also frees storage space in the team document.",
       },
     ],
     related: ["tryout-grading", "development-view"],
