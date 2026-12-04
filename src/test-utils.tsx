@@ -64,6 +64,10 @@ export const makeTeam = (
     createTeam: jest.fn(),
     team: { players: [], games: [] },
     teams: [],
+    // A test's fixture team is complete from the first render; a test about
+    // the not-delivered-yet window overrides these to false.
+    gamesReady: true,
+    playersReady: true,
     ...overrides,
   }) as TeamContextValue;
 

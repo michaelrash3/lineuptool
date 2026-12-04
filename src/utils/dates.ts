@@ -5,6 +5,8 @@
 // All date-only parsing is done from numeric parts instead of `new Date(raw)`
 // so imports are deterministic and do not shift a day across time zones.
 
+import { parseSeasonLabel } from "./seasonLabel";
+
 const padDatePart = (value: string | number): string =>
   String(value).padStart(2, "0");
 
@@ -144,12 +146,13 @@ export const calculateBaseballAge = (
   currentSeasonStr: string | null | undefined,
 ): number | null => {
   if (!dob) return null;
-  const parts = (currentSeasonStr || "").split(" ");
-  let seasonYear = new Date().getFullYear();
-  if (parts.length > 1) {
-    seasonYear = parseInt(parts[parts.length - 1], 10);
-    if (parts[0].toLowerCase() === "fall") seasonYear += 1;
-  }
+  // No readable year in the label → this calendar year, the same fallback an
+  // empty label always had (Settings flags the label so the coach can fix it).
+  // A fall season plays under the NEXT spring's ages.
+  const season = parseSeasonLabel(currentSeasonStr);
+  const seasonYear = season
+    ? season.year + (season.term === "fall" ? 1 : 0)
+    : new Date().getFullYear();
   const dobDate = new Date(dob);
   if (Number.isNaN(dobDate.getTime())) return null;
   let age = seasonYear - dobDate.getUTCFullYear();

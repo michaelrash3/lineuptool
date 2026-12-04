@@ -139,6 +139,15 @@ describe("RosterLetterPage", () => {
     expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();
   });
 
+  it("holds a loader instead of bouncing while the roster is still arriving", () => {
+    renderLetter("/roster/p1/letter/returning", {
+      team: { ...team, players: [] },
+      playersReady: false,
+    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("ROSTER LIST")).not.toBeInTheDocument();
+  });
+
   it("rejects a kind that doesn't belong to the roster audience", () => {
     renderLetter("/roster/p1/letter/rejection");
     expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();

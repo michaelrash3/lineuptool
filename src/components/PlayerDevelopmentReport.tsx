@@ -2,6 +2,7 @@ import React, { memo, Suspense, useMemo } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { Icons } from "../icons";
 import { PageShell } from "./PageShell";
+import { ScreenLoader } from "./LoadingScreens";
 import { useBackOrFallback } from "../hooks/usePageNav";
 import { findPlayerByParam } from "../utils/playerSlug";
 import { useTeam, useToast } from "../contexts";
@@ -786,10 +787,15 @@ export const PlayerDevelopmentReport = memo(
 // from the team context; an unknown player id lands back on the roster.
 export const PlayerReportPage = memo(() => {
   const { playerId } = useParams();
-  const { team } = useTeam();
+  const { team, playersReady } = useTeam();
   const back = useBackOrFallback(playerId ? `/roster/${playerId}` : "/roster");
   const player = findPlayerByParam(playerId, team.players as any[]);
-  if (!player) return <Navigate to="/roster" replace />;
+  if (!player) {
+    // The roster arrives on its own listener after the app's loading gate
+    // clears — an id missing from a list that hasn't landed isn't unknown yet.
+    if (playersReady === false) return <ScreenLoader />;
+    return <Navigate to="/roster" replace />;
+  }
   return (
     <PlayerDevelopmentReport
       onBack={back}

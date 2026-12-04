@@ -11,6 +11,7 @@ import { playerPathFromId } from "../utils/playerSlug";
 import { APP_NAME, getLocalDateString } from "../constants/ui";
 import { applyLineupSwap, moveBatterTo } from "../utils/lineupSwap";
 import { lineupSignature, battingSignature } from "../utils/lineupSignature";
+import { stableStringify } from "../utils/teamEntityDocs";
 import {
   isPlayerUnavailable,
   evalRoundRecency,
@@ -178,7 +179,21 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
     id: string;
     lineupSig: string;
     battingSig: string;
+    // The game's attendance map as the SERVER last had it (not what is on
+    // screen, which also carries defaults and unsaved taps). The baseline the
+    // per-player merge in the conflict effect compares remote changes to.
+    attendance: Record<string, boolean>;
   } | null>(null);
+  // Which players' attendance THE COACH has changed on this game and not yet
+  // written — as opposed to entries that are on screen only because they were
+  // loaded or defaulted. Attendance is one value per kid and two coaches at a
+  // game routinely mark different kids, so "who edited what" is tracked per
+  // player: a remote change to an untouched player is adopted, a touched
+  // player keeps the coach's tap, and a save writes only what was touched.
+  const touchedAttendanceRef = useRef<{
+    gameId: string | null;
+    ids: Set<string>;
+  }>({ gameId: null, ids: new Set() });
 
   // ----- Autosave -----
   // A built, re-rolled or hand-edited lineup used to live only on screen until
@@ -218,8 +233,22 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   const autosaveBlockedRef = useRef<string | null>(null);
   const [editTick, setEditTick] = useState(0);
   const editedGameRef = useRef<string | null>(null);
-  const markEdited = useCallback(() => {
-    editedGameRef.current = selectedGameIdRef.current;
+  // WHAT was edited on the pending game. An attendance tap used to save the
+  // whole editor — lineup, batting order and all — so a coach marking a kid
+  // late re-wrote a lineup they had never touched over whatever another
+  // coach had just saved. Each kind now writes only its own fields.
+  const editedKindsRef = useRef<{
+    gameId: string | null;
+    lineup: boolean;
+    attendance: boolean;
+  }>({ gameId: null, lineup: false, attendance: false });
+  const markEdited = useCallback((kind: "lineup" | "attendance" = "lineup") => {
+    const gameId = selectedGameIdRef.current;
+    editedGameRef.current = gameId;
+    if (editedKindsRef.current.gameId !== gameId) {
+      editedKindsRef.current = { gameId, lineup: false, attendance: false };
+    }
+    editedKindsRef.current[kind] = true;
     setEditTick((t) => t + 1);
   }, []);
   const updateGameForAutosave = team.updateGame;
@@ -230,28 +259,62 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
     pendingAutosaveRef.current = null;
     if (autosaveBlockedRef.current === pending.gameId) return;
     const s = latestEditorRef.current;
-    const patch = s.lineup
+    // A pending save with no record of what was edited cannot happen through
+    // markEdited; if it ever did, write everything rather than drop an edit.
+    const kinds =
+      editedKindsRef.current.gameId === pending.gameId
+        ? editedKindsRef.current
+        : { lineup: true, attendance: true };
+    // The attendance to store, built PER PLAYER against the freshest copy of
+    // the game: the coach's own taps as tapped; every other player exactly as
+    // already stored (so this save can never revert another coach's mark from
+    // a copy that is seconds stale); and for a player nobody has recorded
+    // yet, the default on screen — the one the lineup was built against, and
+    // the durable record of who was there. The provider then writes only the
+    // entries that actually differ.
+    const stored: Record<string, boolean> =
+      (gamesRef.current || []).find((g: Game) => g.id === pending.gameId)
+        ?.attendance || {};
+    const touched =
+      touchedAttendanceRef.current.gameId === pending.gameId
+        ? touchedAttendanceRef.current.ids
+        : new Set<string>();
+    const attendance: Record<string, boolean> = { ...stored };
+    for (const [id, value] of Object.entries(s.currentGameAttendance || {})) {
+      if (touched.has(id) || !(id in stored)) attendance[id] = value;
+    }
+    const writeLineup = !!s.lineup && kinds.lineup;
+    const patch = writeLineup
       ? {
           lineup: s.lineup,
           battingLineup: s.battingLineup,
-          attendance: s.currentGameAttendance || {},
+          attendance,
           tournamentPlan: s.tournamentPlan || null,
           qualityPenalty:
             typeof s.lineupQualityPenalty === "number"
               ? s.lineupQualityPenalty
               : null,
         }
-      : { attendance: s.currentGameAttendance || {} };
+      : { attendance };
     updateGameForAutosave?.(pending.gameId, patch);
-    // What's on the server is now what's on screen — so the write's own echo
-    // is never read as another coach's change.
+    // What's on the server is now what was written — so the write's own echo
+    // is never read as another coach's change. (The lineup baseline moves
+    // only when the lineup was part of the write.)
     if (loadedGameRef.current?.id === pending.gameId) {
       loadedGameRef.current = {
-        id: pending.gameId,
-        lineupSig: lineupSignature(s.lineup),
-        battingSig: battingSignature(s.battingLineup),
+        ...loadedGameRef.current,
+        ...(writeLineup
+          ? {
+              lineupSig: lineupSignature(s.lineup),
+              battingSig: battingSignature(s.battingLineup),
+            }
+          : {}),
+        attendance,
       };
     }
+    // Nothing is unwritten any more.
+    editedKindsRef.current = { gameId: null, lineup: false, attendance: false };
+    touched.clear();
     setGameSaved(true);
     setTimeout(() => setGameSaved(false), 2000);
   }, [updateGameForAutosave]);
@@ -283,11 +346,21 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       flushAutosave();
     };
   }, [flushAutosave]);
-  // Attendance taps from the Game Day grid: an edit like any other.
+  // Attendance taps from the Game Day grid: an edit — of exactly the players
+  // whose value changed, which is what gets remembered (see
+  // touchedAttendanceRef) and later written.
   const updateCurrentGameAttendance = useCallback(
     (next: Record<string, boolean>) => {
+      const gameId = selectedGameIdRef.current;
+      if (touchedAttendanceRef.current.gameId !== gameId) {
+        touchedAttendanceRef.current = { gameId, ids: new Set() };
+      }
+      const prev = latestEditorRef.current.currentGameAttendance || {};
+      for (const id of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+        if (prev[id] !== next[id]) touchedAttendanceRef.current.ids.add(id);
+      }
       setCurrentGameAttendance(next);
-      markEdited();
+      markEdited("attendance");
     },
     [markEdited],
   );
@@ -308,6 +381,8 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
     // selection replaces the editor state.
     flushAutosave();
     autosaveBlockedRef.current = null;
+    // A different game: nothing on it has been touched yet.
+    touchedAttendanceRef.current = { gameId: selectedGameId, ids: new Set() };
     if (!selectedGameId) {
       loadedGameRef.current = null;
       return;
@@ -318,6 +393,7 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       id: game.id,
       lineupSig: lineupSignature(game.lineup),
       battingSig: battingSignature(game.battingLineup),
+      attendance: game.attendance || {},
     };
     setOpponentName(game.opponent || "");
     setLineup(game.lineup || null);
@@ -347,6 +423,53 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
     const game = team.team.games.find((g: Game) => g.id === selectedGameId);
     if (!game) return;
 
+    // ATTENDANCE first, and on its own terms: per player, not all-or-nothing.
+    // The open editor used to ignore a remote attendance change entirely
+    // (only the lineup was compared) and its next save then wrote the whole
+    // stale map back — the assistant marks three kids absent at the gate, the
+    // head's screen never shows it, and the head's next tap un-marks them.
+    // Now every player whose stored value moved is adopted unless THIS coach
+    // has an unsaved tap on that same player, which stands (and is the only
+    // thing their save will write).
+    const remoteAttendance: Record<string, boolean> = game.attendance || {};
+    const baseAttendance = loadedGameRef.current.attendance;
+    if (stableStringify(remoteAttendance) !== stableStringify(baseAttendance)) {
+      const touched =
+        touchedAttendanceRef.current.gameId === game.id
+          ? touchedAttendanceRef.current.ids
+          : new Set<string>();
+      const moved = [
+        ...new Set([
+          ...Object.keys(remoteAttendance),
+          ...Object.keys(baseAttendance),
+        ]),
+      ].filter(
+        (id) => remoteAttendance[id] !== baseAttendance[id] && !touched.has(id),
+      );
+      loadedGameRef.current = {
+        ...loadedGameRef.current,
+        attendance: remoteAttendance,
+      };
+      if (moved.length > 0) {
+        setCurrentGameAttendance((prev) => {
+          let next = prev;
+          for (const id of moved) {
+            if (id in remoteAttendance) {
+              if (next[id] === remoteAttendance[id]) continue;
+              if (next === prev) next = { ...prev };
+              next[id] = remoteAttendance[id];
+            } else if (id in next) {
+              // Removed on the server (the player left the roster): drop it
+              // here too; a still-rostered player is re-defaulted below.
+              if (next === prev) next = { ...prev };
+              delete next[id];
+            }
+          }
+          return next;
+        });
+      }
+    }
+
     const remoteLineupSig = lineupSignature(game.lineup);
     const remoteBattingSig = battingSignature(game.battingLineup);
     const remoteChanged =
@@ -368,13 +491,16 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
 
     if (!localUnsaved || remoteMatchesLocal) {
       loadedGameRef.current = {
-        id: game.id,
+        ...loadedGameRef.current,
         lineupSig: remoteLineupSig,
         battingSig: remoteBattingSig,
       };
       setLineup(game.lineup || null);
       setBattingLineup(game.battingLineup || null);
-      setCurrentGameAttendance(game.attendance || {});
+      // Attendance is NOT replaced wholesale here any more: the per-player
+      // merge above already adopted everything the coach hasn't touched, and
+      // replacing the map threw away their unsaved taps every time a lineup
+      // save (their own included) echoed back.
     } else {
       // Don't let autosave silently overwrite the other coach: stand down for
       // this game until the coach saves explicitly (or reopens the game).
@@ -394,7 +520,7 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       // Update the snapshot so we don't fire the warning again for the
       // same remote version.
       loadedGameRef.current = {
-        id: game.id,
+        ...loadedGameRef.current,
         lineupSig: remoteLineupSig,
         battingSig: remoteBattingSig,
       };
@@ -436,9 +562,11 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   // (health status on the profile) — the coach can still toggle them back in
   // the Game Day Attendance grid.
   useEffect(() => {
-    const gameDate = team.team.games.find(
+    // The game itself, not just its date: a parent's "out 8–10 am" block
+    // must not default the kid absent for a 5 pm game that day.
+    const selectedGame = team.team.games.find(
       (g: Game) => g.id === selectedGameId,
-    )?.date;
+    );
     const tournaments = team.team.tournaments || [];
     setCurrentGameAttendance((prev) => {
       const next = { ...prev };
@@ -452,7 +580,7 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
           next[p.id] =
             playsGame(p, selectedGameId, tournaments) &&
             p.present !== false &&
-            !isPlayerUnavailable(p, gameDate);
+            !isPlayerUnavailable(p, selectedGame);
           changed = true;
         }
       }
@@ -469,6 +597,19 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   //   - If a specific round is selected, load its grades for editing
   //   - If no round selected (= creating new), load from latest round as a
   //     starting baseline. Coach can then adjust and save as a new round.
+  //
+  // It SEEDS the form; it must never overwrite what the coach has typed
+  // since. It used to re-seed on every evaluationEvents change — and that
+  // list is replaced by every eval-rounds snapshot, including one caused by
+  // an ASSISTANT saving their own round. A head coach halfway down the roster
+  // lost every unsaved grade the moment anyone else on the staff hit Save.
+  // So: a different round (or coach) always seeds; the same round re-seeds
+  // only while the form still holds exactly what it was last seeded with.
+  const teamEvalGradesRef = useRef(teamEvalGrades);
+  useEffect(() => {
+    teamEvalGradesRef.current = teamEvalGrades;
+  });
+  const evalSeedRef = useRef<{ key: string; sig: string } | null>(null);
   useEffect(() => {
     if (!team.user) return;
     const mine = team.team.evaluationEvents
@@ -479,15 +620,34 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       // createdAt-aware: rounds snapped to the same due date used to tie and
       // resolve to the OLDER one, pre-filling stale grades.
       .sort(evalRoundRecency);
-    if (selectedRoundId) {
-      const target = mine.find(
-        (e: EvaluationEvent) => e.id === selectedRoundId,
-      );
-      if (target?.grades) setTeamEvalGrades(target.grades);
-    } else {
-      // Pre-fill with the latest round's grades when starting a new round
-      if (mine[0]?.grades) setTeamEvalGrades(mine[0].grades);
+    // A selected round loads its own grades; "new round" pre-fills with the
+    // latest round's.
+    const seed: Record<string, GradeMap> | undefined = (
+      selectedRoundId
+        ? mine.find((e: EvaluationEvent) => e.id === selectedRoundId)
+        : mine[0]
+    )?.grades;
+    const key = `${team.user.uid}:${selectedRoundId ?? ""}`;
+    const formSig = stableStringify(teamEvalGradesRef.current);
+    const last = evalSeedRef.current;
+    const sameRound = last?.key === key;
+    if (!seed) {
+      // Nothing to seed from (yet). On a round change, what is on screen
+      // becomes the baseline, so grades typed before the rounds arrive count
+      // as the coach's edits rather than as a stale seed.
+      if (!sameRound) evalSeedRef.current = { key, sig: formSig };
+      return;
     }
+    const seedSig = stableStringify(seed);
+    if (sameRound && formSig !== last.sig) {
+      // The coach has unsaved grades on this round: leave the form alone.
+      // If the stored round now EQUALS the form, that is their own save
+      // echoing back — the form is clean again.
+      if (seedSig === formSig) evalSeedRef.current = { key, sig: seedSig };
+      return;
+    }
+    evalSeedRef.current = { key, sig: seedSig };
+    if (seedSig !== formSig) setTeamEvalGrades(seed);
   }, [team.user, team.team.evaluationEvents, selectedRoundId]);
 
   // Lineup edits (swap / add inning / remove inning / reorder batters)
@@ -649,6 +809,23 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
           pendingAutosaveRef.current = null;
         }
         autosaveBlockedRef.current = null;
+        // Every tap on screen was just written: none is "unsaved" any more,
+        // and the stored attendance is what the coach sees.
+        editedKindsRef.current = {
+          gameId: null,
+          lineup: false,
+          attendance: false,
+        };
+        touchedAttendanceRef.current.ids.clear();
+        if (loadedGameRef.current?.id === selectedGameIdRef.current) {
+          loadedGameRef.current = {
+            ...loadedGameRef.current,
+            attendance: {
+              ...loadedGameRef.current.attendance,
+              ...(latestEditorRef.current.currentGameAttendance || {}),
+            },
+          };
+        }
         setGameSaved(true);
         setTimeout(() => setGameSaved(false), 2000);
       },

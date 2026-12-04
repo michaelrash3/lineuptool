@@ -72,7 +72,8 @@ export const calendarFeedWebcalUrl = (
 ): string =>
   calendarFeedUrl(teamId, token, origin).replace(/^https?:/i, "webcal:");
 
-// The whole season, played games included (see includePlayed in ics.ts).
+// The whole season: played games included, and called-off ones kept as
+// cancelled events (see includePlayed / includeCalledOff in ics.ts).
 export const buildCalendarFeedIcs = (
   team: { name?: string; games?: any[] } | null | undefined,
   now: Date = new Date(),
@@ -80,6 +81,7 @@ export const buildCalendarFeedIcs = (
   const name = (team?.name || "").trim() || "Team";
   return buildScheduleIcs(team?.games, name, now, {
     includePlayed: true,
+    includeCalledOff: true,
     calendarName: `${name} schedule`,
   });
 };

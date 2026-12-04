@@ -1,5 +1,23 @@
-import { downloadTeamBackup } from "./teamBackup";
+import { vi } from "vitest";
+import {
+  BACKUP_SIGNUP_LANES,
+  backupLanePlanIsEmpty,
+  describeBackupLaneRestore,
+  downloadTeamBackup,
+  planBackupLaneRestore,
+  runBackupLaneRestore,
+  type BackupLaneCurrent,
+} from "./teamBackup";
 import { getLocalDateString } from "../constants/ui";
+
+const mockUpsertSignupDoc = vi.fn();
+const mockSaveEvalRound = vi.fn();
+vi.mock("./tryoutSignupDocs", () => ({
+  upsertSignupDoc: (...a: unknown[]) => mockUpsertSignupDoc(...a),
+}));
+vi.mock("./evalRounds", () => ({
+  saveEvalRound: (...a: unknown[]) => mockSaveEvalRound(...a),
+}));
 
 describe("downloadTeamBackup", () => {
   let origCreate: unknown;
@@ -53,6 +71,47 @@ describe("downloadTeamBackup", () => {
     expect(anchor!.click).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the blob URL alive while the browser starts the download", () => {
+    // Revoking in the same tick as the click handed Safari and Firefox a dead
+    // URL: the "safety copy" taken before Advance Season saved nothing.
+    vi.useFakeTimers();
+    try {
+      const revoke = (
+        URL as unknown as { revokeObjectURL: ReturnType<typeof jest.fn> }
+      ).revokeObjectURL;
+      downloadTeamBackup({ players: [] }, "t1", "snapshot");
+      expect(anchor!.click).toHaveBeenCalledTimes(1);
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5_000);
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(revoke).toHaveBeenCalledWith("blob:test");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clicks the anchor while it is in the document, then removes it", () => {
+    let attachedAtClick = false;
+    const realCreate = (
+      document.createElement as unknown as {
+        getMockImplementation: () => (tag: string) => HTMLElement;
+      }
+    ).getMockImplementation();
+    jest.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = realCreate(tag);
+      if (tag === "a") {
+        (el as HTMLAnchorElement).click = jest.fn(() => {
+          attachedAtClick = el.isConnected;
+        });
+      }
+      return el;
+    }) as typeof document.createElement);
+    downloadTeamBackup({}, "t1");
+    expect(attachedAtClick).toBe(true);
+    expect(document.querySelector("a[download]")).toBeNull();
+  });
+
   it("defaults to the 'backup' label and tolerates a missing team id", () => {
     downloadTeamBackup({}, null);
     expect(anchor!.download).toBe(
@@ -65,5 +124,201 @@ describe("downloadTeamBackup", () => {
       undefined;
     expect(() => downloadTeamBackup({}, "t1")).not.toThrow();
     expect(anchor).toBeNull();
+  });
+});
+
+describe("restoring the per-entry lanes from a backup", () => {
+  const nothingYet: BackupLaneCurrent = {
+    signups: {
+      tryoutSignups: [],
+      interestSignups: [],
+      playerInfoSubmissions: [],
+      availabilitySubmissions: [],
+    },
+    evalRounds: [],
+  };
+
+  beforeEach(() => {
+    mockUpsertSignupDoc.mockReset().mockResolvedValue(undefined);
+    mockSaveEvalRound.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("plans every signup the file has that the team no longer does", () => {
+    // The Advance Season case: the lane was swept, the file still has it.
+    const plan = planBackupLaneRestore(
+      {
+        tryoutSignups: [
+          { id: "s1", playerName: "Ada" },
+          { id: "s2", playerName: "Bea" },
+        ],
+        availabilitySubmissions: [{ id: "a1", playerId: "p1" }],
+      },
+      nothingYet,
+      "u1",
+    );
+    expect(plan.signups.tryoutSignups.map((e) => e.id)).toEqual(["s1", "s2"]);
+    expect(plan.signups.availabilitySubmissions.map((e) => e.id)).toEqual([
+      "a1",
+    ]);
+    expect(plan.unknownLanes).toEqual([]);
+    expect(backupLanePlanIsEmpty(plan)).toBe(false);
+  });
+
+  it("never plans an entry that still exists — a restore must not overwrite newer data", () => {
+    const plan = planBackupLaneRestore(
+      {
+        tryoutSignups: [
+          { id: "s1", playerName: "stale copy" },
+          { id: "s2", playerName: "Bea" },
+        ],
+        evaluationEvents: [
+          { id: "r1", evaluatorId: "u1", grades: { p1: { hitting: 1 } } },
+        ],
+      },
+      {
+        ...nothingYet,
+        signups: { ...nothingYet.signups, tryoutSignups: [{ id: "s1" }] },
+        evalRounds: [{ id: "r1" }],
+      },
+      "u1",
+    );
+    expect(plan.signups.tryoutSignups.map((e) => e.id)).toEqual(["s2"]);
+    expect(plan.evalRounds).toEqual([]);
+  });
+
+  it("restores only the caller's own evaluation rounds and counts the rest", () => {
+    // The rules stamp a round with the coach who creates it; another coach's
+    // grades cannot be written from this account and must not be re-stamped.
+    const plan = planBackupLaneRestore(
+      {
+        evaluationEvents: [
+          { id: "r1", evaluatorId: "u1" },
+          { id: "r2", evaluatorId: "assistant" },
+          { id: "r3" },
+        ],
+      },
+      nothingYet,
+      "u1",
+    );
+    expect(plan.evalRounds.map((r) => r.id)).toEqual(["r1"]);
+    expect(plan.evalRounds[0].evaluatorId).toBe("u1");
+    expect(plan.otherCoachRounds).toBe(2);
+  });
+
+  it("skips a lane whose current contents are unknown, and says so", () => {
+    const plan = planBackupLaneRestore(
+      {
+        tryoutSignups: [{ id: "s1" }],
+        evaluationEvents: [{ id: "r1", evaluatorId: "u1" }],
+      },
+      {
+        signups: { ...nothingYet.signups, tryoutSignups: null },
+        evalRounds: null,
+      },
+      "u1",
+    );
+    expect(plan.signups.tryoutSignups).toEqual([]);
+    expect(plan.evalRounds).toEqual([]);
+    expect(plan.unknownLanes).toEqual(["tryoutSignups", "evaluationEvents"]);
+  });
+
+  it("ignores entries that cannot be a document, and duplicate ids", () => {
+    const plan = planBackupLaneRestore(
+      {
+        tryoutSignups: [
+          null,
+          "nope",
+          { playerName: "no id" },
+          { id: "a/b" },
+          { id: "" },
+          { id: "__reserved__" },
+          { id: "s1", n: 1 },
+          { id: "s1", n: 2 },
+        ],
+        interestSignups: "not an array",
+      },
+      nothingYet,
+      "u1",
+    );
+    expect(plan.signups.tryoutSignups).toEqual([{ id: "s1", n: 1 }]);
+    expect(plan.signups.interestSignups).toEqual([]);
+  });
+
+  it("a backup with no lane entries plans nothing", () => {
+    const plan = planBackupLaneRestore(
+      { name: "Hawks", players: [] },
+      nothingYet,
+      "u1",
+    );
+    expect(backupLanePlanIsEmpty(plan)).toBe(true);
+    expect(
+      describeBackupLaneRestore(plan, {
+        restored: {
+          tryoutSignups: 0,
+          interestSignups: 0,
+          playerInfoSubmissions: 0,
+          availabilitySubmissions: 0,
+          evaluationEvents: 0,
+        },
+        failed: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it("writes each planned entry through the per-doc helpers and counts failures", async () => {
+    const plan = planBackupLaneRestore(
+      {
+        tryoutSignups: [{ id: "s1" }, { id: "s2" }],
+        interestSignups: [{ id: "i1" }],
+        evaluationEvents: [
+          { id: "r1", evaluatorId: "u1" },
+          { id: "r2", evaluatorId: "other" },
+        ],
+      },
+      nothingYet,
+      "u1",
+    );
+    mockUpsertSignupDoc.mockImplementation(
+      (_db: unknown, _app: unknown, _team: unknown, _lane: unknown, e: any) =>
+        e.id === "s2" ? Promise.reject(new Error("denied")) : Promise.resolve(),
+    );
+    const db = {} as never;
+    const result = await runBackupLaneRestore(db, "app", "t1", plan);
+    expect(mockUpsertSignupDoc).toHaveBeenCalledTimes(3);
+    expect(mockUpsertSignupDoc).toHaveBeenCalledWith(
+      db,
+      "app",
+      "t1",
+      "tryoutSignups",
+      { id: "s1" },
+    );
+    expect(mockSaveEvalRound).toHaveBeenCalledTimes(1);
+    expect(mockSaveEvalRound).toHaveBeenCalledWith(db, "app", "t1", {
+      id: "r1",
+      evaluatorId: "u1",
+    });
+    expect(result.restored.tryoutSignups).toBe(1);
+    expect(result.restored.interestSignups).toBe(1);
+    expect(result.restored.evaluationEvents).toBe(1);
+    expect(result.failed).toBe(1);
+
+    const said = describeBackupLaneRestore(plan, result)!;
+    expect(said.ok).toBe(false);
+    expect(said.message).toContain(
+      "Brought back 1 tryout signup, 1 interest signup and 1 evaluation round.",
+    );
+    expect(said.message).toContain("1 entry could not be saved");
+    expect(said.message).toContain(
+      "Not restored: 1 evaluation round entered by other coaches",
+    );
+  });
+
+  it("covers every family-submission lane", () => {
+    expect([...BACKUP_SIGNUP_LANES].sort()).toEqual([
+      "availabilitySubmissions",
+      "interestSignups",
+      "playerInfoSubmissions",
+      "tryoutSignups",
+    ]);
   });
 });

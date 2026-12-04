@@ -45,6 +45,31 @@ const RETIRED_ARRAY_KEYS = [
   "evaluationEvents",
 ] as const;
 
+// Keys that publish something OUTSIDE the team doc, or point at a sibling doc
+// that only exists for the value the team holds NOW. A backup is a file: it
+// gets e-mailed to an assistant, left in Downloads, restored months later.
+// Restoring these verbatim would
+//   - re-open a calendar subscription link the head coach had turned off
+//     (calendarFeedToken — the token IS the link's only secret), or swap the
+//     live one for a retired one, breaking every family's subscription;
+//   - point the parent-form links back at a share id that was rotated away
+//     precisely because the old link had leaked (tryoutShareId and the
+//     per-date slugs), while orphaning the portalLinks doc of the current one;
+//   - silently re-open (or close) tryout registration (tryoutsOpen /
+//     tryoutsPhase) for a season the coach is not looking at.
+// So a restore keeps whatever the team has for these today. tryoutDates (the
+// schedule itself) is content and still restores.
+const PUBLIC_LINK_KEYS = [
+  "calendarFeedToken",
+  "tryoutShareId",
+  "tryoutDateSlug",
+  "tryoutDateLinks",
+  "tryoutDateBySlug",
+  "tryoutDateSlugs",
+  "tryoutsOpen",
+  "tryoutsPhase",
+] as const;
+
 // Finance arrays whose entries carry a date + amount. sponsorships' date is
 // optional, so only a PRESENT-but-invalid one is repaired there.
 const FINANCE_ENTRY_KEYS = [
@@ -61,6 +86,7 @@ export const sanitizeBackup = (
   const out: Record<string, unknown> = { ...data };
   for (const k of ACL_KEYS) delete out[k];
   for (const k of RETIRED_ARRAY_KEYS) delete out[k];
+  for (const k of PUBLIC_LINK_KEYS) delete out[k];
 
   let repaired = 0;
   const finances = out.finances;

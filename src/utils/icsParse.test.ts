@@ -163,3 +163,97 @@ describe("localDateTimeToIso / isoInstantToLocalTimeInput", () => {
     expect(isoInstantToLocalTimeInput("garbage")).toBe("");
   });
 });
+
+describe("parseGameChangerIcs — hardening", () => {
+  const wrap = (body: string) =>
+    `BEGIN:VCALENDAR\nVERSION:2.0\n${body}\nEND:VCALENDAR\n`;
+
+  it("ignores properties of a component nested in the event (a VALARM's SUMMARY)", () => {
+    const [ev] = parseGameChangerIcs(
+      wrap(`BEGIN:VEVENT
+UID:u1
+DTSTART:20260331T220000Z
+SUMMARY:Hawks vs Cubs
+LOCATION:Field 3
+BEGIN:VALARM
+ACTION:DISPLAY
+SUMMARY:Reminder
+DESCRIPTION:Game soon
+LOCATION:Somewhere else
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT`),
+    );
+    expect(ev.summary).toBe("Hawks vs Cubs");
+    expect(ev.opponent).toBe("Cubs");
+    expect(ev.isHome).toBe(true);
+    expect(ev.location).toBe("Field 3");
+  });
+
+  it("leaves a cancelled event out, and flags it when asked for", () => {
+    const text = wrap(`BEGIN:VEVENT
+UID:on
+DTSTART:20260331T220000Z
+SUMMARY:Hawks vs Cubs
+STATUS:CONFIRMED
+END:VEVENT
+BEGIN:VEVENT
+UID:off
+DTSTART:20260402T220000Z
+SUMMARY:Hawks vs Rays
+STATUS:CANCELLED
+END:VEVENT`);
+    expect(parseGameChangerIcs(text).map((e) => e.uid)).toEqual(["on"]);
+    const all = parseGameChangerIcs(text, { includeCancelled: true });
+    expect(all.map((e) => [e.uid, e.cancelled === true])).toEqual([
+      ["on", false],
+      ["off", true],
+    ]);
+  });
+
+  it("unescapes text in one pass (an escaped backslash is not the start of \\n)", () => {
+    const [ev] = parseGameChangerIcs(
+      wrap(`BEGIN:VEVENT
+UID:u1
+DTSTART:20260331T220000Z
+SUMMARY:Hawks vs Cubs
+LOCATION:Gym\\\\north door\\, Field 2\\nFlorence
+END:VEVENT`),
+    );
+    expect(ev.location).toBe("Gym\\north door, Field 2\nFlorence");
+  });
+
+  it("reads a TZID time as that zone's wall clock, not the device's", () => {
+    const [ev] = parseGameChangerIcs(
+      wrap(`BEGIN:VEVENT
+UID:u1
+DTSTART;TZID=America/Chicago:20260715T180000
+DTEND;TZID=America/Chicago:20260715T200000
+SUMMARY:Hawks vs Cubs
+END:VEVENT`),
+    );
+    // 6 pm Central Daylight Time is 23:00 UTC wherever the test runs.
+    expect(ev.startUtc).toBe("2026-07-15T23:00:00.000Z");
+    expect(ev.endUtc).toBe("2026-07-16T01:00:00.000Z");
+    // ...and standard time in winter.
+    const [winter] = parseGameChangerIcs(
+      wrap(`BEGIN:VEVENT
+UID:u2
+DTSTART;TZID=America/Chicago:20260115T180000
+SUMMARY:Hawks vs Cubs
+END:VEVENT`),
+    );
+    expect(winter.startUtc).toBe("2026-01-16T00:00:00.000Z");
+  });
+
+  it("falls back to device-local time for a zone the runtime doesn't know", () => {
+    const [ev] = parseGameChangerIcs(
+      wrap(`BEGIN:VEVENT
+UID:u1
+DTSTART;TZID=Not/AZone:20260715T180000
+SUMMARY:Hawks vs Cubs
+END:VEVENT`),
+    );
+    expect(ev.startUtc).toBe(new Date(2026, 6, 15, 18, 0, 0).toISOString());
+  });
+});

@@ -72,7 +72,17 @@ describe("buildCalendarFeedIcs", () => {
   it("keeps played games — dropping one would delete it from every subscriber's calendar", () => {
     const feed = buildCalendarFeedIcs(team, now);
     const uids = [...feed.matchAll(/UID:(.+)/g)].map((m) => m[1].trim());
-    expect(uids).toEqual(["game-played@coachscard", "game-next@coachscard"]);
+    // The postponed game stays too, as a cancelled event under its own UID:
+    // left out, it would vanish from (or go stale in) a subscriber's calendar
+    // with nothing to say why.
+    expect(uids).toEqual([
+      "game-played@coachscard",
+      "game-next@coachscard",
+      "game-rained@coachscard",
+    ]);
+    expect(feed.split("UID:game-rained@coachscard")[1]).toContain(
+      "STATUS:CANCELLED",
+    );
     // ...while the one-time download still leaves them out.
     expect(buildScheduleIcs(team.games, "Hawks", now)).not.toContain(
       "game-played",

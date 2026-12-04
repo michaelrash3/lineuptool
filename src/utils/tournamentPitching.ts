@@ -254,6 +254,10 @@ const firstEligibleDate = (
   ruleSet: PitchRuleSet,
 ): string | null => {
   const base = new Date(fromDate).getTime();
+  // A game date that isn't a real date ("TBD") has no "N days later" — and
+  // building the probe from it throws "Invalid time value", which took the
+  // whole planning card down with it.
+  if (!Number.isFinite(base)) return null;
   for (let d = 1; d <= 14; d++) {
     const probe = new Date(base + d * 86_400_000).toISOString().slice(0, 10);
     if (pitchBudgetFor(player.pitching, probe, teamAge, ruleSet).eligible)
@@ -363,7 +367,10 @@ export function assessGamesPlan({
         });
       } else if (!budget.restSatisfied) {
         // The day's budget is fine; the debt is to an EARLIER day's workload,
-        // so the copy names that day and not anything thrown today.
+        // so the copy names that day and not anything thrown today. The day
+        // named is the BINDING one (budget.priorDate) — the outing that keeps
+        // the arm out longest, which need not be the most recent: Fri 70,
+        // Sat 15, Sun 50 is Friday's debt, not Saturday's.
         const ready = firstEligibleDate(hyp, date, teamAge, ruleSet);
         violations.push({
           gameId: game.id,
@@ -425,9 +432,11 @@ export function assessTournamentPlan({
 // tournament-stored entries AND standalone game.pitchPlan entries (the week
 // planner's write target) both fold in — a Wednesday rec-game plan discounts
 // the same arm on Saturday whether or not either game sits in a stored
-// tournament. Old planned entries beyond the rest window are harmless: rest
-// math only reads the most recent throwing day, and consumed entries (game
-// finalized / outing imported) are skipped because the real log carries them.
+// tournament. Old planned entries beyond the rest window are harmless: every
+// earlier throwing day is checked for unserved rest (pitchBudgetFor — a later
+// light outing does not cancel a heavy one's debt), and a day whose rest has
+// been served no longer counts. Consumed entries (game finalized / outing
+// imported) are skipped because the real log carries them.
 // Empty map when the game is unknown or undated (nothing to order against).
 export function priorPlannedOutingsForGame(
   tournaments: Tournament[] | null | undefined,

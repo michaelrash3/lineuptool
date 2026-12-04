@@ -201,3 +201,101 @@ describe("PlayerProfilePage — player names in the URL", () => {
     expect(setViewingPlayerId).toHaveBeenCalledWith("nobody-here");
   });
 });
+
+const mountProfile = (player: Record<string, any>) => {
+  const updatePlayer = jest.fn();
+  const utils = renderWithProviders(
+    <MemoryRouter initialEntries={["/roster/ava"]}>
+      <Routes>
+        <Route path="/roster/:playerId" element={<PlayerProfilePage />} />
+      </Routes>
+    </MemoryRouter>,
+    {
+      team: {
+        team: { ...team, players: [{ ...team.players[0], ...player }] },
+        updatePlayer,
+      },
+      ui: { viewingPlayerId: "p1", setViewingPlayerId: jest.fn() } as any,
+    },
+  );
+  return { updatePlayer, ...utils };
+};
+
+// A parent's availability form can say "out 8–10 am, dentist". The window and
+// the reason used to be dropped on the way to the profile, which listed bare
+// dates only.
+describe("PlayerProfilePage — what the family said about a day off", () => {
+  it("lists a part-of-the-day block with its window and reason, apart from whole-day absences", () => {
+    mountProfile({
+      absences: ["2026-06-10"],
+      availabilityBlocks: [
+        { date: "2026-06-10", reason: "Vacation" },
+        {
+          date: "2026-06-13",
+          startTime: "08:00",
+          endTime: "10:00",
+          reason: "Dentist",
+        },
+      ],
+    });
+    expect(screen.getByText("Part of the day")).toBeInTheDocument();
+    expect(screen.getByText(/8:00 AM–10:00 AM · Dentist/)).toBeInTheDocument();
+    // The whole-day chip carries its reason.
+    expect(screen.getByText(/· Vacation/)).toBeInTheDocument();
+  });
+
+  it("removes one timed block without touching the others or the absence list", () => {
+    const blocks = [
+      { date: "2026-06-13", startTime: "08:00", endTime: "10:00" },
+      { date: "2026-06-14", startTime: "12:00", endTime: "13:00" },
+    ];
+    const { updatePlayer } = mountProfile({
+      absences: ["2026-06-10"],
+      availabilityBlocks: blocks,
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove 2026-06-13 8:00 AM–10:00 AM unavailability",
+      }),
+    );
+    expect(updatePlayer).toHaveBeenCalledWith("p1", {
+      availabilityBlocks: [blocks[1]],
+    });
+  });
+
+  it("removing a whole-day absence takes the form's all-day block for that day with it", () => {
+    const timed = { date: "2026-06-13", startTime: "08:00", endTime: "10:00" };
+    const { updatePlayer } = mountProfile({
+      absences: ["2026-06-10"],
+      availabilityBlocks: [{ date: "2026-06-10", reason: "Vacation" }, timed],
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove absence 2026-06-10" }),
+    );
+    expect(updatePlayer).toHaveBeenCalledWith("p1", {
+      absences: [],
+      availabilityBlocks: [timed],
+    });
+  });
+
+  it("survives a malformed block instead of crashing the profile", () => {
+    mountProfile({
+      availabilityBlocks: [{ date: { nested: true } }, "junk", null],
+    });
+    expect(screen.queryByText("Part of the day")).not.toBeInTheDocument();
+    expect(screen.getByText("Scheduled Absences")).toBeInTheDocument();
+  });
+});
+
+describe("PlayerProfilePage — typed fields save once, not per keystroke", () => {
+  it("writes the jersey number on blur with the finished value", async () => {
+    const { updatePlayer } = mountProfile({});
+    const input = screen.getByLabelText("Number");
+    await userEvent.clear(input);
+    await userEvent.type(input, "27");
+    expect(updatePlayer).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(updatePlayer).toHaveBeenCalledTimes(1);
+    expect(updatePlayer).toHaveBeenCalledWith("p1", { number: "27" });
+  });
+});

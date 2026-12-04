@@ -30,6 +30,7 @@ import { isoInstantToLocalTime } from "../utils/icsParse";
 import { leagueRuleSetLabel } from "../constants/ui";
 import { featureEnabled } from "../constants/features";
 import { useTeam, useUI } from "../contexts";
+import { useToday } from "../hooks/useToday";
 import { LeaderboardCard, EmptyState, MetaRow } from "../components/shared";
 import { WeatherWidget } from "../components/WeatherWidget";
 import { ReminderActions } from "../components/ReminderActions";
@@ -110,11 +111,8 @@ const UpcomingGameCard = memo(
 
     const { games, leagueRuleSet, pitchingFormat } = team;
 
-    const todayStr = useMemo(() => {
-      const d = new Date();
-      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-      return d.toISOString().split("T")[0];
-    }, []);
+    // Live, not frozen at mount: the app is left open overnight (see useToday).
+    const todayStr = useToday();
 
     // Deep-link to a specific game's editor in the Schedule tab (mirrors the
     // hero card's CTA, reused by the compact "no game this week" state).
@@ -434,6 +432,7 @@ const UpcomingGameCard = memo(
               {!isFinal && (
                 <WeatherWidget
                   location={game.location}
+                  homeLocation={team.homeLocation}
                   date={game.date}
                   className="mt-2"
                 />
@@ -1987,11 +1986,7 @@ export const HomeTab = memo(() => {
     (c) => c.role === "Assistant Coach",
   );
 
-  const todayStr = useMemo(() => {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().split("T")[0];
-  }, []);
+  const todayStr = useToday();
 
   const isKidPitch =
     typeof pitchingFormat === "string" &&

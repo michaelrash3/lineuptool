@@ -1,6 +1,7 @@
 import React, { memo, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icons } from "../icons";
+import { useToday } from "../hooks/useToday";
 import { useTeam } from "../contexts";
 import {
   formatGameDateDisplay,
@@ -815,8 +816,8 @@ export const PracticesTab = memo(() => {
   // Upcoming first: the next/soonest practice on top, ascending by date; once a
   // practice's date passes it drops below the upcoming set (past group ordered
   // most-recent-first). Mirrors the Schedule tab's "working set on top" grouping.
+  const today = useToday();
   const practices = useMemo(() => {
-    const today = dateToIsoLocal(new Date());
     const isPast = (p: any) => String(p.date || "") < today;
     return [...(team.practices || [])].sort((a: any, b: any) => {
       const ap = isPast(a) ? 1 : 0;
@@ -826,7 +827,7 @@ export const PracticesTab = memo(() => {
         ? String(b.date).localeCompare(String(a.date)) // past: newest first
         : String(a.date).localeCompare(String(b.date)); // upcoming: soonest first
     });
-  }, [team.practices]);
+  }, [team.practices, today]);
 
   // The season attendance report lives at /practices/attendance-report
   // (see screens/practices/PracticeAttendanceReportPage).

@@ -2073,9 +2073,11 @@ describe("stripPitchingStatsForFormat", () => {
 });
 
 describe("deriveSeasonFromGameLines (per-game lines SUM to season)", () => {
+  // Final by default: only a finalized, non-scrimmage game's lines count.
   const game = (id: any, playerStats: any, extra: any = {}) => ({
     id,
     playerStats,
+    status: "final",
     ...extra,
   });
 
@@ -2164,14 +2166,16 @@ describe("latestGameLineMovement (Recent Movement from per-game imports)", () =>
     {
       id: "a",
       date: "2026-04-01",
+      status: "final",
       playerStats: { p1: { ab: 4, h: 1, obp: 0.25, ops: 0.5 } },
     },
     {
       id: "b",
       date: "2026-05-01",
+      status: "final",
       playerStats: { p1: { ab: 4, h: 3, obp: 0.75, ops: 1.5 } },
     },
-    { id: "c", date: "2026-03-01", playerStats: {} }, // no line for p1
+    { id: "c", date: "2026-03-01", status: "final", playerStats: {} }, // no line for p1
   ];
 
   it("compares the season derived with vs without the newest game", () => {
@@ -2194,9 +2198,19 @@ describe("latestGameLineMovement (Recent Movement from per-game imports)", () =>
 describe("seasonSeriesFromGameLines (profile Recent Movement fallback)", () => {
   it("returns the cumulative season line after each game, chronological", () => {
     const games = [
-      { id: "b", date: "2026-05-01", playerStats: { p1: { ab: 4, h: 3 } } },
-      { id: "a", date: "2026-04-01", playerStats: { p1: { ab: 4, h: 1 } } },
-      { id: "c", date: "2026-06-01", playerStats: {} }, // no line for p1
+      {
+        id: "b",
+        date: "2026-05-01",
+        status: "final",
+        playerStats: { p1: { ab: 4, h: 3 } },
+      },
+      {
+        id: "a",
+        date: "2026-04-01",
+        status: "final",
+        playerStats: { p1: { ab: 4, h: 1 } },
+      },
+      { id: "c", date: "2026-06-01", status: "final", playerStats: {} }, // no line for p1
     ];
     const series = seasonSeriesFromGameLines(games, "p1");
     expect(series).toHaveLength(2);

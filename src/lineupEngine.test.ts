@@ -2569,7 +2569,7 @@ describe("maxPitchesForAge", () => {
     expect(maxPitchesForAge("10U")).toBe(75);
     expect(maxPitchesForAge("11U to 12U")).toBe(85);
     expect(maxPitchesForAge("13U to 14U")).toBe(95);
-    expect(maxPitchesForAge("15U to 18U")).toBe(105);
+    expect(maxPitchesForAge("15U to 18U")).toBe(95);
   });
 
   it("defaults to 105 for an unknown age", () => {

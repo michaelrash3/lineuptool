@@ -14,7 +14,11 @@ import type {
 import type { ProfiledPlayer } from "./types";
 import { buildProfiledPlayers, resolveGameContext } from "./engineContext";
 import { buildPitchingPlan, checkPitchEligibility } from "./pitchRules";
-import { calcPitcherScore, calcCatcherScore } from "./evaluation";
+import {
+  calcPitcherScore,
+  calcCatcherScore,
+  dualRoleBlocked,
+} from "./evaluation";
 import {
   isPositionBlocked,
   isHardRestricted,
@@ -51,6 +55,9 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     catcherMaxInnings,
     catcherConsecutive,
     seed,
+    // Who already pitched / caught earlier TODAY in other games — the same
+    // sets the Rec engine reads for the Kid-Pitch catch<->pitch rule.
+    sameDayRoles,
     // Coach-selected starting pitcher comes through here as { P: playerId },
     // same channel the Rec path uses for first-inning position locks.
     firstInningOverridesById = {},
@@ -94,27 +101,48 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     number: p.number ?? "",
   });
 
+  // Pitch-count checks ask what an arm carries INTO this game, so the game's
+  // own logged outing is left out (same as the Starting Pitcher picker) —
+  // otherwise regenerating after the box score is imported drops the coach's
+  // own starter as "maxed".
+  const pitchOpts = currentGame?.id
+    ? { excludeGameId: currentGame.id as string }
+    : undefined;
+  // Kid-Pitch same-day rule across a doubleheader: whoever caught earlier
+  // today can't pitch this game, and whoever pitched can't catch it. The same
+  // predicate the Rec engine applies (dualRoleBlocked); within THIS game the
+  // rule holds by construction, since one arm is fixed at P and is never in
+  // the catcher chain. Machine/coach pitch is exempt, as in Rec.
+  const sameDay = sameDayRoles as
+    | { pitched?: Set<string>; caught?: Set<string> }
+    | undefined;
+  const sameDayBlocked = (pos: string, p: ProfiledPlayer): boolean =>
+    kidPitch && dualRoleBlocked(undefined, pos, p.id, sameDay);
+
   const eligibleFor = (pos: string, p: ProfiledPlayer | undefined): boolean => {
     if (!p) return false;
+    if (sameDayBlocked(pos, p)) return false;
     if (pos === "C") return isCatcherEligible(p);
     if (isPositionBlocked(p, pos)) return false;
     if (pos === "P" && kidPitch)
-      return checkPitchEligibility(p, gameDate, teamAge, ruleSet);
+      return checkPitchEligibility(p, gameDate, teamAge, ruleSet, pitchOpts);
     return true;
   };
   // Eligibility for a MANUAL override (coach's explicit pick). Authoritative —
   // honor the pick even out of the player's comfortable spots — but still
-  // respect a hard restriction, the catcher opt-in, and (for P) pitch-count
-  // rules, which are safety/legality, not preference.
+  // respect a hard restriction, the catcher opt-in, and (for P/C) the
+  // pitch-count and same-day pitch/catch rules, which are safety/legality,
+  // not preference.
   const eligibleForOverride = (
     pos: string,
     p: ProfiledPlayer | undefined,
   ): boolean => {
     if (!p) return false;
+    if (sameDayBlocked(pos, p)) return false;
     if (pos === "C") return isCatcherEligible(p);
     if (isHardRestricted(p, pos)) return false;
     if (pos === "P" && kidPitch)
-      return checkPitchEligibility(p, gameDate, teamAge, ruleSet);
+      return checkPitchEligibility(p, gameDate, teamAge, ruleSet, pitchOpts);
     return true;
   };
 
@@ -191,10 +219,19 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
       .filter((p) => !used.has(p.id) && eligibleFor(pos, p))
       .sort((a, b) => scoreFor(pos, b) - scoreFor(pos, a));
     if (candidates.length === 0) {
+      // Name the same-day rule when it is what emptied the slot — "check
+      // Comfortable Positions" alone sends the coach to the wrong screen.
+      const sameDayHint = profiled.some(
+        (p) => !used.has(p.id) && sameDayBlocked(pos, p),
+      )
+        ? pos === "P"
+          ? " A player who caught earlier today can't pitch this game."
+          : " A player who pitched earlier today can't catch this game."
+        : "";
       return {
         error: `No eligible player available for ${pos}. Check Comfortable Positions${
           pos === "P" && kidPitch ? " and pitch-count rest days" : ""
-        }.`,
+        }.${sameDayHint}`,
       };
     }
     const remainingPos = fillOrder.filter((x) => x !== pos && !assigned.has(x));
@@ -231,63 +268,9 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
   // avoided. The pitcher is fixed for the game (manual relief changes re-run
   // this generator) and the catcher follows the catcher policy below.
   const fixedP = assigned.get("P");
-  const benchPlayers = profiled
-    .filter((p) => !used.has(p.id))
-    .sort(
-      (a, b) => (b.profile.overallScore || 0) - (a.profile.overallScore || 0),
-    );
-
-  // An EXPLICIT catcher cap (Settings → Catcher Innings, or the per-game
-  // override) applies in tournament games too: once the starting catcher hits
-  // the cap, the best catcher-eligible bench player takes over for the rest of
-  // the game. "auto"/"none" keep tournament catcher continuity (one catcher all
-  // game). No handoff when nobody on the bench can catch.
-  const catcherPolicy = resolveCatcherPolicy(
-    catcherMaxInnings,
-    catcherConsecutive,
-    defenseSize,
-    profiled.length,
-  );
-  const starterC = assigned.get("C");
-  const starterCId = starterC?.id ?? null;
-  let catcherHandoff: TournamentSubstitution | null = null;
-  if (
-    starterC &&
-    catcherPolicy.enforceCap &&
-    catcherPolicy.cap < totalInnings
-  ) {
-    const handoffInning = catcherPolicy.cap + 1;
-    const reliefC = benchPlayers
-      .filter((p) => isCatcherEligible(p) && p.id !== starterC.id)
-      .sort(
-        (a, b) =>
-          calcCatcherScore(b.profile.grades, b.stats) -
-          calcCatcherScore(a.profile.grades, a.stats),
-      )[0];
-    if (reliefC) {
-      catcherHandoff = {
-        inning: handoffInning,
-        returnInning: null,
-        position: "C",
-        in: slim(reliefC),
-        out: slim(starterC),
-      };
-    }
-  }
-
-  // Who catches each inning (1-indexed innings → 0-indexed array). Once the
-  // relief catcher takes over they catch the rest of the way.
-  const catcherByInning: (string | null)[] = [];
-  for (let i = 1; i <= totalInnings; i++) {
-    catcherByInning.push(
-      catcherHandoff && i >= (catcherHandoff.inning as number)
-        ? (catcherHandoff.in?.id ?? starterCId)
-        : starterCId,
-    );
-  }
 
   // Positions that rotate each inning — everything but the fixed P and the
-  // catcher (handled above).
+  // catcher (handled below).
   const fieldPositions = positions.filter((p) => p !== "P" && p !== "C");
   const benchPerInning = Math.max(0, profiled.length - positions.length);
   const sitCap = Math.max(1, Math.floor(totalInnings / 3));
@@ -310,6 +293,112 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
       players.map((p) => p.id),
       fieldEligible,
     ).size === fieldPositions.length;
+
+  // An EXPLICIT catcher cap (Settings → Catcher Innings, or the per-game
+  // override) applies in tournament games too: the game is cut into stints of
+  // `cap` innings and the mask is handed on at each boundary, so no kid
+  // catches past the cap while another catcher is available. (It used to be
+  // ONE handoff to "the rest of the game" — cap 2 over 7 innings left the
+  // relief catching five — and only bench kids were considered, so a starting
+  // third baseman who also catches was never used.) "auto"/"none" keep
+  // tournament catcher continuity (one catcher all game).
+  //
+  // Every catcher-eligible player is a candidate, starters included: when a
+  // fielder takes the mask, the rotation below fills his home spot like any
+  // other open position. The next catcher is the coach's depth-chart order
+  // for C first, then bench catchers, then starters (so a bench catcher comes
+  // in before a starter is pulled off his spot), best catcher score within
+  // each. A candidate is skipped when the rest of the roster couldn't cover
+  // the field without him.
+  //
+  // Not enough catchers for the cap is NOT a build failure — a team with one
+  // catcher still needs a lineup. The least-used other catcher goes back in
+  // (so the load alternates), or the same kid stays on when he is the only
+  // one, and the result carries a warning naming who goes over.
+  const catcherPolicy = resolveCatcherPolicy(
+    catcherMaxInnings,
+    catcherConsecutive,
+    defenseSize,
+    profiled.length,
+  );
+  const starterC = assigned.get("C");
+  const starterCId = starterC?.id ?? null;
+  // Who catches each inning (0-indexed), and the handoff entering each inning.
+  const catcherByInning: (string | null)[] = new Array(totalInnings).fill(
+    starterCId,
+  );
+  const catcherHandoffs = new Map<number, TournamentSubstitution>();
+  const warnings: string[] = [];
+  if (
+    starterC &&
+    catcherPolicy.enforceCap &&
+    catcherPolicy.cap < totalInnings
+  ) {
+    const cap = catcherPolicy.cap;
+    const caught = new Map<string, number>();
+    const catcherScore = (p: ProfiledPlayer) =>
+      calcCatcherScore(p.profile.grades, p.stats);
+    const chartRank = (p: ProfiledPlayer) => {
+      const r = depthRank("C", p.id);
+      return r >= 0 ? r : Number.POSITIVE_INFINITY;
+    };
+    const canCatch = profiled.filter(
+      (p) =>
+        p.id !== fixedP?.id &&
+        isCatcherEligible(p) &&
+        !sameDayBlocked("C", p) &&
+        // Taking him off the field must still leave a full defense.
+        canCoverField(
+          profiled.filter((q) => q.id !== fixedP?.id && q.id !== p.id),
+        ),
+    );
+    const byPreference = (a: ProfiledPlayer, b: ProfiledPlayer) =>
+      chartRank(a) - chartRank(b) ||
+      (homePosOf.has(a.id) ? 1 : 0) - (homePosOf.has(b.id) ? 1 : 0) ||
+      catcherScore(b) - catcherScore(a) ||
+      (a.id < b.id ? -1 : 1);
+    let current = starterC;
+    for (let start = 0; start < totalInnings; start += cap) {
+      const len = Math.min(cap, totalInnings - start);
+      if (start > 0) {
+        const others = canCatch.filter((p) => p.id !== current.id);
+        const next =
+          // Someone with the whole stint left under the cap…
+          others
+            .filter((p) => (caught.get(p.id) || 0) + len <= cap)
+            .sort(byPreference)[0] ||
+          // …else the cap can't be met: whoever has caught least goes back in.
+          [...others].sort(
+            (a, b) =>
+              (caught.get(a.id) || 0) - (caught.get(b.id) || 0) ||
+              byPreference(a, b),
+          )[0];
+        if (next) {
+          catcherHandoffs.set(start + 1, {
+            inning: start + 1,
+            returnInning: null,
+            position: "C",
+            in: slim(next),
+            out: slim(current),
+          });
+          current = next;
+        }
+      }
+      for (let i = start; i < start + len; i++) catcherByInning[i] = current.id;
+      caught.set(current.id, (caught.get(current.id) || 0) + len);
+    }
+    const over = profiled.filter((p) => (caught.get(p.id) || 0) > cap);
+    if (over.length > 0) {
+      const available = new Set([starterC.id, ...canCatch.map((p) => p.id)]);
+      warnings.push(
+        `Catcher limit of ${cap} inning${cap === 1 ? "" : "s"} can't be met — only ${
+          available.size
+        } player${available.size === 1 ? "" : "s"} can catch this game. ${over
+          .map((p) => `${p.name} catches ${caught.get(p.id)}`)
+          .join(", ")}.`,
+      );
+    }
+  }
 
   const sits = new Map<string, number>(profiled.map((p) => [p.id, 0]));
   const innings: Inning[] = [];
@@ -479,9 +568,8 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
         }
       }
     }
-    if (catcherHandoff && i + 1 === catcherHandoff.inning) {
-      substitutions.push(catcherHandoff);
-    }
+    const handoff = catcherHandoffs.get(i + 1);
+    if (handoff) substitutions.push(handoff);
 
     prevBench = bench;
   }
@@ -494,7 +582,9 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
 
   const starterPitcherId = assigned.get("P")?.id;
   const reliefOptions = (
-    kidPitch ? buildPitchingPlan(activePlayers, gameDate, teamAge, ruleSet) : []
+    kidPitch
+      ? buildPitchingPlan(activePlayers, gameDate, teamAge, ruleSet, pitchOpts)
+      : []
   )
     .filter((r) => r.id !== starterPitcherId)
     .map((r) => ({
@@ -514,5 +604,12 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     reliefOptions,
   };
 
-  return { lineup: innings, battingLineup, tournament };
+  return {
+    lineup: innings,
+    battingLineup,
+    tournament,
+    // Soft notes for the coach (e.g. a catcher limit the roster can't meet).
+    // Present only when there is something to say.
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }

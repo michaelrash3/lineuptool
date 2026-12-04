@@ -78,6 +78,42 @@ export const diffEntityArrays = (
   return { sets, deletes };
 };
 
+const isPlainMap = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+// An entry key that can ride a dotted update path as-is. Firestore splits a
+// string path on "." and rejects ~ * / [ ] outright, so a key holding any of
+// those would either address the wrong field or fail the whole write. Every
+// id this app mints (genId, Firestore auto-ids, the GameChanger-derived ids)
+// is inside this set; anything else simply takes the whole-field write.
+const NESTED_KEY_OK = /^[A-Za-z0-9_-]+$/;
+
+// The per-entry patch for ONE keyed-map field, as dotted paths — or null when
+// the caller should write the whole field instead.
+const keyedMapEntryPatch = (
+  field: string,
+  before: unknown,
+  next: unknown,
+  deleteField: () => unknown,
+): Record<string, unknown> | null => {
+  // Nothing stored (or not a map): there is no entry to preserve, and an
+  // update path under a missing parent is not worth reasoning about.
+  if (!isPlainMap(before) || !isPlainMap(next)) return null;
+  const keys = new Set([...Object.keys(before), ...Object.keys(next)]);
+  for (const key of keys) if (!NESTED_KEY_OK.test(key)) return null;
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    const b = before[key];
+    const n = next[key];
+    if (n === undefined) {
+      if (b !== undefined) out[`${field}.${key}`] = deleteField();
+    } else if (stableStringify(b) !== stableStringify(n)) {
+      out[`${field}.${key}`] = n;
+    }
+  }
+  return out;
+};
+
 // The TOP-LEVEL fields that differ between an entry's previous and next value:
 // changed or added keys carry their new value, removed keys a delete sentinel.
 // Used to UPDATE an existing per-entry doc instead of replacing it whole — a
@@ -87,16 +123,33 @@ export const diffEntityArrays = (
 // import vs. a profile edit). Omission still clears a field (it becomes an
 // explicit delete), so "clear by omission" writers keep working. Returns null
 // when nothing changed.
+//
+// `keyedMapFields` goes ONE level deeper for the fields named in it — maps
+// keyed by player id whose writers all hold the whole map (a game's
+// `attendance`). At the top level such a field is one value, so a coach
+// marking Ada absent rewrote every other kid's entry from their own copy and
+// silently undid whatever another coach had just tapped. For these fields the
+// patch carries a dotted path per entry that actually changed
+// ("attendance.p1"), and a delete per entry that vanished. It falls back to
+// the whole-field write whenever a nested path would not be safe or
+// meaningful: the stored value is not a map yet, the next value is not a map,
+// or an entry key is not a plain id (see NESTED_KEY_OK).
 export const entityFieldPatch = (
   prev: Record<string, unknown> | null | undefined,
   next: Record<string, unknown>,
   deleteField: () => unknown,
+  keyedMapFields: readonly string[] = [],
 ): Record<string, unknown> | null => {
   const before = prev || {};
   const patch: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(next)) {
     if (k === "id" || v === undefined) continue;
-    if (stableStringify(before[k]) !== stableStringify(v)) patch[k] = v;
+    if (stableStringify(before[k]) === stableStringify(v)) continue;
+    const nested = keyedMapFields.includes(k)
+      ? keyedMapEntryPatch(k, before[k], v, deleteField)
+      : null;
+    if (nested) Object.assign(patch, nested);
+    else patch[k] = v;
   }
   for (const k of Object.keys(before)) {
     if (k === "id") continue;

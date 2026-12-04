@@ -3,13 +3,11 @@
 // eval-round CSV (utils/evalExport.ts) and the finance ledgerCsv shape.
 
 import { fmt, type Col, type StatRow } from "./statColumns";
+import { csvCell } from "../utils/csv";
 
-// RFC-4180-style escaping: wrap in quotes and double any embedded quote when
-// the value contains a comma, quote, or newline. Same rule the ledger uses.
-const esc = (val: unknown): string => {
-  const str = String(val ?? "");
-  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-};
+// The shared cell writer: RFC-4180 quoting plus formula neutralising (player
+// names reach this file from public forms).
+const esc = csvCell;
 
 interface CsvCategory {
   label: string;

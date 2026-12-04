@@ -10,14 +10,16 @@ const setup = (
   user: { uid: string } | null = { uid: "u1" },
 ) => {
   const updateTeam = jest.fn();
+  const removeTeamMember = jest.fn();
   const { result } = renderHook(() =>
     useTeamMembership({
       teamDataRef: { current: teamData as any },
       updateTeam,
+      removeTeamMember,
       user,
     }),
   );
-  return { updateTeam, result };
+  return { updateTeam, removeTeamMember, result };
 };
 
 describe("setCoachRole", () => {
@@ -67,8 +69,11 @@ describe("addCurrentUserToMembers", () => {
 });
 
 describe("removeMember", () => {
-  it("lets the owner remove a coach, role and all", () => {
-    const { updateTeam, result } = setup(
+  it("lets the owner remove a coach — as a one-uid removal, never a rewritten member list", () => {
+    // Writing `members` back whole (this device's copy minus the removed
+    // coach) dropped anyone who had joined since that copy was read. The
+    // provider's removeTeamMember does arrayRemove + a single-key role delete.
+    const { updateTeam, removeTeamMember, result } = setup(
       {
         ownerId: "owner",
         members: ["owner", "a1", "a2"],
@@ -81,10 +86,9 @@ describe("removeMember", () => {
       ok = result.current.removeMember("a2");
     });
     expect(ok).toBe(true);
-    expect(updateTeam).toHaveBeenCalledWith({
-      members: ["owner", "a1"],
-      coachRoles: { owner: "head", a1: "assistant" },
-    });
+    expect(removeTeamMember).toHaveBeenCalledTimes(1);
+    expect(removeTeamMember).toHaveBeenCalledWith("a2");
+    expect(updateTeam).not.toHaveBeenCalled();
   });
 
   it("is owner-only, and never removes the owner or a non-member", () => {
@@ -104,5 +108,7 @@ describe("removeMember", () => {
     });
     expect(notOwner.updateTeam).not.toHaveBeenCalled();
     expect(owner.updateTeam).not.toHaveBeenCalled();
+    expect(notOwner.removeTeamMember).not.toHaveBeenCalled();
+    expect(owner.removeTeamMember).not.toHaveBeenCalled();
   });
 });

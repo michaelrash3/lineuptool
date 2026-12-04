@@ -8,6 +8,7 @@ import type { EvaluationEvent, Game, GradeMap, Player } from "../types";
 import { getCombinedGrades } from "./grades";
 import { buildPlayerProfile } from "./profile";
 import { DEFAULT_PITCH_RULE_SET } from "./pitchRules";
+import { dateToIsoLocal } from "../utils/dates";
 import type { PitchRuleSet } from "./pitchRules";
 import type { ProfiledPlayer } from "./types";
 
@@ -60,8 +61,10 @@ export function resolveGameContext(input: {
   pitchingFormat?: string;
 }): { ruleSet: PitchRuleSet; gameDate: string; kidPitch: boolean } {
   const ruleSet = input.pitchRuleSet || DEFAULT_PITCH_RULE_SET;
-  const gameDate =
-    input.currentGame?.date || new Date().toISOString().slice(0, 10);
+  // An undated game is planned for "today" — the coach's LOCAL calendar day.
+  // The UTC date is already tomorrow for a US evening, which handed every arm
+  // a free day of rest it hadn't had.
+  const gameDate = input.currentGame?.date || dateToIsoLocal(new Date());
   const kidPitch = /kid/i.test(String(input.pitchingFormat || ""));
   return { ruleSet, gameDate, kidPitch };
 }

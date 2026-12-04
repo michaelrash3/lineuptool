@@ -93,6 +93,15 @@ describe("EvalTrendPage", () => {
     expect(screen.getByText("EVAL TAB")).toBeInTheDocument();
   });
 
+  it("holds a loader instead of bouncing while the roster is still arriving", () => {
+    renderPage("/evaluation/trend/p1", {
+      team: { players: [], evaluationEvents: [] },
+      playersReady: false,
+    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("EVAL TAB")).not.toBeInTheDocument();
+  });
+
   it("redirects assistants to the evaluation tab", () => {
     renderPage("/evaluation/trend/p1", { currentRole: "assistant" });
     expect(screen.getByText("EVAL TAB")).toBeInTheDocument();

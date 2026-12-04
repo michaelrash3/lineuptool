@@ -7,6 +7,13 @@ import React, {
   useId,
 } from "react";
 import { Icons } from "../icons";
+import { DraftInput } from "./DraftInput";
+import {
+  describeBlock,
+  formatBlockWindow,
+  isTimedBlock,
+  sanitizeAvailabilitySubmission,
+} from "../utils/availability";
 import {
   formatStat,
   formatGameDateDisplay,
@@ -87,6 +94,27 @@ const ScheduledAbsencesCard = memo(({ player, updatePlayer }: any) => {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const ranges = foldAbsenceRanges(player.absences);
+  // What the parent's availability form said beyond the bare dates. Timed
+  // blocks aren't in `absences` at all (they only sit the kid out of a game
+  // that overlaps the window), so without this list the coach would never
+  // see them; whole-day ones lend their reason to the chip below.
+  const formBlocks = sanitizeAvailabilitySubmission({
+    dates: [],
+    blocks: Array.isArray(player.availabilityBlocks)
+      ? player.availabilityBlocks
+      : [],
+  }).blocks;
+  const timedBlocks = formBlocks.filter(isTimedBlock);
+  const reasonByDate = new Map(
+    formBlocks
+      .filter((b) => !isTimedBlock(b) && b.reason)
+      .map((b) => [b.date, b.reason as string]),
+  );
+  const removeBlocks = (drop: (b: any) => boolean) =>
+    (Array.isArray(player.availabilityBlocks)
+      ? player.availabilityBlocks
+      : []
+    ).filter((b: any) => !drop(b));
   const addRange = () => {
     if (!fromDate) return;
     updatePlayer(player.id, {
@@ -115,6 +143,11 @@ const ScheduledAbsencesCard = memo(({ player, updatePlayer }: any) => {
               {r.from === r.to
                 ? formatGameDateDisplay(r.from)
                 : `${formatGameDateDisplay(r.from)} – ${formatGameDateDisplay(r.to)}`}
+              {r.from === r.to && reasonByDate.get(r.from) && (
+                <span className="font-medium normal-case whitespace-normal">
+                  · {reasonByDate.get(r.from)}
+                </span>
+              )}
               <button
                 type="button"
                 aria-label={
@@ -122,17 +155,68 @@ const ScheduledAbsencesCard = memo(({ player, updatePlayer }: any) => {
                     ? `Remove absence ${r.from}`
                     : `Remove absence ${r.from} to ${r.to}`
                 }
-                onClick={() =>
+                onClick={() => {
+                  // The form's all-day blocks for these days go with them:
+                  // left behind, they would keep marking the kid out.
+                  const blocks = removeBlocks(
+                    (b) =>
+                      !isTimedBlock(b) &&
+                      r.dates.includes(String(b?.date).slice(0, 10)),
+                  );
                   updatePlayer(player.id, {
                     absences: removeAbsenceDates(player.absences, r.dates),
-                  })
-                }
+                    ...(blocks.length !==
+                    (player.availabilityBlocks || []).length
+                      ? { availabilityBlocks: blocks }
+                      : {}),
+                  });
+                }}
                 className="tap p-0.5 rounded hover:bg-warn-bg text-warnfg"
               >
                 <Icons.X className="w-3 h-3" />
               </button>
             </span>
           ))}
+        </div>
+      )}
+      {timedBlocks.length > 0 && (
+        <div className="mb-3">
+          <div className="text-[10px] font-black uppercase tracking-widest text-ink-3 mb-1.5">
+            Part of the day
+          </div>
+          <ul className="flex flex-col gap-1.5">
+            {timedBlocks.map((b) => (
+              <li
+                key={`${b.date}|${b.startTime}|${b.endTime}`}
+                className="t-chip pl-2 pr-1 py-1 rounded-md bg-warn-bg border border-line text-warnfg tabular-nums inline-flex items-center gap-1 justify-between"
+              >
+                <span className="min-w-0">
+                  {formatGameDateDisplay(b.date)} · {describeBlock(b)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${b.date} ${formatBlockWindow(b)} unavailability`}
+                  onClick={() =>
+                    updatePlayer(player.id, {
+                      availabilityBlocks: removeBlocks(
+                        (x) =>
+                          String(x?.date).slice(0, 10) === b.date &&
+                          x?.startTime === b.startTime &&
+                          x?.endTime === b.endTime,
+                      ),
+                    })
+                  }
+                  className="tap p-0.5 rounded hover:bg-warn-bg text-warnfg shrink-0"
+                >
+                  <Icons.X className="w-3 h-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="t-meta text-ink-3 mt-1.5">
+            From the availability form. Only a game that overlaps the window
+            marks {player.name?.split(" ")[0] || "them"} absent.
+          </p>
         </div>
       )}
       <div className="flex flex-col gap-2">
@@ -748,13 +832,14 @@ const PlayerProfile = memo(() => {
                   >
                     Number
                   </label>
-                  <input
+                  <DraftInput
+                    // Keyed by player: the pager swaps players under this
+                    // same component, and a draft must not follow it.
+                    key={player.id}
                     id={`${fieldId}-number`}
                     type="text"
-                    value={player.number || ""}
-                    onChange={(e) =>
-                      updatePlayer(player.id, { number: e.target.value })
-                    }
+                    value={String(player.number ?? "")}
+                    onCommit={(number) => updatePlayer(player.id, { number })}
                     className="w-full p-2.5 bg-surface border border-line rounded-xl outline-none focus:ring-2 focus:ring-[var(--team-primary)] text-sm font-bold disabled:bg-app disabled:text-ink-3 shadow-inner"
                   />
                 </div>
@@ -1753,13 +1838,14 @@ const PlayerProfile = memo(() => {
                   >
                     {label}
                   </label>
-                  <input
+                  <DraftInput
+                    key={player.id}
                     id={`${fieldId}-${key}`}
                     type="text"
-                    value={player[key] || ""}
+                    value={String(player[key] ?? "")}
                     disabled={!editingContact}
-                    onChange={(e) =>
-                      updatePlayer(player.id, { [key]: e.target.value })
+                    onCommit={(next) =>
+                      updatePlayer(player.id, { [key]: next })
                     }
                     className="w-full p-3 bg-surface border border-line rounded-xl outline-none focus:ring-2 focus:ring-[var(--team-primary)] text-sm font-bold disabled:bg-app disabled:text-ink-3 shadow-inner"
                   />

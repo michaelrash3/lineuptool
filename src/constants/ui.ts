@@ -1,5 +1,6 @@
 // UI-only constants extracted from App.jsx Section 4.
 import type { DrillDefinition } from "../types";
+import { parseSeasonLabel } from "../utils/seasonLabel";
 import {
   resolveEvalCategories,
   type EvalCategoryConfig,
@@ -521,15 +522,15 @@ export interface NextSeason {
 export const computeNextSeason = (
   currentSeasonStr: string,
 ): NextSeason | null => {
-  const parts = (currentSeasonStr || "").split(" ");
-  if (parts.length < 2) return null;
-  const season = parts[0].toLowerCase();
-  const year = parseInt(parts[parts.length - 1], 10);
-  if (Number.isNaN(year)) return null;
-  if (season === "spring") {
-    return { nextSeason: `Fall ${year}`, shouldBump: true };
-  } else if (season === "fall") {
-    return { nextSeason: `Spring ${year + 1}`, shouldBump: false };
+  // The shared parser (utils/seasonLabel.ts), so this and the age math can't
+  // disagree about what a label means. Only the Spring ⇄ Fall ladder has a
+  // "next": a bare year or a summer/winter label returns null.
+  const parsed = parseSeasonLabel(currentSeasonStr);
+  if (!parsed) return null;
+  if (parsed.term === "spring") {
+    return { nextSeason: `Fall ${parsed.year}`, shouldBump: true };
+  } else if (parsed.term === "fall") {
+    return { nextSeason: `Spring ${parsed.year + 1}`, shouldBump: false };
   }
   return null;
 };

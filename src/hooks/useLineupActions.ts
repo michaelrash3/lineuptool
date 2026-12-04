@@ -7,11 +7,96 @@ import {
 } from "../lineupEngine";
 import {
   isCatcherEligible,
-  isHardRestricted,
+  isPositionBlocked,
 } from "../lineupEngine/eligibility";
 import { removeFromInning } from "../lineup/inGameSwap";
 import { sameDayRoleSets, genId, playsGame, slimGame } from "../utils/helpers";
-import type { ToastContextValue } from "../types";
+import { lineupSignature } from "../utils/lineupSignature";
+import type { EngineInput, EngineResult, ToastContextValue } from "../types";
+
+// ----- One place that decides what the engine is told -----
+// Generate, Re-roll Defense, Re-roll Batting and the mid-game rebuild all
+// describe the SAME game to the engine. They used to each spell the input out
+// by hand, and drifted: Re-roll Defense forgot the pitching format (so a
+// Kid-Pitch game lost its game-long pitcher and the pitch/catch rule), both
+// re-rolls skipped the sub gate, and Re-roll Defense always ran the Rec engine
+// even on a Tournament game. Everything below is shared so they cannot.
+
+// Tournament (USSSA) games use the scripted tournament pipeline; Rec keeps the
+// fairness engine.
+const isTournamentGame = (team: any, game: any): boolean =>
+  (game?.leagueRuleSet || team?.leagueRuleSet) === "USSSA";
+
+const isKidPitchGame = (team: any, game: any): boolean =>
+  /kid/i.test(String(game?.pitchingFormat || team?.pitchingFormat || ""));
+
+// Who is in the player pool for a game.
+//  - Roster-inactive kids never play, even if a stale attendance map still has
+//    them marked present from before they went inactive.
+//  - playsGame is the sub gate: a tournament sub is only in the pool for the
+//    games of the tournament they were brought in for, whatever an attendance
+//    map carried over from another game happens to say.
+const playersInGame = (team: any, game: any, attendance: any): any[] =>
+  (team?.players || []).filter(
+    (p: any) =>
+      p?.id &&
+      p.present !== false &&
+      (attendance || {})[p.id] !== false &&
+      playsGame(p, game?.id, team?.tournaments),
+  );
+
+// Everything about the team + game the engine needs, apart from what differs
+// per action (who is active, the seed, pins, fairness, a mid-game history) —
+// those come in through `over`.
+const buildEngineInput = (
+  team: any,
+  game: any,
+  over: Partial<EngineInput> & { activePlayers: any[] },
+): EngineInput => ({
+  allPlayers: team.players || [],
+  games: team.games || [],
+  evaluationEvents: team.evaluationEvents || [],
+  currentGame: game,
+  totalInnings: parseInt(game?.inningsCount || team.inningsCount, 10) || 6,
+  leagueRuleSet: game?.leagueRuleSet || team.leagueRuleSet,
+  competitive: isTournamentGame(team, game),
+  depthChart: team.depthChart,
+  pitchRuleSet: resolvePitchRuleSet({
+    pitchRuleSet: team.pitchRuleSet,
+    customPitchLimit: team.customPitchLimit,
+    customRestTiers: team.customRestTiers,
+  }),
+  sameDayRoles: sameDayRoleSets(team.players, game?.date, game?.id),
+  teamAge: team.teamAge,
+  defenseSize: game?.defenseSize || team.defenseSize,
+  positionLock: game?.positionLock || team.positionLock,
+  battingSize: game?.battingSize || team.battingSize,
+  pitchingFormat: game?.pitchingFormat || team.pitchingFormat,
+  catcherMaxInnings: game?.catcherMaxInnings || team.catcherMaxInnings,
+  catcherConsecutive: game?.catcherConsecutive ?? team.catcherConsecutive,
+  isBigGame: game?.isBigGame === true,
+  ...over,
+});
+
+// Run an engine entry point without letting an exception escape the tap
+// handler: a thrown error comes back as an ordinary `{ error }` result, so the
+// caller shows its usual "couldn't build" toast instead of the button doing
+// nothing (and, mid-game, the removal silently not happening).
+const runEngineSafely = (
+  fn: (input: EngineInput) => EngineResult,
+  input: EngineInput,
+): EngineResult => {
+  try {
+    return fn(input);
+  } catch (err) {
+    console.error("[lineup] engine threw:", err);
+    return {
+      error: `Something went wrong building the lineup (${
+        err instanceof Error ? err.message : String(err)
+      }). Nothing was changed.`,
+    };
+  }
+};
 
 // Lineup generation, undo, save, templates, and mid-game player removal —
 // extracted from App.tsx's TeamProvider. These reach into the engine plus the
@@ -102,6 +187,11 @@ export const useLineupActions = ({
     uiBridge.current.applyResult({
       lineup: snap.lineup,
       battingLineup: snap.battingLineup,
+      // The grid is only half of a Tournament lineup: restoring it without the
+      // starters/subs/relief plan (and the quality chip) left the editor with
+      // a null plan that the next Save then persisted.
+      qualityPenalty: snap.qualityPenalty,
+      tournament: snap.tournamentPlan,
     });
   }, [teamDataRef, uiBridge, previousLineupRef]);
 
@@ -118,6 +208,8 @@ export const useLineupActions = ({
         firstInningLineup,
         previousLineup,
         previousBattingLineup,
+        lineupQualityPenalty,
+        tournamentPlan,
       } = inputs;
       if (!currentGame) {
         toast.push({ kind: "error", title: "No game selected" });
@@ -138,16 +230,11 @@ export const useLineupActions = ({
         ...(options.firstInningOverrides || {}),
       };
 
-      const presentPlayers = teamDataRef.current.players.filter(
-        // Roster-inactive kids never play, even if a stale attendance map
-        // still has them marked present from before they went inactive.
-        // playsGame is the sub gate: a tournament sub is only in the pool for
-        // the games of the tournament they were brought in for, whatever an
-        // attendance map carried over from another game happens to say.
-        (p: any) =>
-          p.present !== false &&
-          currentGameAttendance[p.id] !== false &&
-          playsGame(p, currentGame.id, teamDataRef.current.tournaments),
+      const team = teamDataRef.current;
+      const presentPlayers = playersInGame(
+        team,
+        currentGame,
+        currentGameAttendance,
       );
       if (presentPlayers.length < 7) {
         toast.push({
@@ -160,57 +247,16 @@ export const useLineupActions = ({
 
       // Tournament (USSSA) games build the scripted starters/subs plan via the
       // parallel tournament pipeline; Rec keeps the fairness engine untouched.
-      const isTournamentGame =
-        (currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet) ===
-        "USSSA";
-      const engineFn = isTournamentGame
-        ? engineGenerateTournamentLineup
-        : engineGenerateLineup;
-      const result = engineFn({
-        activePlayers: presentPlayers,
-        allPlayers: teamDataRef.current.players,
-        games: teamDataRef.current.games,
-        evaluationEvents: teamDataRef.current.evaluationEvents,
-        currentGame,
-        firstInningOverridesById,
-        totalInnings:
-          parseInt(
-            currentGame.inningsCount || teamDataRef.current.inningsCount,
-            10,
-          ) || 6,
-        leagueRuleSet:
-          currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet,
-        competitive:
-          (currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet) ===
-          "USSSA",
-        depthChart: teamDataRef.current.depthChart,
-        pitchRuleSet: resolvePitchRuleSet({
-          pitchRuleSet: teamDataRef.current.pitchRuleSet,
-          customPitchLimit: teamDataRef.current.customPitchLimit,
-          customRestTiers: teamDataRef.current.customRestTiers,
+      const tournamentGame = isTournamentGame(team, currentGame);
+      const result = runEngineSafely(
+        tournamentGame ? engineGenerateTournamentLineup : engineGenerateLineup,
+        buildEngineInput(team, currentGame, {
+          activePlayers: presentPlayers,
+          firstInningOverridesById,
+          seed,
+          relaxFairness,
         }),
-        sameDayRoles: sameDayRoleSets(
-          teamDataRef.current.players,
-          currentGame.date,
-          currentGame.id,
-        ),
-        teamAge: teamDataRef.current.teamAge,
-        defenseSize: currentGame.defenseSize || teamDataRef.current.defenseSize,
-        positionLock:
-          currentGame.positionLock || teamDataRef.current.positionLock,
-        battingSize: currentGame.battingSize || teamDataRef.current.battingSize,
-        pitchingFormat:
-          currentGame.pitchingFormat || teamDataRef.current.pitchingFormat,
-        catcherMaxInnings:
-          currentGame.catcherMaxInnings ||
-          teamDataRef.current.catcherMaxInnings,
-        catcherConsecutive:
-          currentGame.catcherConsecutive ??
-          teamDataRef.current.catcherConsecutive,
-        seed,
-        relaxFairness,
-        isBigGame: currentGame.isBigGame === true,
-      });
+      );
 
       if (result.error) {
         // Engine internally retries with relaxed fairness if strict fairness
@@ -234,6 +280,8 @@ export const useLineupActions = ({
         gameId: currentGame.id,
         lineup: previousLineup,
         battingLineup: previousBattingLineup,
+        qualityPenalty: lineupQualityPenalty,
+        tournamentPlan,
       };
       uiBridge.current.applyResult(result);
 
@@ -258,7 +306,7 @@ export const useLineupActions = ({
       // in competitive mode — see effectiveRelax in lineupEngine — so the only
       // thing this hides for Tournament is the intentional relaxFairness path.)
       const showAsRelaxed =
-        (relaxFairness || internallyRelaxed) && !isTournamentGame;
+        (relaxFairness || internallyRelaxed) && !tournamentGame;
       // When the engine fell back, show the ACTUAL blocker that defeated
       // strict fairness (e.g. "Bench schedule couldn't satisfy…") so the
       // cause can be locked down, not just a generic note.
@@ -274,15 +322,26 @@ export const useLineupActions = ({
         relaxedInns.length > 0
           ? ` Rotation eased in inning ${relaxedInns.join(", ")} to keep a full, fair defense.`
           : "";
-      const successMessage = !showAsRelaxed
-        ? hasPrev
-          ? `Tap Undo to restore the previous lineup.${lockNote}`
-          : lockNote.trim()
-        : internallyRelaxed
-          ? `Strict fairness blocked — ${relaxedBlocker} Built one-game balanced instead; catch up over future games.`
-          : "Built without considering past games. Some kids may bench more than others this season.";
+      // Soft notes the engine attached to a lineup it DID build (e.g. a
+      // catcher innings limit the roster can't meet) — the coach has a lineup,
+      // but should know which rule gave.
+      const engineWarnings = (
+        Array.isArray(result.warnings) ? result.warnings : []
+      ).filter((w: unknown): w is string => typeof w === "string" && !!w);
+      const warningNote =
+        engineWarnings.length > 0 ? ` ${engineWarnings.join(" ")}` : "";
+      const successMessage = (
+        (!showAsRelaxed
+          ? hasPrev
+            ? `Tap Undo to restore the previous lineup.${lockNote}`
+            : lockNote.trim()
+          : internallyRelaxed
+            ? `Strict fairness blocked — ${relaxedBlocker} Built one-game balanced instead; catch up over future games.`
+            : "Built without considering past games. Some kids may bench more than others this season.") +
+        warningNote
+      ).trim();
       const toastId = toast.push({
-        kind: showAsRelaxed ? "warn" : "success",
+        kind: showAsRelaxed || engineWarnings.length > 0 ? "warn" : "success",
         title: showAsRelaxed
           ? "Lineup built (one-game balance)"
           : "Lineup generated",
@@ -323,6 +382,12 @@ export const useLineupActions = ({
   // order. The engine still computes both halves, but we throw away its
   // batting output and reapply the existing one. Mirror of
   // `regenerateBatting` from the other direction.
+  //
+  // It is the SAME build as Generate with a new seed — same player pool, same
+  // engine for the game's league, same rules (see buildEngineInput). A
+  // Tournament game therefore goes back through the tournament pipeline and
+  // keeps its starters/subs/relief plan instead of being replaced by a Rec
+  // rotation with the plan wiped.
   const regenerateDefense = useCallback(() => {
     const inputs = uiBridge.current.getInputs();
     if (!inputs) return;
@@ -332,6 +397,8 @@ export const useLineupActions = ({
       firstInningLineup,
       lineup,
       battingLineup,
+      lineupQualityPenalty,
+      tournamentPlan,
     } = inputs;
     if (!currentGame) {
       toast.push({ kind: "error", title: "No game selected" });
@@ -345,8 +412,11 @@ export const useLineupActions = ({
       });
       return;
     }
-    const presentPlayers = teamDataRef.current.players.filter(
-      (p: any) => p.present !== false && currentGameAttendance[p.id] !== false,
+    const team = teamDataRef.current;
+    const presentPlayers = playersInGame(
+      team,
+      currentGame,
+      currentGameAttendance,
     );
     if (presentPlayers.length < 7) {
       toast.push({
@@ -357,48 +427,16 @@ export const useLineupActions = ({
       return;
     }
 
-    const result = engineGenerateLineup({
-      activePlayers: presentPlayers,
-      allPlayers: teamDataRef.current.players,
-      games: teamDataRef.current.games,
-      evaluationEvents: teamDataRef.current.evaluationEvents,
-      currentGame,
-      firstInningOverridesById: firstInningLineup,
-      totalInnings:
-        parseInt(
-          currentGame.inningsCount || teamDataRef.current.inningsCount,
-          10,
-        ) || 6,
-      leagueRuleSet:
-        currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet,
-      competitive:
-        (currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet) ===
-        "USSSA",
-      depthChart: teamDataRef.current.depthChart,
-      pitchRuleSet: resolvePitchRuleSet({
-        pitchRuleSet: teamDataRef.current.pitchRuleSet,
-        customPitchLimit: teamDataRef.current.customPitchLimit,
-        customRestTiers: teamDataRef.current.customRestTiers,
+    const tournamentGame = isTournamentGame(team, currentGame);
+    const result = runEngineSafely(
+      tournamentGame ? engineGenerateTournamentLineup : engineGenerateLineup,
+      buildEngineInput(team, currentGame, {
+        activePlayers: presentPlayers,
+        firstInningOverridesById: firstInningLineup || {},
+        seed: Date.now() + Math.floor(Math.random() * 1e6),
+        relaxFairness: currentGame.applySeasonalFairness === false,
       }),
-      sameDayRoles: sameDayRoleSets(
-        teamDataRef.current.players,
-        currentGame.date,
-        currentGame.id,
-      ),
-      teamAge: teamDataRef.current.teamAge,
-      defenseSize: currentGame.defenseSize || teamDataRef.current.defenseSize,
-      positionLock:
-        currentGame.positionLock || teamDataRef.current.positionLock,
-      battingSize: currentGame.battingSize || teamDataRef.current.battingSize,
-      catcherMaxInnings:
-        currentGame.catcherMaxInnings || teamDataRef.current.catcherMaxInnings,
-      catcherConsecutive:
-        currentGame.catcherConsecutive ??
-        teamDataRef.current.catcherConsecutive,
-      seed: Date.now() + Math.floor(Math.random() * 1e6),
-      relaxFairness: currentGame.applySeasonalFairness === false,
-      isBigGame: currentGame.isBigGame === true,
-    });
+    );
 
     if (result.error) {
       toast.push({
@@ -410,16 +448,40 @@ export const useLineupActions = ({
       return;
     }
 
+    // A Tournament defense is scripted — best nine by depth chart around the
+    // chosen pitcher — so a re-roll with nothing changed lands on the same
+    // grid. Say so rather than announce a re-roll that moved nobody (and arm
+    // an Undo with nothing to undo).
+    if (
+      tournamentGame &&
+      lineupSignature(result.lineup) === lineupSignature(lineup)
+    ) {
+      toast.push({
+        kind: "info",
+        title: "Defense unchanged",
+        message:
+          "A Tournament defense is your best lineup from the depth chart and starting pitcher, so re-rolling gives the same one. Change the depth chart or the pitcher, or tap two players to swap them.",
+        duration: 8000,
+      });
+      return;
+    }
+
     dismissLiveUndoToast();
     previousLineupRef.current = {
       gameId: currentGame.id,
       lineup,
       battingLineup,
+      qualityPenalty: lineupQualityPenalty,
+      tournamentPlan,
     };
     uiBridge.current.applyResult({
       lineup: result.lineup,
       // Preserve the existing batting order — re-roll only touched defense.
       battingLineup,
+      // The new defense's own quality score and (Tournament) plan ride along;
+      // dropping them cleared the chip and nulled the substitution plan.
+      qualityPenalty: result.qualityPenalty,
+      tournament: result.tournament,
     });
     const toastId = toast.push({
       kind: "success",
@@ -451,8 +513,14 @@ export const useLineupActions = ({
   const regenerateBatting = useCallback(() => {
     const inputs = uiBridge.current.getInputs();
     if (!inputs) return;
-    const { currentGame, currentGameAttendance, lineup, battingLineup } =
-      inputs;
+    const {
+      currentGame,
+      currentGameAttendance,
+      lineup,
+      battingLineup,
+      lineupQualityPenalty,
+      tournamentPlan,
+    } = inputs;
     if (!currentGame) {
       toast.push({ kind: "error", title: "No game selected" });
       return;
@@ -465,27 +533,26 @@ export const useLineupActions = ({
       });
       return;
     }
-    const presentPlayers = teamDataRef.current.players.filter(
-      (p: any) => p.present !== false && currentGameAttendance[p.id] !== false,
+    const team = teamDataRef.current;
+    // Same pool as Generate — including the sub gate, so a guest sub from
+    // another tournament can't be rolled into this game's order.
+    const presentPlayers = playersInGame(
+      team,
+      currentGame,
+      currentGameAttendance,
     );
     if (presentPlayers.length < 1) {
       toast.push({ kind: "error", title: "No players present to bat" });
       return;
     }
 
-    const result = engineGenerateBattingOnly({
-      activePlayers: presentPlayers,
-      allPlayers: teamDataRef.current.players,
-      evaluationEvents: teamDataRef.current.evaluationEvents,
-      leagueRuleSet:
-        currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet,
-      competitive:
-        (currentGame.leagueRuleSet || teamDataRef.current.leagueRuleSet) ===
-        "USSSA",
-      teamAge: teamDataRef.current.teamAge,
-      battingSize: currentGame.battingSize || teamDataRef.current.battingSize,
-      seed: Date.now() + Math.floor(Math.random() * 1e6),
-    });
+    const result = runEngineSafely(
+      engineGenerateBattingOnly,
+      buildEngineInput(team, currentGame, {
+        activePlayers: presentPlayers,
+        seed: Date.now() + Math.floor(Math.random() * 1e6),
+      }),
+    );
 
     if (result.error) {
       toast.push({
@@ -502,10 +569,17 @@ export const useLineupActions = ({
       gameId: currentGame.id,
       lineup,
       battingLineup,
+      qualityPenalty: lineupQualityPenalty,
+      tournamentPlan,
     };
     uiBridge.current.applyResult({
       lineup,
       battingLineup: result.battingLineup,
+      // The defense didn't change, so neither did its quality score or the
+      // Tournament plan built on it — carry both through (omitting them told
+      // the editor to clear them).
+      qualityPenalty: lineupQualityPenalty,
+      tournament: tournamentPlan,
     });
     const toastId = toast.push({
       kind: "success",
@@ -719,19 +793,14 @@ export const useLineupActions = ({
       // Active set = currently-rostered players who are still on the field
       // for this game: present (or no attendance flag) AND not previously
       // removed AND not the player we're removing now.
-      const attendance = persistedGame?.attendance || {};
-      const activePlayers = (teamDataRef.current.players || []).filter(
-        (p: any) => {
-          if (!p?.id) return false;
-          if (p.id === playerId) return false;
-          if (existingRemovals[p.id]) return false;
-          if (attendance[p.id] === false) return false;
-          // Subs are only in the pool for their own tournament's games.
-          if (!playsGame(p, gameId, teamDataRef.current.tournaments))
-            return false;
-          return true;
-        },
-      );
+      const team = teamDataRef.current;
+      // The game's pool (same gate as Generate — roster-inactive kids and
+      // other tournaments' subs stay out), less everyone removed so far.
+      const activePlayers = playersInGame(
+        team,
+        { ...(persistedGame || {}), id: gameId },
+        persistedGame?.attendance,
+      ).filter((p: any) => p.id !== playerId && !existingRemovals[p.id]);
 
       const fromInn = Math.min(
         Math.max(0, fromInning),
@@ -743,59 +812,42 @@ export const useLineupActions = ({
       // rec rebuild. Played innings 0..fromInn-1 are preserved verbatim
       // either way; the min-play floor is approximate across the replayed
       // innings, same in kind as the relaxed rec rebuild.
-      const isTournament =
-        (persistedGame?.leagueRuleSet || teamDataRef.current.leagueRuleSet) ===
-        "USSSA";
+      const isTournament = isTournamentGame(team, persistedGame);
 
+      // The mid-game rebuild always runs the fairness engine, in competitive
+      // mode for a Tournament game: it is the one that can replay the innings
+      // already played (fromInning + currentLineup). An exception comes back
+      // as an error result, so a failed re-plan falls through to the full
+      // re-solve and a failed re-solve to the toast — never a dead button with
+      // the hurt kid still in the lineup.
       const runEngine = (fromInningArg: number, currentLineupArg: any[]) =>
-        engineGenerateLineup({
-          activePlayers,
-          allPlayers: teamDataRef.current.players || [],
-          games: teamDataRef.current.games || [],
-          evaluationEvents: teamDataRef.current.evaluationEvents || [],
-          currentGame: persistedGame,
-          totalInnings: existingLineup.length,
-          leagueRuleSet:
-            persistedGame?.leagueRuleSet || teamDataRef.current.leagueRuleSet,
-          teamAge: persistedGame?.teamAge || teamDataRef.current.teamAge,
-          defenseSize:
-            persistedGame?.defenseSize || teamDataRef.current.defenseSize,
-          positionLock:
-            persistedGame?.positionLock || teamDataRef.current.positionLock,
-          battingSize:
-            persistedGame?.battingSize || teamDataRef.current.battingSize,
-          pitchingFormat:
-            persistedGame?.pitchingFormat || teamDataRef.current.pitchingFormat,
-          catcherMaxInnings:
-            persistedGame?.catcherMaxInnings ||
-            teamDataRef.current.catcherMaxInnings,
-          catcherConsecutive:
-            persistedGame?.catcherConsecutive ??
-            teamDataRef.current.catcherConsecutive,
-          isBigGame: persistedGame?.isBigGame === true,
-          competitive: isTournament,
-          depthChart: teamDataRef.current.depthChart,
-          pitchRuleSet: resolvePitchRuleSet({
-            pitchRuleSet: teamDataRef.current.pitchRuleSet,
-            customPitchLimit: teamDataRef.current.customPitchLimit,
-            customRestTiers: teamDataRef.current.customRestTiers,
+        runEngineSafely(
+          engineGenerateLineup,
+          buildEngineInput(team, persistedGame, {
+            activePlayers,
+            totalInnings: existingLineup.length,
+            teamAge: persistedGame?.teamAge || team.teamAge,
+            seed: Date.now() & 0xffffffff,
+            relaxFairness: true,
+            fromInning: fromInningArg,
+            currentLineup: currentLineupArg,
           }),
-          sameDayRoles: sameDayRoleSets(
-            teamDataRef.current.players,
-            persistedGame?.date,
-            gameId,
-          ),
-          seed: Date.now() & 0xffffffff,
-          relaxFairness: true,
-          fromInning: fromInningArg,
-          currentLineup: currentLineupArg,
-        });
+        );
 
       // Minimal change to the current inning: hand the vacated spot to the
       // bench kid who has sat the most innings so far this game (ties: bench
       // order) and is cleared for it. P is left to the engine (see above).
+      //
+      // "Cleared" is the engine's own rule — isPositionBlocked, i.e. the
+      // comfortable-positions whitelist (or a legacy restriction). This is an
+      // AUTOMATIC pick, not the coach's: checking only the legacy
+      // `restrictions` list dropped an outfield-only kid at shortstop on every
+      // modern team, which stores comfortable positions and nothing else. In
+      // Kid Pitch a kid who has pitched (this game or earlier today) is not
+      // sent behind the plate either. Nobody qualifies -> the engine re-solves
+      // the inning instead.
       const rosterById = new Map<string, any>(
-        (teamDataRef.current.players || []).map((p: any) => [p.id, p]),
+        (team.players || []).map((p: any) => [p.id, p]),
       );
       const activeIds = new Set(activePlayers.map((p: any) => p.id));
       const satSoFar = (id: string) =>
@@ -804,6 +856,17 @@ export const useLineupActions = ({
           .filter((inn: any) =>
             (inn?.BENCH || []).some((b: any) => b?.id === id),
           ).length;
+      const kidPitch = isKidPitchGame(team, persistedGame);
+      const pitchedToday = sameDayRoleSets(
+        team.players,
+        persistedGame?.date,
+        gameId,
+      ).pitched;
+      const hasPitched = (id: string) =>
+        pitchedToday.has(id) ||
+        existingLineup
+          .slice(0, fromInn + 1)
+          .some((inn: any) => inn?.P?.id === id);
       const minimal = removeFromInning(
         existingLineup[fromInn] || {},
         playerId,
@@ -814,7 +877,9 @@ export const useLineupActions = ({
             const rp = rosterById.get(b.id);
             if (!rp || !activeIds.has(b.id)) continue;
             const cleared =
-              pos === "C" ? isCatcherEligible(rp) : !isHardRestricted(rp, pos);
+              pos === "C"
+                ? isCatcherEligible(rp) && !(kidPitch && hasPitched(b.id))
+                : !isPositionBlocked(rp, pos);
             if (!cleared) continue;
             if (!best || satSoFar(b.id) > satSoFar(best.id)) best = b;
           }
@@ -877,7 +942,7 @@ export const useLineupActions = ({
         ...(isTournament ? { tournamentPlan: null } : {}),
       });
 
-      const removedPlayer = (teamDataRef.current.players || []).find(
+      const removedPlayer = (team.players || []).find(
         (p: any) => p.id === playerId,
       );
       const hasLater = fromInn < nextLineup.length - 1;

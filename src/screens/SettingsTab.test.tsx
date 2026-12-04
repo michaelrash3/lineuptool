@@ -546,3 +546,109 @@ describe("SettingsTab — eval categories", () => {
     expect(screen.queryByRole("button", { name: /from the team/i })).toBeNull();
   });
 });
+
+describe("SettingsTab — fields that save when you're done, not per keystroke", () => {
+  const mount = (teamOver: Record<string, unknown> = {}, path = "/settings") =>
+    renderWithProviders(
+      <MemoryRouter initialEntries={[path]}>{settingsRoutes}</MemoryRouter>,
+      {
+        team: {
+          team: { ...teamData, ...teamOver },
+          currentRole: "head",
+          realRole: "head",
+          updateTeam: jest.fn(),
+        },
+        ui: {
+          isAddingCoach: false,
+          setIsAddingCoach: jest.fn(),
+          newCoachForm: {},
+          setNewCoachForm: jest.fn(),
+        },
+      },
+    );
+
+  it("saves Current Season once, on blur, trimmed", async () => {
+    const { teamValue } = mount();
+    const input = screen.getByLabelText("Current Season");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Fall 2026 ");
+    expect(teamValue.updateTeam).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(teamValue.updateTeam).toHaveBeenCalledTimes(1);
+    expect(teamValue.updateTeam).toHaveBeenCalledWith({
+      currentSeason: "Fall 2026",
+    });
+    expect(input).toHaveValue("Fall 2026");
+  });
+
+  it("warns when the season label can't be read, and not when it can", () => {
+    const { unmount } = mount({ currentSeason: "Travel Ball" });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /term and a year, like .Spring 2026./,
+    );
+    expect(screen.getByLabelText("Current Season")).toHaveAccessibleDescription(
+      /Player ages and Advance Season/,
+    );
+    unmount();
+    mount({ currentSeason: "Spring '26" });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not write while a color is being dragged — only when the pick is committed", () => {
+    const { teamValue } = mount();
+    const swatch = screen.getByLabelText("Primary color picker");
+    // What a drag through the native picker produces: an `input` per move.
+    for (const v of ["#111111", "#222222", "#333333", "#444444"]) {
+      fireEvent.input(swatch, { target: { value: v } });
+    }
+    expect(teamValue.updateTeam).not.toHaveBeenCalled();
+    // The hex field follows the drag, so the coach sees the value move.
+    expect(screen.getByLabelText("Primary color hex code")).toHaveValue(
+      "#444444",
+    );
+    // Picker closed: the DOM `change` event.
+    fireEvent.change(swatch, { target: { value: "#555555" } });
+    expect(teamValue.updateTeam).toHaveBeenCalledTimes(1);
+    expect(teamValue.updateTeam).toHaveBeenCalledWith({
+      primaryColor: "#555555",
+    });
+    // The blur that follows doesn't save it a second time.
+    fireEvent.blur(swatch);
+    expect(teamValue.updateTeam).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the home location on blur and flags one it can't place", async () => {
+    const { teamValue, unmount } = mount();
+    const input = screen.getByLabelText("Home location");
+    await userEvent.type(input, " Florence, KY ");
+    expect(teamValue.updateTeam).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(teamValue.updateTeam).toHaveBeenCalledWith({
+      homeLocation: "Florence, KY",
+    });
+    expect(input).toHaveAccessibleDescription(/game-day forecast uses it/);
+    unmount();
+    mount({ homeLocation: "the big field" });
+    expect(screen.getByLabelText("Home location")).toHaveAccessibleDescription(
+      /town and state, like .Florence, KY., or a 5-digit ZIP/,
+    );
+  });
+
+  it("saves the head coach's phone and public name on blur", async () => {
+    const { teamValue } = mount({}, "/settings/tryouts");
+    const phone = screen.getByLabelText(/head coach phone/i);
+    await userEvent.type(phone, "5551234567");
+    const name = screen.getByLabelText(/coach name \(public\)/i);
+    await userEvent.type(name, "Coach Smith");
+    // Moving from phone to name blurred phone: one write, not ten.
+    expect(teamValue.updateTeam).toHaveBeenCalledTimes(1);
+    expect(teamValue.updateTeam).toHaveBeenCalledWith({
+      headCoachPhone: "5551234567",
+    });
+    fireEvent.blur(name);
+    expect(teamValue.updateTeam).toHaveBeenCalledTimes(2);
+    expect(teamValue.updateTeam).toHaveBeenLastCalledWith({
+      headCoachName: "Coach Smith",
+    });
+  });
+});

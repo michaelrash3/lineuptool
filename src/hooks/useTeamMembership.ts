@@ -24,12 +24,16 @@ interface UseTeamMembershipArgs {
     } & Record<string, unknown>
   >;
   updateTeam: (patch: Record<string, unknown>) => void;
+  // Takes one uid off `members` (and their coachRoles key) with a narrow
+  // write — see removeMember for why that must not go through updateTeam.
+  removeTeamMember: (uid: string) => void;
   user: AuthUser | null | undefined;
 }
 
 export const useTeamMembership = ({
   teamDataRef,
   updateTeam,
+  removeTeamMember,
   user,
 }: UseTeamMembershipArgs) => {
   const setCoachRole = useCallback(
@@ -46,6 +50,11 @@ export const useTeamMembership = ({
   // Remove a coach from the team (owner only — the rules let only the owner
   // shrink the member list). Their role goes with them; the caller rotates
   // the join code afterward so the old one can't bring them back.
+  //
+  // The write is "remove THIS uid", never "here is the new member list": this
+  // device's list is only as fresh as its last snapshot, and writing it back
+  // whole dropped any coach who had joined in the meantime (the same reason
+  // leaving a team uses arrayRemove).
   const removeMember = useCallback(
     (uid: string): boolean => {
       const teamData = teamDataRef.current;
@@ -53,14 +62,10 @@ export const useTeamMembership = ({
       if (!uid || uid === teamData.ownerId) return false;
       const members = Array.isArray(teamData.members) ? teamData.members : [];
       if (!members.includes(uid)) return false;
-      const { [uid]: _dropped, ...roles } = teamData.coachRoles || {};
-      updateTeam({
-        members: members.filter((m) => m !== uid),
-        coachRoles: roles,
-      });
+      removeTeamMember(uid);
       return true;
     },
-    [user, teamDataRef, updateTeam],
+    [user, teamDataRef, removeTeamMember],
   );
 
   const addCurrentUserToMembers = useCallback(() => {

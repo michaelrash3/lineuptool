@@ -2,6 +2,8 @@
 // (docs/EVALUATIONS-AUDIT.md §4, approved feature). Pure and unit-testable; the
 // screen wires a download button over it. Mirrors the finance ledgerCsv shape.
 
+import { csvCell } from "./csv";
+
 interface ExportPlayer {
   id: string;
   name?: string;
@@ -18,12 +20,9 @@ interface ExportRound {
   grades?: Record<string, Record<string, unknown> | undefined>;
 }
 
-// RFC-4180-style escaping: wrap in quotes and double any embedded quote when the
-// value contains a comma, quote, or newline. Same rule the ledger export uses.
-const esc = (val: unknown): string => {
-  const str = String(val ?? "");
-  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-};
+// The shared cell writer: RFC-4180 quoting plus formula neutralising (names
+// and coach notes are free text).
+const esc = csvCell;
 
 // One row per player; columns are Player, Number, each category's grade (blank
 // when ungraded), then free-text Notes. Category order follows `categories` so

@@ -3,7 +3,6 @@ import {
   blankStats,
   buildCsvHeaderIndex,
   buildStatsPatchFromCsvRow,
-  deriveSeasonFromGameLines,
   normalizeDateToIso,
   parseCsvRecords,
   parseGameChangerStatsCsv,
@@ -19,13 +18,14 @@ import { getLocalDateString } from "../constants/ui";
 import type { ConfirmContextValue, Player, ToastContextValue } from "../types";
 import type { TeamArrayUpdate } from "../utils/teamArrayUpdates";
 import { rosterOnly } from "../utils/subPlayers";
+import { csvCell } from "../utils/csv";
+import { newScheduleCsvRows } from "../utils/scheduleCsv";
+import { rederivePlayerSeasonStats } from "../utils/stats";
+import { countsTowardStats } from "../utils/gameStatus";
 
-export const csvEscape = (val: unknown): string => {
-  if (val == null) return "";
-  const s = String(val);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
-};
+// The shared cell writer (utils/csv.ts): RFC-4180 quoting plus formula
+// neutralising. Kept under this name for the exports below and their tests.
+export const csvEscape = csvCell;
 
 // teamDataRef is a ref to the live team doc — callbacks read
 // teamDataRef.current at call time so they keep a stable identity across
@@ -46,6 +46,13 @@ interface UseImportExportFlowsArgs {
   activeTeamId: string | null;
   toast: ToastContextValue;
   confirm: ConfirmContextValue["confirm"];
+  // Backup restore, second half: writes back the per-entry lanes a team-doc
+  // write cannot carry (signups, parent forms, evaluation rounds) and returns
+  // a plain-language account of what was and wasn't restored. Optional so
+  // tests that don't exercise restore can omit it.
+  restoreBackupLanes?: (
+    backup: Record<string, unknown>,
+  ) => Promise<{ message: string; ok: boolean } | null>;
 }
 
 const fileText = (ev: ProgressEvent<FileReader>): string =>
@@ -58,6 +65,7 @@ export const useImportExportFlows = ({
   activeTeamId,
   toast,
   confirm,
+  restoreBackupLanes,
 }: UseImportExportFlowsArgs) => {
   const uploadScheduleCsv = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -70,43 +78,33 @@ export const useImportExportFlows = ({
           const text = fileText(ev);
           const rows = parseCsvRecords(text);
           if (rows.length < 2) throw new Error("File appears to be empty.");
-          const headers = rows[0].map((h) => h.toLowerCase().trim());
-          const dateIdx = headers.findIndex((h) => h.includes("date"));
-          const oppIdx = headers.findIndex(
-            (h) => h.includes("opponent") || h.includes("home/away"),
+          // Column matching, time / home-away reading and the "already on
+          // the schedule" check live in utils/scheduleCsv.ts. Blank rows are
+          // ignored silently; a row with a real-but-unrecognized date is
+          // counted (`skipped`) so the coach knows some games didn't import
+          // instead of the drop being invisible; a row for a game that's
+          // already scheduled is counted (`duplicates`) and left alone, so
+          // re-uploading a file doesn't double the schedule.
+          const { fresh, skipped, duplicates } = newScheduleCsvRows(
+            rows,
+            teamData.games || [],
           );
-          const locationIdx = headers.findIndex(
-            (h) =>
-              h.includes("location") ||
-              h.includes("venue") ||
-              h.includes("field") ||
-              h === "where",
-          );
-          if (dateIdx === -1) throw new Error("Could not find a date column.");
           const newGames: any[] = [];
-          // Rows that carried a date value we couldn't parse. Blank rows
-          // (trailing newlines, empty cells) are ignored silently; a row with
-          // a real-but-unrecognized date is surfaced so the coach knows some
-          // games didn't import instead of the drop being invisible.
-          let skipped = 0;
-          for (let i = 1; i < rows.length; i++) {
-            const cols = rows[i];
-            const rawDate = (cols[dateIdx] || "").trim();
-            if (!rawDate) continue;
-            const isoDate = normalizeDateToIso(rawDate);
-            if (!isoDate) {
-              skipped++;
-              continue;
-            }
-            const opp = oppIdx !== -1 ? cols[oppIdx] : "TBD";
-            const location =
-              locationIdx !== -1 ? (cols[locationIdx] || "").trim() : "";
+          for (const row of fresh) {
+            // The same fields the Add Game form writes (useGameCrud.addGame),
+            // so an imported game behaves like a hand-entered one: a start
+            // time the reminders and calendar can use, home/away, and a
+            // classification the engine's pitcher pools read.
             newGames.push({
               id: genId("g"),
-              date: isoDate,
-              opponent: opp || "TBD",
-              location,
+              date: row.date,
+              opponent: row.opponent || "TBD",
+              location: row.location,
+              isHome: row.isHome !== false,
+              startUtc: row.startUtc,
+              isScrimmage: false,
               leagueRuleSet: teamData.leagueRuleSet,
+              gameType: teamData.leagueRuleSet === "USSSA" ? "pool" : "league",
               pitchingFormat: teamData.pitchingFormat,
               defenseSize: teamData.defenseSize,
               battingSize: teamData.battingSize,
@@ -130,11 +128,20 @@ export const useImportExportFlows = ({
               newGames.length === 1 ? "" : "s"
             }`,
             message:
-              skipped > 0
-                ? `Skipped ${skipped} row${
-                    skipped === 1 ? "" : "s"
-                  } with an unrecognized date.`
-                : undefined,
+              [
+                duplicates > 0
+                  ? `${duplicates} already on the schedule ${
+                      duplicates === 1 ? "was" : "were"
+                    } left alone.`
+                  : "",
+                skipped > 0
+                  ? `Skipped ${skipped} row${
+                      skipped === 1 ? "" : "s"
+                    } with an unrecognized date.`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined,
           });
         } catch (err: any) {
           toast.push({
@@ -484,12 +491,18 @@ export const useImportExportFlows = ({
           // capped at 20 entries to stay under Firestore's 1 MB doc limit.
           const applyLineToPlayer = (p: any) => {
             if (!touchedIds.has(p.id)) return p;
-            const derived = deriveSeasonFromGameLines(nextGames, p.id);
-            if (!derived) return p;
+            // Season totals read COUNTED games only (final, not a scrimmage):
+            // a scrimmage's box score stays on its game and moves nothing
+            // here. The outing logs below are recorded either way — a pitch
+            // thrown in a scrimmage is still a pitch thrown.
             const priorStats = p.stats || blankStats();
-            const changed = Object.keys(derived).some(
-              (k) => Number(priorStats[k]) !== Number(derived[k]),
-            );
+            const nextStats =
+              rederivePlayerSeasonStats(
+                { ...p, stats: priorStats },
+                nextGames,
+                teamData.games || [],
+              ).stats || priorStats;
+            const changed = nextStats !== priorStats;
             const statsHistory = changed
               ? [
                   ...(p.statsHistory || []),
@@ -537,7 +550,7 @@ export const useImportExportFlows = ({
 
             return {
               ...p,
-              stats: { ...priorStats, ...derived },
+              stats: nextStats,
               statsHistory,
               pitching,
               catching,
@@ -563,7 +576,11 @@ export const useImportExportFlows = ({
             title: "Game stats imported",
             message: `${matched} player line${matched === 1 ? "" : "s"} attached${
               game.opponent ? ` to vs ${game.opponent}` : ""
-            }; season totals updated from game lines.${
+            }; ${
+              countsTowardStats(game)
+                ? "season totals updated from game lines."
+                : "kept on the game — it doesn't count toward season totals."
+            }${
               unmatched > 0
                 ? ` ${unmatched} CSV row${unmatched === 1 ? "" : "s"} didn't match a roster name.`
                 : ""
@@ -595,12 +612,8 @@ export const useImportExportFlows = ({
   // be uploaded straight back into LineupTool or into a league portal.
   // Column choices mirror buildCsvHeaderIndex's TeamSnap detection
   // (Contact 1 Name / Jersey Number / Email / etc).
-  const csvEscape = (val: unknown): string => {
-    if (val == null) return "";
-    const s = String(val);
-    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-    return s;
-  };
+  // Cells go through the module-level csvEscape (utils/csv.ts): parent names,
+  // phones and emails on this roster arrive from the public forms.
   const playersToCsv = useCallback((players: any[]) => {
     const headers = [
       "First",
@@ -773,7 +786,7 @@ export const useImportExportFlows = ({
       const ok = await confirm({
         title: "Restore backup?",
         message:
-          "Replaces this team's roster, schedule, and settings with the backup file. Your current team downloads as a backup file first, so you can undo this. This cannot be undone otherwise.",
+          "Replaces this team's roster, schedule, and settings with the backup file, and brings back any signups, parent forms and evaluation rounds in the file that the team no longer has. Your current team downloads as a backup file first, so you can undo this. This cannot be undone otherwise.",
         confirmLabel: "Restore",
         danger: true,
       });
@@ -811,7 +824,12 @@ export const useImportExportFlows = ({
           // allowEmptyPlayers: restoring a backup is an explicitly-confirmed
           // full replace, so the persistTeam roster-wipe guard must defer to
           // whatever the backup file says — even an empty roster.
-          updateTeam(sanitized, { allowEmptyPlayers: true });
+          // updateTeam resolves to whether the write was persisted (false =
+          // rejected and reverted, with its own toast). Older callers and
+          // test doubles return nothing, which reads as "not rejected".
+          const persisted: unknown = updateTeam(sanitized, {
+            allowEmptyPlayers: true,
+          });
           toast.push({
             kind: "success",
             title: "Backup restored",
@@ -825,6 +843,50 @@ export const useImportExportFlows = ({
                 }
               : {}),
           });
+          // Second half: the lanes that live outside the team doc — every
+          // family submission and every evaluation round. The team-doc write
+          // above cannot carry them (sanitizeBackup strips them), so until
+          // this existed the two things Advance Season destroys were the two
+          // things its "download this first" file could not bring back. Only
+          // after the team write is known not to have been REJECTED: a
+          // restore the rules refused must not half-apply. And the coach is
+          // told, in words, what came back and what did not.
+          if (restoreBackupLanes) {
+            void Promise.resolve(persisted)
+              .then((ok) =>
+                ok === false
+                  ? null
+                  : restoreBackupLanes(data as Record<string, unknown>),
+              )
+              .then(
+                (said) => {
+                  if (!said) return;
+                  toast.push(
+                    said.ok
+                      ? {
+                          kind: "success",
+                          title: "Signups and evaluations restored",
+                          message: said.message,
+                        }
+                      : {
+                          kind: "warn",
+                          title: "Part of the backup was not restored",
+                          message: said.message,
+                          duration: 0,
+                        },
+                  );
+                },
+                () => {
+                  toast.push({
+                    kind: "warn",
+                    title: "Part of the backup was not restored",
+                    message:
+                      "The roster, schedule and settings were restored, but the signups, parent forms and evaluation rounds in the file could not be. Restore the same file again to retry — only what is still missing gets written.",
+                    duration: 0,
+                  });
+                },
+              );
+          }
         } catch (err: any) {
           toast.push({
             kind: "error",
@@ -836,7 +898,7 @@ export const useImportExportFlows = ({
       reader.readAsText(file);
       input.value = "";
     },
-    [updateTeam, toast, confirm, teamDataRef, activeTeamId],
+    [updateTeam, toast, confirm, teamDataRef, activeTeamId, restoreBackupLanes],
   );
 
   return {

@@ -278,4 +278,86 @@ describe("entityFieldPatch", () => {
       entityFieldPatch({ id: "g1", a: 1 }, { id: "g1", a: 1 }, del),
     ).toBeNull();
   });
+
+  describe("keyed map fields (one level deeper)", () => {
+    const NESTED = ["attendance"];
+    it("writes only the entry that changed, as a dotted path", () => {
+      // The bug this guards: a coach marking p2 absent used to send the whole
+      // attendance map, reverting whatever another coach had just set for p1.
+      expect(
+        entityFieldPatch(
+          { id: "g1", attendance: { p1: "present", p2: "present" } },
+          { id: "g1", attendance: { p1: "present", p2: "absent" } },
+          del,
+          NESTED,
+        ),
+      ).toEqual({ "attendance.p2": "absent" });
+    });
+    it("adds a new entry and deletes one that vanished", () => {
+      expect(
+        entityFieldPatch(
+          { id: "g1", attendance: { p1: "present", p2: "absent" } },
+          { id: "g1", attendance: { p1: "present", p3: "late" } },
+          del,
+          NESTED,
+        ),
+      ).toEqual({
+        "attendance.p2": { __delete: true },
+        "attendance.p3": "late",
+      });
+    });
+    it("leaves fields that are not listed as whole-field writes", () => {
+      expect(
+        entityFieldPatch(
+          { id: "g1", pitchCounts: { p1: 10 } },
+          { id: "g1", pitchCounts: { p1: 12 } },
+          del,
+          NESTED,
+        ),
+      ).toEqual({ pitchCounts: { p1: 12 } });
+    });
+    it("falls back to the whole field when nothing is stored yet", () => {
+      expect(
+        entityFieldPatch(
+          { id: "g1" },
+          { id: "g1", attendance: { p1: "present" } },
+          del,
+          NESTED,
+        ),
+      ).toEqual({ attendance: { p1: "present" } });
+    });
+    it("falls back to the whole field when a key cannot ride a dotted path", () => {
+      // "a.b" would address attendance → a → b, and "/" is rejected outright.
+      for (const bad of ["a.b", "a/b", "a b", ""]) {
+        expect(
+          entityFieldPatch(
+            { id: "g1", attendance: { p1: "present" } },
+            { id: "g1", attendance: { p1: "present", [bad]: "absent" } },
+            del,
+            NESTED,
+          ),
+        ).toEqual({ attendance: { p1: "present", [bad]: "absent" } });
+      }
+    });
+    it("still deletes the whole field when it is dropped by omission", () => {
+      expect(
+        entityFieldPatch(
+          { id: "g1", attendance: { p1: "present" } },
+          { id: "g1" },
+          del,
+          NESTED,
+        ),
+      ).toEqual({ attendance: { __delete: true } });
+    });
+    it("returns null when the map is unchanged", () => {
+      expect(
+        entityFieldPatch(
+          { id: "g1", attendance: { p1: "present", p2: "absent" } },
+          { id: "g1", attendance: { p2: "absent", p1: "present" } },
+          del,
+          NESTED,
+        ),
+      ).toBeNull();
+    });
+  });
 });

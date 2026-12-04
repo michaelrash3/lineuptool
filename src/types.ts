@@ -821,6 +821,11 @@ export interface Team {
   coachRoles?: Record<string, string>;
   coachContacts?: Array<{ id?: string; name?: string; email?: string }>;
 
+  // Where the team plays, as "City, ST" or a ZIP (Settings → Team). The
+  // game-day forecast is looked up here when a game's location is a field
+  // name with no town in it. Optional; absent = no fallback.
+  homeLocation?: string;
+
   // ----- Tryouts config -----
   tryoutDates?: string[];
   // Head coach's phone, captured in Settings purely so recruiting/offer
@@ -1258,6 +1263,13 @@ export interface TeamContextValue {
     leagueRuleSet?: "NKB" | "USSSA",
     setup?: { teamAge?: string; pitchingFormat?: string },
   ) => void | Promise<any>;
+  // Whether the active team's games / players list has been DELIVERED (its
+  // subcollection and the team doc have both reported in). Until then the
+  // list is empty or partial, so a by-id lookup that comes back empty means
+  // "not loaded yet", not "doesn't exist". Optional only because partial
+  // test doubles omit them; the real provider always sets both.
+  gamesReady?: boolean;
+  playersReady?: boolean;
   [key: string]: any;
 }
 

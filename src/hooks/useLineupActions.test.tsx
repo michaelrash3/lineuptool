@@ -627,3 +627,441 @@ describe("useLineupActions mid-game removal redraft", () => {
     expect(patch).not.toHaveProperty("tournamentPlan");
   });
 });
+
+describe("useLineupActions — every roll builds the same engine input", () => {
+  // Generate, Re-roll Defense and Re-roll Batting used to assemble the engine
+  // input three times by hand and drifted: the re-rolls lost the pitching
+  // format (so a Kid-Pitch game lost its game-long pitcher and the pitch/catch
+  // rule), skipped the sub gate, and Re-roll Defense ran the Rec engine on a
+  // Tournament game. These pin what each one hands the engine.
+  const regulars = Array.from({ length: 9 }, (_, i) => ({
+    id: `p${i}`,
+    name: `P${i}`,
+  }));
+  // A borrowed sub attached to no tournament, and a roster-inactive kid whose
+  // stale attendance still says "present" — neither is in this game's pool.
+  const guest = { id: "sub1", name: "Guest", isSub: true };
+  const inactive = { id: "gone", name: "Gone", present: false };
+  const players = [...regulars, guest, inactive];
+  const lineup = [{ P: { id: "p0" }, C: { id: "p1" } }];
+  const batting = regulars.map((p) => ({ id: p.id, name: p.name }));
+  const plan = {
+    starters: { P: { id: "p0" } },
+    substitutions: [{ inning: 3 }],
+    reliefOptions: [],
+  };
+  const team = (leagueRuleSet: string) => ({
+    players,
+    leagueRuleSet,
+    teamAge: "10U",
+    pitchingFormat: "Kid Pitch",
+    catcherMaxInnings: "3",
+    defenseSize: "9",
+  });
+  const inputsFor = (leagueRuleSet: string): any => ({
+    currentGame: { id: "g1", date: "2026-06-20", leagueRuleSet },
+    currentGameAttendance: { sub1: true, gone: true },
+    firstInningLineup: { P: "p3" },
+    lineup,
+    battingLineup: batting,
+    previousLineup: lineup,
+    previousBattingLineup: batting,
+    lineupQualityPenalty: 4,
+    tournamentPlan: leagueRuleSet === "USSSA" ? plan : null,
+  });
+  const newLineup = [{ P: { id: "p3" }, C: { id: "p1" } }];
+  const newPlan = { starters: { P: { id: "p3" } }, substitutions: [] };
+  const poolIds = (call: any) =>
+    call.activePlayers.map((p: any) => p.id).sort();
+  const regularIds = regulars.map((p) => p.id).sort();
+
+  beforeEach(() => {
+    generateLineupMock.mockReset();
+    generateLineupMock.mockReturnValue({
+      lineup: newLineup,
+      battingLineup: batting,
+      qualityPenalty: 1,
+    });
+    generateTournamentLineupMock.mockReset();
+    generateTournamentLineupMock.mockReturnValue({
+      lineup: newLineup,
+      battingLineup: batting,
+      tournament: newPlan,
+    });
+    generateBattingOnlyMock.mockReset();
+    generateBattingOnlyMock.mockReturnValue({
+      battingLineup: [...batting].reverse(),
+    });
+  });
+
+  const rolls: Array<[string, (r: any) => void, () => any]> = [
+    ["generateLineup", (r) => r.generateLineup(), () => generateLineupMock],
+    [
+      "regenerateDefense",
+      (r) => r.regenerateDefense(),
+      () => generateLineupMock,
+    ],
+    [
+      "regenerateBatting",
+      (r) => r.regenerateBatting(),
+      () => generateBattingOnlyMock,
+    ],
+  ];
+
+  it.each(rolls)(
+    "%s: Kid-Pitch rules, catcher policy and the game's own pool reach the engine",
+    (_name, run, engine) => {
+      const { result } = setup(team("NKB"), inputsFor("NKB"));
+      act(() => run(result.current));
+      expect(engine()).toHaveBeenCalledTimes(1);
+      const call = engine().mock.calls[0][0];
+      expect(call).toMatchObject({
+        pitchingFormat: "Kid Pitch",
+        catcherMaxInnings: "3",
+        leagueRuleSet: "NKB",
+        competitive: false,
+        teamAge: "10U",
+      });
+      expect(call.sameDayRoles).toBeTruthy();
+      expect(call.pitchRuleSet).toBeTruthy();
+      // The sub gate and the roster-inactive kid: both out, whatever a stale
+      // attendance map says.
+      expect(poolIds(call)).toEqual(regularIds);
+    },
+  );
+
+  it("Re-roll Defense keeps the coach's first-inning pins (the chosen pitcher)", () => {
+    const { result } = setup(team("NKB"), inputsFor("NKB"));
+    act(() => result.current.regenerateDefense());
+    expect(generateLineupMock.mock.calls[0][0].firstInningOverridesById).toEqual(
+      { P: "p3" },
+    );
+  });
+
+  it("Re-roll Defense on a Tournament game runs the tournament pipeline and keeps its plan", () => {
+    const { result, uiBridge } = setup(team("USSSA"), inputsFor("USSSA"));
+    act(() => result.current.regenerateDefense());
+    expect(generateTournamentLineupMock).toHaveBeenCalledTimes(1);
+    expect(generateLineupMock).not.toHaveBeenCalled();
+    const call = generateTournamentLineupMock.mock.calls[0][0];
+    expect(call).toMatchObject({
+      pitchingFormat: "Kid Pitch",
+      competitive: true,
+      firstInningOverridesById: { P: "p3" },
+    });
+    expect(poolIds(call)).toEqual(regularIds);
+    // The new defense arrives WITH its starters/subs plan; batting is kept.
+    expect(uiBridge.current.applyResult).toHaveBeenCalledWith({
+      lineup: newLineup,
+      battingLineup: batting,
+      qualityPenalty: undefined,
+      tournament: newPlan,
+    });
+    expect(
+      (uiBridge.current.applyResult as jest.Mock).mock.calls[0][0].tournament,
+    ).toBe(newPlan);
+  });
+
+  it("Re-roll Defense on a Rec game carries the new quality score", () => {
+    const { result, uiBridge } = setup(team("NKB"), inputsFor("NKB"));
+    act(() => result.current.regenerateDefense());
+    expect(
+      (uiBridge.current.applyResult as jest.Mock).mock.calls[0][0],
+    ).toMatchObject({ lineup: newLineup, qualityPenalty: 1 });
+  });
+
+  it("a Tournament re-roll that changes nothing says so and arms no Undo", () => {
+    generateTournamentLineupMock.mockReturnValue({
+      lineup: [{ P: { id: "p0" }, C: { id: "p1" } }],
+      battingLineup: batting,
+      tournament: plan,
+    });
+    const { result, uiBridge, toast, undoToastIdRef } = setup(
+      team("USSSA"),
+      inputsFor("USSSA"),
+    );
+    act(() => result.current.regenerateDefense());
+    expect(uiBridge.current.applyResult).not.toHaveBeenCalled();
+    expect(undoToastIdRef.current).toBeNull();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "info", title: "Defense unchanged" }),
+    );
+  });
+
+  it("Re-roll Batting leaves the defense's plan and quality score in place", () => {
+    const { result, uiBridge } = setup(team("USSSA"), inputsFor("USSSA"));
+    act(() => result.current.regenerateBatting());
+    const applied = (uiBridge.current.applyResult as jest.Mock).mock
+      .calls[0][0];
+    // Omitting these told the editor to clear them.
+    expect(applied.tournament).toBe(plan);
+    expect(applied.qualityPenalty).toBe(4);
+    expect(applied.lineup).toBe(lineup);
+  });
+
+  it.each([
+    ["regenerateDefense", (r: any) => r.regenerateDefense()],
+    ["regenerateBatting", (r: any) => r.regenerateBatting()],
+    ["generateLineup", (r: any) => r.generateLineup()],
+  ])(
+    "%s: Undo on a Tournament game brings the plan and quality score back",
+    (_name, run) => {
+      const { result, uiBridge, toast } = setup(
+        team("USSSA"),
+        inputsFor("USSSA"),
+      );
+      act(() => run(result.current));
+      const undo = (toast.push as jest.Mock).mock.calls
+        .map((c) => c[0])
+        .filter((t) => t.action)
+        .pop().action;
+      (uiBridge.current.applyResult as jest.Mock).mockClear();
+      act(() => undo.onClick());
+      const restored = (uiBridge.current.applyResult as jest.Mock).mock
+        .calls[0][0];
+      expect(restored.lineup).toBe(lineup);
+      expect(restored.battingLineup).toBe(batting);
+      // Was restored as { lineup, battingLineup } only — which nulled the
+      // substitution/relief plan and the quality chip.
+      expect(restored.tournament).toBe(plan);
+      expect(restored.qualityPenalty).toBe(4);
+    },
+  );
+
+  it("a note the engine attaches to a built lineup reaches the coach", () => {
+    generateTournamentLineupMock.mockReturnValue({
+      lineup: newLineup,
+      battingLineup: batting,
+      tournament: newPlan,
+      warnings: ["Catcher limit of 2 innings can't be met — P1 catches 6."],
+    });
+    const { result, uiBridge, toast } = setup(
+      team("USSSA"),
+      inputsFor("USSSA"),
+    );
+    act(() => result.current.generateLineup());
+    expect(uiBridge.current.applyResult).toHaveBeenCalled();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "warn",
+        title: "Lineup generated",
+        message: expect.stringContaining("Catcher limit of 2 innings"),
+      }),
+    );
+  });
+
+  it.each([
+    ["generateLineup", (r: any) => r.generateLineup()],
+    ["regenerateDefense", (r: any) => r.regenerateDefense()],
+  ])(
+    "%s: an engine exception becomes an error toast, not a dead button",
+    (_name, run) => {
+      const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+      generateLineupMock.mockImplementation(() => {
+        throw new TypeError("Cannot read properties of undefined");
+      });
+      const { result, uiBridge, toast } = setup(team("NKB"), inputsFor("NKB"));
+      expect(() => act(() => run(result.current))).not.toThrow();
+      expect(uiBridge.current.applyResult).not.toHaveBeenCalled();
+      expect(toast.push).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "error",
+          message: expect.stringContaining("Nothing was changed"),
+        }),
+      );
+      spy.mockRestore();
+    },
+  );
+});
+
+describe("useLineupActions mid-game removal — safety of the automatic fill", () => {
+  const ALL = ["P", "C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"];
+  const slim = (i: number) => ({ id: `p${i}`, name: `P${i}` });
+  const inning = (bench: number[]) => ({
+    P: slim(0),
+    C: slim(1),
+    SS: slim(2),
+    "1B": slim(3),
+    BENCH: bench.map(slim),
+  });
+  // p9 has sat the most by inning index 2, then p8, then p7.
+  const lineup = [inning([9, 8]), inning([9, 7]), inning([9, 8, 7]), inning([8])];
+  const roster = (over: Record<string, any> = {}) =>
+    Array.from({ length: 10 }, (_, i) => ({
+      id: `p${i}`,
+      name: `P${i}`,
+      comfortablePositions: ALL,
+      ...(over[`p${i}`] || {}),
+    }));
+  const game = (over: any = {}) => ({
+    id: "g1",
+    date: "2026-06-20",
+    leagueRuleSet: "NKB",
+    lineup,
+    battingLineup: [],
+    attendance: {},
+    ...over,
+  });
+
+  beforeEach(() => {
+    generateLineupMock.mockReset();
+    generateLineupMock.mockImplementation((input: any) => ({
+      lineup: input.currentLineup,
+      battingLineup: [],
+    }));
+  });
+
+  it("does not drop an outfield-only kid at shortstop", () => {
+    // p9 has sat the most but lists only the outfield — the modern way a team
+    // says "not the infield". Only the legacy restrictions list was checked.
+    const g = game();
+    const { result, updateGame } = setup(
+      {
+        players: roster({ p9: { comfortablePositions: ["LF", "CF", "RF"] } }),
+        games: [g],
+        leagueRuleSet: "NKB",
+      },
+      { currentGame: g },
+    );
+    act(() =>
+      result.current.removePlayerMidGame("p2", { fromInning: 2, gameId: "g1" }),
+    );
+    const inn = updateGame.mock.calls[0][1].lineup[2];
+    expect(inn.SS.id).toBe("p8");
+    expect(inn.BENCH.map((p: any) => p.id)).toEqual(["p9", "p7"]);
+  });
+
+  it("only a kid cleared to catch takes over behind the plate", () => {
+    const noC = { comfortablePositions: ALL.filter((p) => p !== "C") };
+    const g = game();
+    const { result, updateGame } = setup(
+      { players: roster({ p9: noC, p8: noC }), games: [g] },
+      { currentGame: g },
+    );
+    act(() =>
+      result.current.removePlayerMidGame("p1", { fromInning: 2, gameId: "g1" }),
+    );
+    expect(updateGame.mock.calls[0][1].lineup[2].C.id).toBe("p7");
+  });
+
+  it("Kid Pitch: a kid who already pitched today is not sent to catch", () => {
+    // p9 threw in this morning's game; the pitch/catch rule keeps him out from
+    // behind the plate even though he has sat the most.
+    const g = game({ pitchingFormat: "Kid Pitch" });
+    const players = roster({
+      p9: {
+        pitching: {
+          log: [{ date: "2026-06-20", pitches: 20, gameId: "g0" }],
+        },
+      },
+    });
+    const { result, updateGame } = setup(
+      { players, games: [g] },
+      { currentGame: g },
+    );
+    act(() =>
+      result.current.removePlayerMidGame("p1", { fromInning: 2, gameId: "g1" }),
+    );
+    expect(updateGame.mock.calls[0][1].lineup[2].C.id).toBe("p8");
+  });
+
+  it("nobody on the bench is cleared: the engine re-solves the inning instead", () => {
+    const of = { comfortablePositions: ["LF", "CF", "RF"] };
+    const g = game();
+    const { result } = setup(
+      { players: roster({ p9: of, p8: of, p7: of }), games: [g] },
+      { currentGame: g },
+    );
+    act(() =>
+      result.current.removePlayerMidGame("p2", { fromInning: 2, gameId: "g1" }),
+    );
+    expect(generateLineupMock).toHaveBeenCalledTimes(1);
+    expect(generateLineupMock.mock.calls[0][0]).toMatchObject({
+      fromInning: 2,
+      currentLineup: lineup,
+    });
+  });
+
+  it("the rebuild gets the game's pitching format and pool, like Generate", () => {
+    const g = game({ pitchingFormat: "Kid Pitch" });
+    const players = [
+      ...roster(),
+      { id: "sub1", name: "Guest", isSub: true },
+      { id: "gone", name: "Gone", present: false },
+    ];
+    const { result } = setup(
+      { players, games: [g], catcherMaxInnings: "2" },
+      { currentGame: g },
+    );
+    act(() =>
+      result.current.removePlayerMidGame("p2", { fromInning: 1, gameId: "g1" }),
+    );
+    const call = generateLineupMock.mock.calls[0][0];
+    expect(call).toMatchObject({
+      pitchingFormat: "Kid Pitch",
+      catcherMaxInnings: "2",
+      relaxFairness: true,
+    });
+    const ids = call.activePlayers.map((p: any) => p.id);
+    expect(ids).not.toContain("p2");
+    expect(ids).not.toContain("sub1");
+    expect(ids).not.toContain("gone");
+    expect(ids).toHaveLength(9);
+  });
+
+  it("an engine exception is reported and the game is left untouched", () => {
+    const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+    generateLineupMock.mockImplementation(() => {
+      throw new TypeError(
+        "Cannot read properties of undefined (reading 'positions')",
+      );
+    });
+    const g = game();
+    const { result, updateGame, toast } = setup(
+      { players: roster(), games: [g] },
+      { currentGame: g },
+    );
+    // Removing the pitcher always goes to the engine.
+    expect(() =>
+      act(() =>
+        result.current.removePlayerMidGame("p0", {
+          fromInning: 1,
+          gameId: "g1",
+        }),
+      ),
+    ).not.toThrow();
+    expect(updateGame).not.toHaveBeenCalled();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "error",
+        title: "Rebuild failed",
+        message: expect.stringContaining("Nothing was changed"),
+      }),
+    );
+    spy.mockRestore();
+  });
+
+  it("a re-plan that throws falls through to the full re-solve", () => {
+    const spy = jest.spyOn(console, "error").mockImplementation(() => {});
+    generateLineupMock
+      .mockImplementationOnce(() => {
+        throw new Error("boom");
+      })
+      .mockImplementationOnce((input: any) => ({
+        lineup: input.currentLineup,
+        battingLineup: [],
+      }));
+    const g = game();
+    const { result, updateGame } = setup(
+      { players: roster(), games: [g] },
+      { currentGame: g },
+    );
+    act(() =>
+      result.current.removePlayerMidGame("p2", { fromInning: 1, gameId: "g1" }),
+    );
+    expect(generateLineupMock).toHaveBeenCalledTimes(2);
+    expect(generateLineupMock.mock.calls[1][0].fromInning).toBe(1);
+    expect(updateGame).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+});

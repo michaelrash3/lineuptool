@@ -613,3 +613,59 @@ describe("StatsTab — view URLs", () => {
     );
   });
 });
+
+// The format filter rebuilds each player's line from game box scores. It has
+// to read the same games the season totals do — final, not a scrimmage — or
+// "Kid Pitch" shows numbers "All Formats" doesn't have.
+describe("StatsTab — format view counts only games that count", () => {
+  it("leaves scrimmage and not-yet-final box scores out of the Kid Pitch view", () => {
+    const line = (hr: number) => ({ a: { ab: 4, h: 2, hr } });
+    const scoped = {
+      ...team,
+      // Under 9U the format filter is offered (older teams are all Kid Pitch).
+      teamAge: "8U",
+      pitchingFormat: "Kid Pitch",
+      games: [
+        {
+          id: "g1",
+          date: "2026-05-01",
+          status: "final",
+          teamScore: 5,
+          opponentScore: 3,
+          playerStats: line(1),
+        },
+        {
+          id: "g2",
+          date: "2026-05-02",
+          status: "final",
+          teamScore: 2,
+          opponentScore: 1,
+          isScrimmage: true,
+          playerStats: line(7),
+        },
+        { id: "g3", date: "2026-05-03", playerStats: line(20) },
+      ],
+    };
+    renderWithProviders(
+      <MemoryRouter>
+        <StatsTab />
+      </MemoryRouter>,
+      { team: { team: scoped, currentRole: "head" } },
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: "Pitching format filter" }),
+      ).getByRole("button", { name: "Kid Pitch" }),
+    );
+    const row = screen.getAllByText("Apex")[0].closest("tr") as HTMLElement;
+    const cells = within(row)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    // One counted game: 4 AB, 1 HR — not 12 AB / 28 HR.
+    expect(cells).toContain("4");
+    expect(cells).toContain("1");
+    expect(cells).not.toContain("12");
+    expect(cells).not.toContain("28");
+    expect(cells).not.toContain("8");
+  });
+});

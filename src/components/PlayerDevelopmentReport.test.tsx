@@ -69,7 +69,7 @@ describe("PlayerDevelopmentReport", () => {
 });
 
 describe("PlayerReportPage", () => {
-  const renderPage = (path: string) =>
+  const renderPage = (path: string, ctxOver: any = {}) =>
     renderWithProviders(
       <MemoryRouter initialEntries={[path]}>
         <Routes>
@@ -84,6 +84,7 @@ describe("PlayerReportPage", () => {
       {
         team: {
           team: { ...team, players: [player], games: [], evaluationEvents },
+          ...ctxOver,
         },
       },
     );
@@ -100,6 +101,15 @@ describe("PlayerReportPage", () => {
   it("redirects an unknown player to the roster", () => {
     renderPage("/roster/nope/report");
     expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();
+  });
+
+  it("holds a loader instead of bouncing while the roster is still arriving", () => {
+    renderPage("/roster/p1/report", {
+      team: { ...team, players: [], games: [], evaluationEvents },
+      playersReady: false,
+    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("ROSTER LIST")).not.toBeInTheDocument();
   });
 
   it("Back falls back to the player's profile on a deep link", () => {

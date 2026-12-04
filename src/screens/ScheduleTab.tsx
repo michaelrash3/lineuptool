@@ -45,6 +45,13 @@ import {
 } from "../utils/icsParse";
 import { allowedPitchingFormats, leagueRuleSetLabel } from "../constants/ui";
 import { LineupGrid } from "./LineupGrid";
+import {
+  describeBlock,
+  isTimedBlock,
+  playerBlocksOnDate,
+} from "../utils/availability";
+import { DraftInput } from "../components/DraftInput";
+import { useSeasonStatsSync } from "../hooks/useSeasonStatsSync";
 import { GameActionBar } from "./schedule/GameActionBar";
 import {
   GameDetailsDisclosure,
@@ -274,6 +281,10 @@ export const ScheduleTab = memo(() => {
   } = team;
 
   const toast = useToast();
+
+  // Scrimmage toggle / score clear / score entry move a game in or out of
+  // the season's counted games; the roster's derived totals follow.
+  const { resyncSeasonStats, updateGameAndSeasonStats } = useSeasonStatsSync();
 
   // Schedule import lives at /schedule/import; template save/delete moved to
   // the game screen's action bar (schedule/GameActionBar).
@@ -626,11 +637,18 @@ export const ScheduleTab = memo(() => {
                 {gamePlayers
                   .filter((p: any) => p.present !== false)
                   .map((p: any) => {
-                    const scheduledOut = isPlayerScheduledOut(
-                      p,
-                      currentGame.date,
-                    );
+                    // The game, not just its date: a block a parent gave a
+                    // time window for only counts when it overlaps first
+                    // pitch.
+                    const scheduledOut = isPlayerScheduledOut(p, currentGame);
                     const injuredOut = isPlayerHealthOut(p, currentGame.date);
+                    // What the family said about that day — the window and
+                    // the reason — so "out 8–10 am, dentist" reads as
+                    // exactly that, whether or not it reaches game time.
+                    const blockNote = playerBlocksOnDate(p, currentGame.date)
+                      .filter((b) => isTimedBlock(b) || b.reason)
+                      .map(describeBlock)
+                      .join("; ");
                     return (
                       <button
                         key={p.id}
@@ -665,10 +683,15 @@ export const ScheduleTab = memo(() => {
                             <span className="block text-[9px] font-bold text-loss normal-case tracking-normal">
                               Injured — marked Out
                             </span>
+                          ) : scheduledOut ? (
+                            <span className="block text-[9px] font-bold text-warnfg normal-case tracking-normal">
+                              Scheduled out this date
+                              {blockNote ? ` — ${blockNote}` : ""}
+                            </span>
                           ) : (
-                            scheduledOut && (
-                              <span className="block text-[9px] font-bold text-warnfg normal-case tracking-normal">
-                                Scheduled out this date
+                            blockNote && (
+                              <span className="block text-[9px] font-bold text-ink-3 normal-case tracking-normal">
+                                Away {blockNote} — clear of game time
                               </span>
                             )
                           )}
@@ -877,12 +900,15 @@ export const ScheduleTab = memo(() => {
                 >
                   Location
                 </label>
-                <input
+                <DraftInput
+                  // Keyed by game so a draft never carries over to the next
+                  // game opened in this editor.
+                  key={selectedGameId}
                   id={`${fieldId}-location`}
                   type="text"
                   value={currentGame.location || ""}
-                  onChange={(e) =>
-                    updateGame(selectedGameId, { location: e.target.value })
+                  onCommit={(location) =>
+                    updateGame(selectedGameId, { location })
                   }
                   placeholder="Field / Location"
                   className="w-full p-2.5 bg-surface border border-line text-xs font-bold rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] shadow-sm"
@@ -1067,7 +1093,7 @@ export const ScheduleTab = memo(() => {
                     <button
                       type="button"
                       onClick={() =>
-                        updateGame(selectedGameId, {
+                        updateGameAndSeasonStats(selectedGameId, {
                           isScrimmage: !isScrimmage,
                         })
                       }
@@ -2194,13 +2220,21 @@ export const ScheduleTab = memo(() => {
                         )}
                         {canEdit && isFinal && (
                           <label
-                            className="flex-1 sm:flex-none min-w-[6rem] text-xs px-3 sm:px-4 py-2.5 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap cursor-pointer"
-                            title="Attach this game's stat line — upload the GameChanger CSV filtered to just this game. Season totals re-sum from your game lines."
+                            // sr-only (not display:none) keeps the input in
+                            // the tab order, like every other import button;
+                            // the ring shows where focus is, since the input
+                            // itself can't be seen.
+                            className="relative flex-1 sm:flex-none min-w-[6rem] text-xs px-3 sm:px-4 py-2.5 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap cursor-pointer focus-within:ring-2 focus-within:ring-[var(--team-primary)]"
+                            title={
+                              game.isScrimmage
+                                ? "Attach this scrimmage's stat line. It stays on the game — scrimmages never count toward season totals."
+                                : "Attach this game's stat line — upload the GameChanger CSV filtered to just this game. Season totals re-sum from your game lines."
+                            }
                           >
                             <input
                               type="file"
                               accept=".csv,text/csv"
-                              className="hidden"
+                              className="sr-only"
                               onChange={(e) => uploadGameStatsCsv(game.id, e)}
                             />
                             <Icons.Upload className="w-4 h-4" />{" "}
@@ -2227,10 +2261,19 @@ export const ScheduleTab = memo(() => {
                         tertiaryColor={tertiaryColor}
                         onSave={(ts: any, os: any, inningsPlayed: any) => {
                           finalizeGame(game.id, ts, os, inningsPlayed);
+                          // A score entered on a game that already carries
+                          // an imported box score (cleared earlier, now
+                          // final again) brings its lines back into the
+                          // season.
+                          resyncSeasonStats(game.id, {
+                            teamScore: Number(ts),
+                            opponentScore: Number(os),
+                            status: "final",
+                          });
                           setScoringGameId(null);
                         }}
                         onClear={() => {
-                          updateGame(game.id, {
+                          updateGameAndSeasonStats(game.id, {
                             teamScore: null,
                             opponentScore: null,
                             status: "scheduled",

@@ -27,6 +27,7 @@ import {
 } from "../../utils/helpers";
 import { useTeam } from "../../contexts";
 import { PageShell } from "../PageShell";
+import { ScreenLoader } from "../LoadingScreens";
 import { useBackOrFallback } from "../../hooks/usePageNav";
 import { findPlayerByParam, playerPathFromId } from "../../utils/playerSlug";
 import { STAT_META, formatStatValue } from "./statTrend";
@@ -402,7 +403,7 @@ export const StatTrendView = memo(
 // it makes sense.
 export const StatTrendPage = memo(() => {
   const { playerId, statKey } = useParams();
-  const { team } = useTeam();
+  const { team, playersReady } = useTeam();
   const back = useBackOrFallback(playerId ? `/roster/${playerId}` : "/roster");
   const players = useMemo(() => team.players || [], [team.players]);
   const player = findPlayerByParam(playerId, players as any[]);
@@ -413,7 +414,12 @@ export const StatTrendPage = memo(() => {
     () => teamStatAverages(rosterOnly<any>(players)),
     [players],
   );
-  if (!player) return <Navigate to="/roster" replace />;
+  if (!player) {
+    // The roster arrives on its own listener after the app's loading gate
+    // clears — an id missing from a list that hasn't landed isn't unknown yet.
+    if (playersReady === false) return <ScreenLoader />;
+    return <Navigate to="/roster" replace />;
+  }
   if (!statKey || !STAT_META[statKey]) {
     return (
       <Navigate to={playerPathFromId(String(player.id), players)} replace />

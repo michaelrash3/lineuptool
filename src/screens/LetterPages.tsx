@@ -95,19 +95,22 @@ const Shell = ({
 // roster player, opened from the profile's Family Contact section.
 export const RosterLetterPage = memo(() => {
   const { playerId, kind: kindSlug } = useParams();
-  const { team, user, updateFinances, currentRole } = useTeam();
+  const { team, user, updateFinances, currentRole, playersReady } = useTeam();
   const back = useBackOrFallback(playerId ? `/roster/${playerId}` : "/roster");
   const navigate = useNavigate();
-  // No settle guard here, unlike the two signup pages below: players still
-  // ride on the team doc, which is loaded before any route renders, so an
-  // unknown id really is unknown.
   const player = findPlayerByParam(playerId, team.players as any[]);
   const kind = KIND_SLUGS[kindSlug || ""];
   if (
     currentRole === "assistant" ||
-    !player ||
     (kind !== "returning" && kind !== "notReturning")
   ) {
+    return <Navigate to="/roster" replace />;
+  }
+  if (!player) {
+    // Same settle guard as the two signup pages below: the roster arrives on
+    // its own listener after the app's loading gate clears, so an id missing
+    // from a list that hasn't landed isn't unknown yet.
+    if (playersReady === false) return <ScreenLoader />;
     return <Navigate to="/roster" replace />;
   }
   return (
