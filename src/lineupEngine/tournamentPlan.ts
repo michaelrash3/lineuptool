@@ -200,7 +200,8 @@ type StarterFirstCtx = {
   fixedPId: string | null;
   // Who catches each inning (already decided by the catcher policy).
   catcherByInning: (string | null)[];
-  // Field innings every bench player is owed (0 for "starters").
+  // Field innings every bench player is owed (0 for "starters"), already
+  // capped to the innings after the first.
   guaranteed: number;
   // The engine's own clearance for a rotating position.
   fieldEligible: (pos: string, pid: string) => boolean;
@@ -221,8 +222,8 @@ type StarterFirstCtx = {
 //     row) wherever he can actually be placed. Stints are laid side by side
 //     through the middle of the game so the fewest subs are on the field at
 //     once; the last inning is used only when the middle would otherwise force
-//     a starter to sit twice running, and the first inning only when nothing
-//     else is possible (it is the starting lineup's). A bench player with no
+//     a starter to sit twice running. The first inning is never used: it
+//     belongs to the starting lineup in every mode. A bench player with no
 //     workable stint gets single innings instead, as many as fit.
 //  3. SEATING. Each inning is then seated exactly (bestSeating) with the SEAT
 //     priorities: owed bench players play; the starter who makes room is the
@@ -248,7 +249,7 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
     slim,
   } = ctx;
   const spots = fieldPositions.length;
-  const owed = Math.min(ctx.guaranteed, T);
+  const owed = ctx.guaranteed;
   const byId = new Map(profiled.map((p) => [p.id, p]));
   const starterIds = new Set([...assigned.values()].map((p) => p.id));
   const homePosOf = new Map<string, string>();
@@ -320,9 +321,9 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
       catcherByInning[i] !== id &&
       !fielding[i].has(id) &&
       matched([...fielding[i], id]) === fielding[i].size + 1;
-    // The "middle of the game": not the first inning, and not the last when a
-    // stint fits without it.
-    const lo = T - 1 >= owed ? 1 : 0;
+    // The "middle of the game": after the first inning, and before the last
+    // when a stint fits without it.
+    const lo = 1;
     const hi = T - 2 >= owed ? T - 2 : T - 1;
     const width = hi - lo + 1;
     const perLane = Math.max(1, Math.floor(width / owed));
@@ -348,7 +349,6 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
         load += sitting(i);
       }
       return [
-        start === 0 ? 1 : 0,
         crowded,
         start + len === T ? 1 : 0,
         peak,
@@ -376,7 +376,7 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
         (j % perLane) * owed;
 
       let pick: { start: number; cost: number[] } | null = null;
-      for (let start = 0; start + need <= T; start++) {
+      for (let start = lo; start + need <= T; start++) {
         let ok = true;
         for (let i = start; ok && i < start + need; i++) ok = canAdd(i, b.id);
         if (!ok) continue;
@@ -392,7 +392,7 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
       // separate innings, best first, as many as can be placed.
       for (let left = need; left > 0; left--) {
         let one: { i: number; cost: number[] } | null = null;
-        for (let i = 0; i < T; i++) {
+        for (let i = lo; i < T; i++) {
           if (!canAdd(i, b.id)) continue;
           const cost = costOf(i, 1, ideal);
           if (!one || cheaper(cost, one.cost)) one = { i, cost };
@@ -786,13 +786,22 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
   const warnings: string[] = [];
 
   // The playing-time mode this build actually runs. With nobody on the bench
-  // there is nothing to choose. And a bench so deep that its guaranteed
-  // innings outnumber every rotating field inning in the game can't be given
-  // "starters stay in" at all — that roster gets the balanced rotation, with
-  // a note, rather than a lineup that quietly breaks the promise.
+  // there is nothing to choose. The guarantee can't be longer than the game
+  // after its first inning — inning 1 is the starting lineup's in every mode,
+  // so a "bench player" never plays more of a short game than the starter he
+  // sits behind. And a bench so deep that its guaranteed innings outnumber
+  // every rotating field inning left can't be given "starters stay in" at
+  // all — that roster gets the balanced rotation, with a note, rather than a
+  // lineup that quietly breaks the promise.
   let mode: PlayingTimeMode = benchPerInning > 0 ? requestedMode : "balanced";
-  const guaranteed = Math.min(GUARANTEED_INNINGS[mode], totalInnings);
-  if (benchPerInning * guaranteed > totalInnings * fieldPositions.length) {
+  const guaranteed = Math.min(
+    GUARANTEED_INNINGS[mode],
+    Math.max(0, totalInnings - 1),
+  );
+  if (
+    benchPerInning * guaranteed >
+    (totalInnings - 1) * fieldPositions.length
+  ) {
     warnings.push(
       `Playing time: ${benchPerInning} bench players can't each be given ${guaranteed} inning${
         guaranteed === 1 ? "" : "s"

@@ -733,3 +733,52 @@ describe("SettingsTab — Tournament playing time", () => {
     });
   });
 });
+
+describe("SettingsTab — Advanced: leaving and deleting the team", () => {
+  // The owner is the coach whose uid is on team.ownerId. Anyone else who can
+  // open Settings (a co-head) can only leave; a team with no recorded owner
+  // is treated as "not mine", the way the delete command treats it.
+  const mount = (ownerId: string | undefined, uid = "u1") =>
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/settings/advanced"]}>
+        {settingsRoutes}
+      </MemoryRouter>,
+      {
+        team: {
+          team: { ...teamData, ...(ownerId ? { ownerId } : {}) },
+          teams: [{ id: "t1" }, { id: "t2" }],
+          activeTeamId: "t1",
+          user: { uid },
+          currentRole: "head",
+          realRole: "head",
+          leaveTeamCmd: jest.fn(),
+          deleteTeamCmd: jest.fn(),
+        } as any,
+      },
+    );
+
+  it("gives the owner Delete Team and no Leave Team", () => {
+    const { teamValue } = mount("u1");
+    expect(screen.queryByRole("button", { name: "Leave Team" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Team" }));
+    expect(teamValue.deleteTeamCmd).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a co-head Leave Team and no Delete Team", () => {
+    const { teamValue } = mount("someone-else");
+    expect(screen.queryByRole("button", { name: "Delete Team" })).toBeNull();
+    expect(
+      screen.getByText("Only the coach who created this team can delete it."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Leave Team" }));
+    expect(teamValue.leaveTeamCmd).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer Delete on a team with no recorded owner", () => {
+    mount(undefined);
+    expect(screen.queryByRole("button", { name: "Delete Team" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Leave Team" }),
+    ).toBeInTheDocument();
+  });
+});

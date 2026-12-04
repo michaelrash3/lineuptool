@@ -99,6 +99,24 @@ describe("AdvanceSeasonPage", () => {
     expect(setPlayerReturning).toHaveBeenCalledWith("p1", false);
   });
 
+  it("lists everything the advance resets, so nothing is cleared unannounced", () => {
+    renderPage();
+    const intro = screen.getByText(/reset with the season/).textContent || "";
+    for (const reset of [
+      /schedule/,
+      /tournament pitch plans/,
+      /injury statuses/,
+      /catching\s+log/,
+      /manual award picks/,
+      /tryout phase/,
+      /Returning answers[^.]*cleared/,
+      /depth chart/,
+      /fee-exemption list/,
+    ]) {
+      expect(intro, String(reset)).toMatch(reset);
+    }
+  });
+
   it("bulk All No flips only players not already released", () => {
     const { setPlayerReturning } = renderPage();
     fireEvent.click(screen.getByRole("button", { name: "All No" }));

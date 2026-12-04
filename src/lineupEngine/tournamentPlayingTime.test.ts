@@ -79,7 +79,7 @@ const onField = (inn: any, id: string) =>
 const fieldInnings = (lineup: any[], id: string) =>
   lineup.map((inn, i) => (onField(inn, id) ? i + 1 : 0)).filter(Boolean);
 const starterIdsOf = (res: any) => fieldOf(res.lineup[0]).map(([, id]) => id);
-const benchPlayersOf = (res: any) => benchOf(res.lineup[0]);
+const benchPlayersOf = (res: any): string[] => benchOf(res.lineup[0]);
 
 // Every position filled, nobody twice, everyone accounted for, and nobody at
 // a spot the engine's own eligibility rules block.
@@ -331,10 +331,24 @@ describe("who makes room, and when", () => {
       expect(7 - fieldInnings(res.lineup, id).length).toBeLessThanOrEqual(2);
   });
 
-  it("the guarantee is capped at the length of the game", () => {
-    const res = build(mkPlayers(11), { playingTime: "min2", totalInnings: 1 });
-    expect(res.error).toBeUndefined();
-    expect(structure(res, mkPlayers(11), 9)).toEqual([]);
+  it("the first inning always belongs to the starting lineup, however short the game", () => {
+    // Two innings: "2 innings each" would mean the bench plays the whole game
+    // and two starters never get in. The guarantee stops at the innings after
+    // the first, so min2 gives one here — and a one-inning game gives none.
+    const players = mkPlayers(11);
+    const balanced = build(players, { totalInnings: 2 });
+    const two = build(players, { playingTime: "min2", totalInnings: 2 });
+    expect(two.error).toBeUndefined();
+    expect(structure(two, players, 9)).toEqual([]);
+    expect(two.lineup[0]).toEqual(balanced.lineup[0]);
+    for (const id of benchPlayersOf(two))
+      expect(fieldInnings(two.lineup, id)).toEqual([2]);
+    expect(two.warnings).toBeUndefined();
+
+    const one = build(players, { playingTime: "min2", totalInnings: 1 });
+    expect(one.error).toBeUndefined();
+    expect(one.lineup).toEqual(build(players, { totalInnings: 1 }).lineup);
+    expect(one.warnings).toBeUndefined();
   });
 });
 
@@ -450,7 +464,7 @@ describe("the catcher policy still applies", () => {
     expect(structure(res, players, 9)).toEqual([]);
     expect(caughtBy(res)).toEqual(["p10", "p10", "p10", "p0", "p0", "p0"]);
     expect(res.warnings).toBeUndefined();
-    const other = benchPlayersOf(res).find((id: string) => id !== "p0");
+    const other = benchPlayersOf(res).find((id) => id !== "p0")!;
     expect(fieldInnings(res.lineup, other)).toEqual([]);
     for (const inn of res.lineup.slice(3))
       for (const [pos, id] of fieldOf(inn))
@@ -469,7 +483,7 @@ describe("the catcher policy still applies", () => {
     expect(structure(res, players, 9)).toEqual([]);
     // p0 catches the back half — that is his playing time, all of it at C.
     expect(fieldInnings(res.lineup, "p0")).toEqual([4, 5, 6]);
-    const other = benchPlayersOf(res).find((id: string) => id !== "p0");
+    const other = benchPlayersOf(res).find((id) => id !== "p0")!;
     expect(fieldInnings(res.lineup, other)).toHaveLength(2);
     expect(substitutionErrors(res)).toEqual([]);
   });
@@ -520,7 +534,7 @@ describe("the catcher policy still applies", () => {
 describe("a bench too deep for the guarantee", () => {
   it("falls back to the balanced rotation, with a note, instead of failing", () => {
     // 24 players for 9 spots over 4 innings: 15 bench players x 2 innings is
-    // more than the 28 rotating field innings in the whole game.
+    // more than the 21 rotating field innings after the first.
     const players = mkPlayers(24);
     const balanced = build(players, { totalInnings: 4 });
     const res = build(players, { totalInnings: 4, playingTime: "min2" });

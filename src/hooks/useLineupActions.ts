@@ -101,6 +101,14 @@ const runEngineSafely = (
   }
 };
 
+// Soft notes the engine attached to a lineup it DID build (a catcher innings
+// limit the roster can't meet, a bench player the playing-time setting
+// couldn't place) — the coach has a lineup, but should know which rule gave.
+const engineNotesOf = (result: EngineResult): string[] =>
+  (Array.isArray(result.warnings) ? result.warnings : []).filter(
+    (w: unknown): w is string => typeof w === "string" && !!w,
+  );
+
 // Lineup generation, undo, save, templates, and mid-game player removal —
 // extracted from App.tsx's TeamProvider. These reach into the engine plus the
 // shared UI bridge (in-progress lineup inputs/results) and a previous-lineup
@@ -325,12 +333,7 @@ export const useLineupActions = ({
         relaxedInns.length > 0
           ? ` Rotation eased in inning ${relaxedInns.join(", ")} to keep a full, fair defense.`
           : "";
-      // Soft notes the engine attached to a lineup it DID build (e.g. a
-      // catcher innings limit the roster can't meet) — the coach has a lineup,
-      // but should know which rule gave.
-      const engineWarnings = (
-        Array.isArray(result.warnings) ? result.warnings : []
-      ).filter((w: unknown): w is string => typeof w === "string" && !!w);
+      const engineWarnings = engineNotesOf(result);
       const warningNote =
         engineWarnings.length > 0 ? ` ${engineWarnings.join(" ")}` : "";
       const successMessage = (
@@ -486,11 +489,18 @@ export const useLineupActions = ({
       qualityPenalty: result.qualityPenalty,
       tournament: result.tournament,
     });
+    // Same notes Generate shows — a re-roll builds the same lineup rules.
+    const notes = engineNotesOf(result);
     const toastId = toast.push({
-      kind: "success",
+      kind: notes.length > 0 ? "warn" : "success",
       title: "Defense re-rolled",
-      message: lineup ? "Tap Undo to restore the previous defense." : "",
-      duration: 6000,
+      message: [
+        lineup ? "Tap Undo to restore the previous defense." : "",
+        ...notes,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      duration: notes.length > 0 ? 9000 : 6000,
       action: lineup
         ? {
             label: "Undo",
