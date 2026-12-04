@@ -1,6 +1,7 @@
 import { renderHook, act } from "@testing-library/react";
 import { useGameCrud } from "./useGameCrud";
 import { applyTeamOps, makeConfirm, makeToast } from "../test-utils";
+import { rederiveSeasonStats } from "../utils/stats";
 
 const setup = (teamOver: any = {}) => {
   const updateTeamArrays = jest.fn();
@@ -14,15 +15,19 @@ const setup = (teamOver: any = {}) => {
     positionLock: false,
     ...teamOver,
   };
+  // ONE ref for the hook's lifetime, like the provider's: a test moves
+  // `teamDataRef.current` forward to play "the team as it is by the time the
+  // coach taps Undo".
+  const teamDataRef: { current: any } = { current: teamData };
   const { result } = renderHook(() =>
     useGameCrud({
-      teamDataRef: { current: teamData },
+      teamDataRef,
       updateTeamArrays,
       toast,
       confirm,
     }),
   );
-  return { result, teamData, updateTeamArrays, toast, confirm };
+  return { result, teamData, teamDataRef, updateTeamArrays, toast, confirm };
 };
 
 describe("useGameCrud", () => {
@@ -161,9 +166,10 @@ describe("useGameCrud", () => {
   });
 
   it("deleteSavedGame emits removeById and offers undo, gated by confirm", async () => {
-    const { result, updateTeamArrays, toast, confirm } = setup({
-      games: [{ id: "g1", opponent: "Rays" }],
-    });
+    const { result, teamData, teamDataRef, updateTeamArrays, toast, confirm } =
+      setup({
+        games: [{ id: "g1", opponent: "Rays" }],
+      });
     confirm.mockResolvedValueOnce(false);
     await act(async () => result.current.deleteSavedGame("g1"));
     expect(updateTeamArrays).not.toHaveBeenCalled(); // declined
@@ -180,14 +186,185 @@ describe("useGameCrud", () => {
         action: expect.objectContaining({ label: "Undo" }),
       }),
     );
-    // Undo restores the captured snapshot.
+    // Undo re-adds THAT game — an append of one entry, which cannot remove
+    // or rewrite anything else on the schedule.
+    const afterDelete = applyTeamOps(
+      teamData,
+      updateTeamArrays.mock.calls[0][0],
+    );
+    teamDataRef.current = afterDelete;
     const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
     act(() => undo.onClick());
+    expect(updateTeamArrays.mock.calls[1][0]).toEqual({
+      op: "append",
+      key: "games",
+      entries: [{ id: "g1", opponent: "Rays" }],
+    });
     const restored = applyTeamOps(
-      { games: [] },
+      afterDelete,
       updateTeamArrays.mock.calls[1][0],
     );
     expect(restored.games.map((g: any) => g.id)).toEqual(["g1"]);
+
+    // Tapped again (or the delete never landed): the game is already there,
+    // so nothing more is written.
+    teamDataRef.current = restored;
+    act(() => undo.onClick());
+    expect(updateTeamArrays).toHaveBeenCalledTimes(2);
+  });
+
+  it("Undo of a deleted game never deletes or reverts what happened since", async () => {
+    // Undo used to write the pre-delete games array back whole: a game
+    // another coach added while the toast was up was deleted, and a score
+    // entered since went back to blank.
+    const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
+      games: [
+        { id: "g1", opponent: "Rays" },
+        { id: "g2", opponent: "Cubs", status: "scheduled" },
+      ],
+    });
+    await act(async () => result.current.deleteSavedGame("g1"));
+    const afterDelete = applyTeamOps(
+      teamData,
+      updateTeamArrays.mock.calls[0][0],
+    );
+    const since = {
+      ...afterDelete,
+      games: [
+        { ...afterDelete.games[0], status: "final", teamScore: 7 },
+        { id: "g3", opponent: "Owls" },
+      ],
+    };
+    teamDataRef.current = since;
+    const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+    act(() => undo.onClick());
+    const restored = applyTeamOps(since, updateTeamArrays.mock.calls[1][0]);
+    expect(restored.games.map((g: any) => g.id).sort()).toEqual([
+      "g1",
+      "g2",
+      "g3",
+    ]);
+    expect(restored.games.find((g: any) => g.id === "g2")).toMatchObject({
+      status: "final",
+      teamScore: 7,
+    });
+  });
+
+  describe("deleteSavedGame — season stats follow the box scores that are left", () => {
+    // Season totals are derived from the per-game lines of counted games.
+    const line = (ab: number, h: number) => ({ ab, h });
+    const statsTeam = (): { players: any[]; games: any[] } => {
+      const games = [
+        {
+          id: "g1",
+          opponent: "Rays",
+          status: "final",
+          playerStats: { p1: line(4, 2), p2: line(4, 1) },
+        },
+        {
+          id: "g2",
+          opponent: "Cubs",
+          status: "final",
+          playerStats: { p1: line(3, 1) },
+        },
+      ];
+      // The roster as a box-score import leaves it: totals already derived
+      // from the lines above (plus one hand-entered number no line produces).
+      const players = rederiveSeasonStats(
+        [
+          { id: "p1", name: "Ava", stats: { velo: 52 } },
+          { id: "p2", name: "Mia", stats: {} },
+        ],
+        games,
+      );
+      return { players, games };
+    };
+
+    it("re-derives the affected players' totals in the SAME write as the delete", async () => {
+      const { result, teamData, updateTeamArrays } = setup(statsTeam());
+      await act(async () => result.current.deleteSavedGame("g1"));
+      expect(updateTeamArrays).toHaveBeenCalledTimes(1);
+      const ops = updateTeamArrays.mock.calls[0][0];
+      expect(ops.map((u: any) => [u.op, u.key])).toEqual([
+        ["removeById", "games"],
+        ["mapEntries", "players"],
+      ]);
+      const next = applyTeamOps(teamData, ops);
+      const [ava, mia] = next.players;
+      // Ava keeps only the Cubs game's line...
+      expect(ava.stats).toMatchObject({ ab: 3, h: 1 });
+      // ...and a number no box score ever produced is left alone.
+      expect(ava.stats.velo).toBe(52);
+      // Mia's only line was in the deleted game: its numbers go with it.
+      expect("ab" in mia.stats).toBe(false);
+      expect("h" in mia.stats).toBe(false);
+    });
+
+    it("leaves a player with no line in the deleted game alone, whatever their totals say", async () => {
+      const team = statsTeam();
+      // Ava's totals have drifted from her lines (a season CSV on top), and
+      // the game being deleted (g2) holds a line for Mia only.
+      team.games[1] = { ...team.games[1], playerStats: { p2: line(2, 2) } };
+      team.players[0] = {
+        ...team.players[0],
+        stats: { ...team.players[0].stats, ab: 40, h: 20 },
+      };
+      const { result, teamData, updateTeamArrays } = setup(team);
+      await act(async () => result.current.deleteSavedGame("g2"));
+      const next = applyTeamOps(teamData, updateTeamArrays.mock.calls[0][0]);
+      expect(next.players[0].stats).toMatchObject({ ab: 40, h: 20 });
+    });
+
+    it("Undo counts the game's box score again", async () => {
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } =
+        setup(statsTeam());
+      await act(async () => result.current.deleteSavedGame("g1"));
+      const afterDelete = applyTeamOps(
+        teamData,
+        updateTeamArrays.mock.calls[0][0],
+      );
+      teamDataRef.current = afterDelete;
+      const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+      act(() => undo.onClick());
+      const undoOps = updateTeamArrays.mock.calls[1][0];
+      expect(undoOps.map((u: any) => [u.op, u.key])).toEqual([
+        ["append", "games"],
+        ["mapEntries", "players"],
+      ]);
+      const restored = applyTeamOps(afterDelete, undoOps);
+      expect(restored.players[0].stats).toMatchObject({ ab: 7, h: 3 });
+      expect(restored.players[1].stats).toMatchObject({ ab: 4, h: 1 });
+    });
+
+    it("adds no players write when the deleted game has no box score, or doesn't count", async () => {
+      const team = statsTeam();
+      // Totals that have drifted from what the lines would give (a season
+      // CSV imported on top): deleting a game that never counted must not
+      // "correct" them as a side effect.
+      team.players[0] = {
+        ...team.players[0],
+        stats: { ...team.players[0].stats, ab: 40, h: 20 },
+      };
+      const { result, updateTeamArrays } = setup({
+        ...team,
+        games: [
+          ...team.games,
+          { id: "g3", opponent: "Owls", status: "final" },
+          {
+            id: "g4",
+            opponent: "Jays",
+            status: "final",
+            isScrimmage: true,
+            playerStats: { p1: line(5, 5) },
+          },
+        ],
+      });
+      await act(async () => result.current.deleteSavedGame("g3"));
+      await act(async () => result.current.deleteSavedGame("g4"));
+      for (const [arg] of updateTeamArrays.mock.calls) {
+        expect(arg).toMatchObject({ op: "removeById", key: "games" });
+      }
+    });
   });
 
   it("deleteSavedGame strips the game from tournaments in the same write, and Undo restores both", async () => {
@@ -202,7 +379,7 @@ describe("useGameCrud", () => {
         },
       },
     ];
-    const { result, teamData, updateTeamArrays, toast } = setup({
+    const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
       games: [
         { id: "g1", opponent: "Rays" },
         { id: "g2", opponent: "Cubs" },
@@ -221,14 +398,24 @@ describe("useGameCrud", () => {
       g2: [{ playerId: "p2", role: "start" }],
     });
 
-    // Undo restores games AND tournaments to their pre-delete snapshots.
+    // Undo puts the game back AND re-links it — onto the tournaments as they
+    // are now (here: one renamed, one created since the delete).
+    const since = {
+      ...next,
+      tournaments: [
+        { ...next.tournaments[0], name: "Summer Bash" },
+        { id: "t2", name: "Classic", gameIds: [] },
+      ],
+    };
+    teamDataRef.current = since;
     const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
     act(() => undo.onClick());
-    const restored = applyTeamOps(
-      { games: [], tournaments: [] },
-      updateTeamArrays.mock.calls[1][0],
-    );
-    expect(restored.games.map((g: any) => g.id)).toEqual(["g1", "g2"]);
-    expect(restored.tournaments).toEqual(tournaments);
+    const restored = applyTeamOps(since, updateTeamArrays.mock.calls[1][0]);
+    expect(restored.games.map((g: any) => g.id).sort()).toEqual(["g1", "g2"]);
+    expect(restored.tournaments).toEqual([
+      // Back in its old slot, with its pitch plan; the rename is kept.
+      { ...tournaments[0], name: "Summer Bash" },
+      { id: "t2", name: "Classic", gameIds: [] },
+    ]);
   });
 });

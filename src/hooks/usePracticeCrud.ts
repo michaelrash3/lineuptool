@@ -109,7 +109,9 @@ export const usePracticeCrud = ({
         danger: true,
       });
       if (!ok) return;
-      const prev = teamDataRef.current.practices || [];
+      const removed: Practice | undefined = (
+        teamDataRef.current.practices || []
+      ).find((p: Practice) => p.id === id);
       updateTeamArrays({ op: "removeById", key: "practices", id });
       toast.push({
         kind: "success",
@@ -118,14 +120,19 @@ export const usePracticeCrud = ({
         duration: 10000,
         action: {
           label: "Undo",
-          // Undo deliberately restores the captured snapshot wholesale —
-          // reverting to the pre-delete state IS its semantics.
-          onClick: () =>
+          // Undo re-adds THIS practice (an append — arrayUnion on the server)
+          // if it is still gone. It used to write the whole pre-delete list
+          // back, which deleted a practice another coach had added while the
+          // toast was up and reverted any attendance saved since.
+          onClick: () => {
+            const now: Practice[] = teamDataRef.current.practices || [];
+            if (!removed || now.some((p) => p.id === id)) return;
             updateTeamArrays({
-              op: "mapEntries",
+              op: "append",
               key: "practices",
-              map: () => prev as Practice[],
-            }),
+              entries: [removed],
+            });
+          },
         },
       } as any);
     },

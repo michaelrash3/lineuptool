@@ -341,19 +341,15 @@ describe("legacy-owner auto-claim — only ever from the real, server-confirmed 
     ).toEqual([]);
   });
 
-  it("adds the claimant to a legacy team's empty member list with arrayUnion, never a list", async () => {
+  it("never claims a team that does not list this coach, and never adds them to it", async () => {
+    // The rules let only a member write the team doc, so an unowned team
+    // with nobody on it is not this coach's to take — and a claim must not
+    // double as a way onto the member list.
     await mountWithTeams();
     const legacy = teamDoc("ta", { members: [] });
     delete (legacy as Record<string, unknown>).ownerId;
     await emitDoc(teamPath("ta"), legacy);
-    const writes = updateDocMock.mock.calls.filter(
-      (c: any[]) => c[0]?.__path === teamPath("ta"),
-    );
-    expect(writes).toHaveLength(1);
-    expect(writes[0][1]).toEqual({
-      ownerId: "u1",
-      members: { __arrayUnion: "u1" },
-    });
+    expect(writesTo(teamPath("ta"))).toEqual([]);
   });
 });
 

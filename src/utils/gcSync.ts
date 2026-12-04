@@ -101,6 +101,37 @@ export const gcEventGames = (
 // Returns the (possibly same) array plus added/updated/removed counts. When all
 // are 0 the returned `games` is reference-equal to the input, so callers can
 // skip the write.
+// The id a feed event's game is created under: a pure function of the feed
+// UID, so every coach's device mints the SAME id for the same event.
+//
+// It used to be a random genId. Two coaches opening the Schedule tab the
+// morning a new game appears in the feed both auto-synced, each saw "no game
+// with this gcUid yet", and each created one — two docs for one game, with
+// lineups and scores then split between them. With a derived id both writes
+// land on the same doc and the second is a no-op.
+//
+// Shape: "g-gc-<readable slug>-<hash>". The slug is the UID reduced to
+// letters, digits and dashes (a doc id must not contain "/", and game ids
+// ride in URLs and dotted field paths); the 8-hex FNV-1a hash of the RAW UID
+// keeps two UIDs that slug alike from sharing an id. Existing games keep
+// whatever id they already have — matching is by gcUid, never by id.
+const fnv1a32 = (s: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+};
+export const gcGameIdForUid = (uid: string): string => {
+  const slug = uid
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/, "");
+  return `g-gc-${slug ? `${slug}-` : ""}${fnv1a32(uid)}`;
+};
+
 export const mergeGcEventsIntoGames = (
   existingGames: any[],
   events: GcEvent[],
@@ -113,9 +144,22 @@ export const mergeGcEventsIntoGames = (
   const removed = doomed.size;
   const next = base.filter((g) => !doomed.has(g));
   const idxByUid = new Map<string, number>();
+  const takenIds = new Set<string>();
   next.forEach((g, i) => {
     if (g?.gcUid) idxByUid.set(g.gcUid, i);
+    if (g?.id) takenIds.add(g.id);
   });
+  // Derived from the feed UID (see gcGameIdForUid). Falls back to a random
+  // id only where a derived one cannot be trusted to mean "this event": the
+  // feed gave no UID, or — it should never happen — the derived id is
+  // already held by a different game on the schedule, which a full-doc
+  // write would overwrite.
+  const newGameId = (uid: string): string => {
+    const derived = uid ? gcGameIdForUid(uid) : "";
+    const id = derived && !takenIds.has(derived) ? derived : genId("g");
+    takenIds.add(id);
+    return id;
+  };
 
   let added = 0;
   let updated = 0;
@@ -146,7 +190,7 @@ export const mergeGcEventsIntoGames = (
       }
     } else {
       next.push({
-        id: genId("g"),
+        id: newGameId(ev.uid),
         ...fields,
         leagueRuleSet: defaults.leagueRuleSet,
         // Stamp the classification like manual add does (useGameCrud.addGame):

@@ -21,16 +21,20 @@ const setup = (teamOver: any = {}, handles: any = {}) => {
     evaluationEvents: [],
     ...teamOver,
   };
+  // ONE ref for the hook's lifetime, like the provider's: a test moves
+  // `teamDataRef.current` forward to play "the team as it is by the time the
+  // coach taps Undo".
+  const teamDataRef: { current: any } = { current: teamData };
   const { result } = renderHook(() =>
     usePlayerCrud({
-      teamDataRef: { current: teamData },
+      teamDataRef,
       updateTeamArrays,
       toast,
       confirm,
       ...handles,
     }),
   );
-  return { result, teamData, updateTeamArrays, toast, confirm };
+  return { result, teamData, teamDataRef, updateTeamArrays, toast, confirm };
 };
 
 describe("usePlayerCrud", () => {
@@ -112,6 +116,13 @@ describe("usePlayerCrud", () => {
       ],
     };
 
+    // Games as Firestore would hold them (slimmed lineup slots).
+    const asStored = (games: any[]) =>
+      applyTeamOps(
+        { games },
+        { op: "mapEntries", key: "games", map: (items: any[]) => items },
+      ).games;
+
     it("does nothing when the confirm is declined", async () => {
       const { result, updateTeamArrays, confirm } = setup(team);
       confirm.mockResolvedValueOnce(false);
@@ -140,8 +151,12 @@ describe("usePlayerCrud", () => {
       expect(next.games[0].pitchCounts).toEqual({});
     });
 
-    it("Undo restores the roster and games snapshots", async () => {
-      const { result, teamData, updateTeamArrays, toast } = setup(team);
+    it("Undo puts the player back everywhere the removal took them out", async () => {
+      // (Was "Undo restores the roster and games snapshots": it asserted the
+      // same end state, but by writing the pre-delete arrays back whole —
+      // see the next test for what that cost.)
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } =
+        setup(team);
       await act(async () => result.current.removePlayer("p1"));
       const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
       expect(undo.label).toBe("Undo");
@@ -149,14 +164,97 @@ describe("usePlayerCrud", () => {
         teamData,
         updateTeamArrays.mock.calls[0][0],
       );
+      teamDataRef.current = afterDelete;
       act(() => undo.onClick());
-      const restored = applyTeamOps(
-        afterDelete,
-        updateTeamArrays.mock.calls[1][0],
+      const undoOps = updateTeamArrays.mock.calls[1][0];
+      // The roster row comes back as an APPEND of that one player, and the
+      // games as a per-game map — neither can remove anything.
+      expect(undoOps.map((u: any) => [u.op, u.key])).toEqual([
+        ["append", "players"],
+        ["mapEntries", "games"],
+      ]);
+      expect(undoOps[0].entries).toEqual([{ id: "p1", name: "Ava" }]);
+      const restored = applyTeamOps(afterDelete, undoOps);
+      expect(restored.players.map((p: any) => p.id).sort()).toEqual([
+        "p1",
+        "p2",
+      ]);
+      // Every field the removal touched is back to what it was (compared in
+      // the stored shape — games are slimmed on the way to Firestore).
+      expect(restored.games).toEqual(asStored(team.games));
+    });
+
+    it("Undo never deletes or reverts what happened since the removal", async () => {
+      // The toast stays up for ten seconds, and other coaches keep working.
+      // Undo used to write the pre-delete players and games arrays back
+      // whole: a player added since was deleted, a game added since was
+      // dropped, and every game went back to how it looked before.
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } =
+        setup(team);
+      await act(async () => result.current.removePlayer("p1"));
+      const afterDelete = applyTeamOps(
+        teamData,
+        updateTeamArrays.mock.calls[0][0],
       );
-      expect(restored.players.map((p: any) => p.id)).toEqual(["p1", "p2"]);
-      // Restored games pass through the same slimming as any stored write.
-      expect(restored.games[0].lineup[0].P).toMatchObject({ id: "p1" });
+      const since = {
+        ...afterDelete,
+        // Another coach added a player...
+        players: [...afterDelete.players, { id: "p3", name: "Zoe" }],
+        games: [
+          {
+            ...afterDelete.games[0],
+            // ...entered the score...
+            status: "final",
+            teamScore: 5,
+            opponentScore: 2,
+            // ...marked Mia present after all...
+            attendance: { p2: true },
+            // ...and rebuilt the batting order around the new player.
+            battingLineup: [{ id: "p3" }, { id: "p2" }],
+          },
+          // ...and put another game on the schedule.
+          { id: "g9", opponent: "Owls" },
+        ],
+      };
+      teamDataRef.current = since;
+      const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+      act(() => undo.onClick());
+      const undoOps = updateTeamArrays.mock.calls[1][0];
+      expect(undoOps.some((u: any) => u.op === "removeById")).toBe(false);
+      const restored = applyTeamOps(since, undoOps);
+
+      // Nothing that arrived since is gone.
+      expect(restored.players.map((p: any) => p.id).sort()).toEqual([
+        "p1",
+        "p2",
+        "p3",
+      ]);
+      expect(restored.games.map((g: any) => g.id)).toEqual(["g1", "g9"]);
+      expect(restored.games[1]).toEqual({ id: "g9", opponent: "Owls" });
+      const g1 = restored.games[0];
+      // Fields the removal never touched keep what was entered since.
+      expect(g1).toMatchObject({
+        status: "final",
+        teamScore: 5,
+        opponentScore: 2,
+      });
+      // Attendance: Ava's OWN entry is back; Mia's later mark stands.
+      expect(g1.attendance).toEqual({ p1: true, p2: true });
+      expect(g1.pitchCounts).toEqual({ p1: 20 });
+      // The batting order was rebuilt since — it is left as the coach made it.
+      expect(g1.battingLineup.map((p: any) => p.id)).toEqual(["p3", "p2"]);
+      // The lineup nobody touched since gets Ava's slot back.
+      expect(g1.lineup).toEqual(asStored(team.games)[0].lineup);
+    });
+
+    it("Undo is a no-op for anything already back (the removal never landed)", async () => {
+      const { result, updateTeamArrays, toast } = setup(team);
+      await act(async () => result.current.removePlayer("p1"));
+      // teamDataRef still holds the pre-delete team: the write was rejected
+      // and rolled back.
+      const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+      act(() => undo.onClick());
+      expect(updateTeamArrays).toHaveBeenCalledTimes(1);
     });
 
     it("strips the removed player from STANDALONE game pitch plans, and Undo restores them", async () => {
@@ -179,7 +277,8 @@ describe("usePlayerCrud", () => {
           },
         ],
       };
-      const { result, teamData, updateTeamArrays, toast } = setup(withPlans);
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } =
+        setup(withPlans);
       await act(async () => result.current.removePlayer("p1"));
       const next = applyTeamOps(teamData, updateTeamArrays.mock.calls[0][0]);
       // p1 gone from g1's plan; g2's plan (p1 only) clears to null — the
@@ -189,12 +288,46 @@ describe("usePlayerCrud", () => {
       ]);
       expect(next.games[1].pitchPlan).toBeNull();
 
-      // Undo restores the whole pre-delete games snapshot, plans included.
+      // Undo puts the plans back (nobody re-planned in between).
+      teamDataRef.current = next;
       const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
       act(() => undo.onClick());
       const restored = applyTeamOps(next, updateTeamArrays.mock.calls[1][0]);
       expect(restored.games[0].pitchPlan).toEqual(withPlans.games[0].pitchPlan);
       expect(restored.games[1].pitchPlan).toEqual(withPlans.games[1].pitchPlan);
+    });
+
+    it("Undo leaves a pitch plan that was re-made since alone", async () => {
+      const withPlan = {
+        ...team,
+        games: [
+          {
+            ...team.games[0],
+            pitchPlan: [{ playerId: "p1", role: "start" }],
+          },
+        ],
+      };
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } =
+        setup(withPlan);
+      await act(async () => result.current.removePlayer("p1"));
+      const next = applyTeamOps(teamData, updateTeamArrays.mock.calls[0][0]);
+      // With Ava gone the coach planned Mia to start instead.
+      const replanned = {
+        ...next,
+        games: [
+          { ...next.games[0], pitchPlan: [{ playerId: "p2", role: "start" }] },
+        ],
+      };
+      teamDataRef.current = replanned;
+      const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+      act(() => undo.onClick());
+      const restored = applyTeamOps(
+        replanned,
+        updateTeamArrays.mock.calls[1][0],
+      );
+      expect(restored.games[0].pitchPlan).toEqual([
+        { playerId: "p2", role: "start" },
+      ]);
     });
 
     it("strips the removed player from tournament pitch plans in the same write, and Undo restores them", async () => {
@@ -212,8 +345,14 @@ describe("usePlayerCrud", () => {
           },
         },
       ];
-      const withTournaments = { ...team, tournaments };
-      const { result, teamData, updateTeamArrays, toast } =
+      // (g2 added to the schedule here: Undo only puts a plan back for a game
+      // that still exists, and this fixture used to plan one that never did.)
+      const withTournaments = {
+        ...team,
+        games: [...team.games, { id: "g2" }],
+        tournaments,
+      };
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } =
         setup(withTournaments);
       await act(async () => result.current.removePlayer("p1"));
       const ops = updateTeamArrays.mock.calls[0][0];
@@ -228,10 +367,50 @@ describe("usePlayerCrud", () => {
         g1: [{ playerId: "p2", role: "relief" }],
       });
 
+      teamDataRef.current = next;
       const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
       act(() => undo.onClick());
       const restored = applyTeamOps(next, updateTeamArrays.mock.calls[1][0]);
       expect(restored.tournaments).toEqual(tournaments);
+    });
+
+    it("Undo keeps a tournament added since, and skips a plan whose game was deleted since", async () => {
+      const tournaments = [
+        {
+          id: "t1",
+          name: "Bash",
+          gameIds: ["g1", "g2"],
+          pitchPlan: {
+            g1: [{ playerId: "p1", role: "start" }],
+            g2: [{ playerId: "p1", role: "start" }],
+          },
+        },
+      ];
+      const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
+        ...team,
+        games: [...team.games, { id: "g2" }],
+        tournaments,
+      });
+      await act(async () => result.current.removePlayer("p1"));
+      const next = applyTeamOps(teamData, updateTeamArrays.mock.calls[0][0]);
+      const since = {
+        ...next,
+        // g2 was deleted, and a second tournament created.
+        games: next.games.filter((g: any) => g.id !== "g2"),
+        tournaments: [
+          { ...next.tournaments[0], gameIds: ["g1"] },
+          { id: "t2", name: "Classic", gameIds: [] },
+        ],
+      };
+      teamDataRef.current = since;
+      const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+      act(() => undo.onClick());
+      const restored = applyTeamOps(since, updateTeamArrays.mock.calls[1][0]);
+      expect(restored.tournaments.map((t: any) => t.id)).toEqual(["t1", "t2"]);
+      expect(restored.tournaments[0].gameIds).toEqual(["g1"]);
+      expect(restored.tournaments[0].pitchPlan).toEqual({
+        g1: [{ playerId: "p1", role: "start" }],
+      });
     });
 
     it("emits no tournaments op when the player is in no pitch plan", async () => {
@@ -279,15 +458,36 @@ describe("usePlayerCrud", () => {
         expect(round).toEqual({ id: "e1", grades: { p2: { hit: 4 } } });
       });
 
-      it("Undo re-saves the pre-delete rounds per-doc", async () => {
-        const { result, toast } = setup(team, handles);
+      it("Undo puts the player's grades back onto the round AS IT IS NOW", async () => {
+        // (Was "Undo re-saves the pre-delete rounds per-doc": it saved the
+        // whole pre-delete round, reverting every grade entered since.)
+        const { result, teamDataRef, toast } = setup(
+          {
+            ...team,
+            evaluationEvents: [
+              { id: "e1", grades: { p1: { hit: 3 }, p2: { hit: 4 } } },
+              { id: "e2", grades: { p1: { hit: 1 } } },
+            ],
+          },
+          handles,
+        );
         await act(async () => result.current.removePlayer("p1"));
         (saveEvalRound as any).mockClear();
+        // Since the removal: the strip landed, Mia was re-graded in e1, and
+        // round e2 was deleted.
+        teamDataRef.current = {
+          ...teamDataRef.current,
+          evaluationEvents: [{ id: "e1", grades: { p2: { hit: 5 } } }],
+        };
         const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
         act(() => undo.onClick());
         expect(saveEvalRound).toHaveBeenCalledTimes(1);
         const round = (saveEvalRound as any).mock.calls[0][3];
-        expect(round.grades.p1).toEqual({ hit: 3 });
+        // Ava's grade is back; Mia's newer grade is kept; e2 stays deleted.
+        expect(round).toEqual({
+          id: "e1",
+          grades: { p1: { hit: 3 }, p2: { hit: 5 } },
+        });
       });
     });
   });

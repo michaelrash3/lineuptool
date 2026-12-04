@@ -3,9 +3,12 @@ import { normalizeDateToIso, genId } from "../utils/helpers";
 import { localDateTimeToIso } from "../utils/icsParse";
 import { allowedPitchingFormats } from "../constants/ui";
 import { celebrateWin } from "../utils/celebrate";
+import { rederivePlayerSeasonStats } from "../utils/stats";
+import { countsTowardStats } from "../utils/gameStatus";
 import type {
   ConfirmContextValue,
   Game,
+  Player,
   ToastContextValue,
   Tournament,
 } from "../types";
@@ -217,7 +220,7 @@ export const useGameCrud = ({
         danger: true,
       });
       if (!ok) return;
-      const prevGames = teamDataRef.current.games;
+      const prevGames: Game[] = teamDataRef.current.games || [];
       const removed = prevGames.find((g: any) => g.id === gameId);
       // A deleted game must also leave any tournament that references it —
       // both its membership and its planned pitching outings — in the SAME
@@ -255,7 +258,41 @@ export const useGameCrud = ({
             }),
         });
       }
-      updateTeamArrays(touchesTournaments ? ops : removeOp);
+      // Season stats are DERIVED from the per-game stat lines of the games
+      // that count. Deleting a game that carried an imported box score used
+      // to leave its hits, innings and pitches in every player's season
+      // totals for good — nothing else ever re-derived them. Same write as
+      // the delete, via the shared re-derivation (utils/stats).
+      //
+      // Narrow on purpose: only when the game COUNTED (a scrimmage's or an
+      // unfinished game's lines were never in the totals), only the players
+      // who have a line in it, and only when a total actually moves — so
+      // deleting a game never rewrites the stats of a player it had nothing
+      // to do with.
+      const statLineIds = new Set(
+        removed && countsTowardStats(removed)
+          ? Object.keys(removed.playerStats || {})
+          : [],
+      );
+      const rederiveAffected =
+        (games: Game[], priorGames: Game[]) =>
+        (items: Player[]): Player[] => {
+          let changed = false;
+          const next = items.map((p) => {
+            if (!statLineIds.has(p.id)) return p;
+            const out = rederivePlayerSeasonStats(p, games, priorGames);
+            if (out !== p) changed = true;
+            return out;
+          });
+          return changed ? next : items;
+        };
+      const withoutGame = prevGames.filter((g) => g.id !== gameId);
+      const roster: Player[] = teamDataRef.current.players || [];
+      const dropFromTotals = rederiveAffected(withoutGame, prevGames);
+      if (statLineIds.size > 0 && dropFromTotals(roster) !== roster) {
+        ops.push({ op: "mapEntries", key: "players", map: dropFromTotals });
+      }
+      updateTeamArrays(ops.length > 1 ? ops : removeOp);
       toast.push({
         kind: "success",
         title: "Game deleted",
@@ -265,26 +302,65 @@ export const useGameCrud = ({
         duration: 10000,
         action: {
           label: "Undo",
-          // Undo deliberately restores the captured snapshots wholesale —
-          // reverting to the pre-delete state IS its semantics.
+          // Undo puts THIS game back onto the schedule as it is when the
+          // coach taps it — never the pre-delete arrays. Writing those back
+          // whole (what this did) deleted any game another coach had added
+          // in the ten seconds the toast is up, and reverted every score or
+          // lineup saved since. So: the game is re-added (if it is still
+          // gone), each tournament that still exists gets its link and this
+          // game's pitch plan back, and the season totals are re-derived
+          // with its box score counted again. Nothing else is written.
           onClick: () => {
-            const restoreGames: TeamArrayUpdate = {
-              op: "mapEntries",
-              key: "games",
-              map: () => prevGames as Game[],
-            };
-            updateTeamArrays(
-              touchesTournaments
-                ? [
-                    restoreGames,
-                    {
-                      op: "mapEntries",
-                      key: "tournaments",
-                      map: () => prevTournaments,
-                    },
-                  ]
-                : restoreGames,
+            const now = teamDataRef.current || {};
+            const nowGames: Game[] = now.games || [];
+            if (!removed || nowGames.some((g) => g.id === gameId)) return;
+            const undoOps: TeamArrayUpdate[] = [
+              { op: "append", key: "games", entries: [removed] },
+            ];
+            if (touchesTournaments) {
+              const before = new Map(prevTournaments.map((t) => [t.id, t]));
+              const relink = (t: Tournament): Tournament => {
+                const was = before.get(t.id);
+                if (!was) return t; // created since: never touched
+                let next = t;
+                const wasAt = (was.gameIds || []).indexOf(gameId);
+                if (wasAt !== -1 && !(t.gameIds || []).includes(gameId)) {
+                  // Back where it sat, as far as the list still allows.
+                  const gameIds = [...(t.gameIds || [])];
+                  gameIds.splice(Math.min(wasAt, gameIds.length), 0, gameId);
+                  next = { ...next, gameIds };
+                }
+                const plan = was.pitchPlan?.[gameId];
+                if (plan && !t.pitchPlan?.[gameId]) {
+                  next = {
+                    ...next,
+                    pitchPlan: { ...(t.pitchPlan || {}), [gameId]: plan },
+                  };
+                }
+                return next;
+              };
+              const nowTournaments: Tournament[] = now.tournaments || [];
+              if (nowTournaments.some((t) => relink(t) !== t)) {
+                undoOps.push({
+                  op: "mapEntries",
+                  key: "tournaments",
+                  map: (items: Tournament[]) => items.map(relink),
+                });
+              }
+            }
+            const nowRoster: Player[] = now.players || [];
+            const countAgain = rederiveAffected(
+              [...nowGames, removed],
+              nowGames,
             );
+            if (statLineIds.size > 0 && countAgain(nowRoster) !== nowRoster) {
+              undoOps.push({
+                op: "mapEntries",
+                key: "players",
+                map: countAgain,
+              });
+            }
+            updateTeamArrays(undoOps.length > 1 ? undoOps : undoOps[0]);
           },
         },
       } as any);

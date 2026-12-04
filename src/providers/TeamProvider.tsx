@@ -3543,7 +3543,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   //   - teamDocServerConfirmed: that picture came from the server, not a
   //     cache that may predate the real owner's claim;
   //   - the write is an updateDoc, which cannot create a missing doc, and it
-  //     never sends `members` as a list (see below).
+  //     sends `ownerId` only — never `members` (see below).
   useEffect(() => {
     if (!authReady || !user || !activeTeamId) return;
     if (loadingActive) return;
@@ -3552,6 +3552,12 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     if (teamData.ownerId) return;
     if (migrationAttemptedRef.current.has(activeTeamId)) return;
     const members = Array.isArray(teamData.members) ? teamData.members : [];
+    // Only a coach who is already ON the team may claim it. The rules require
+    // membership to write (or even read) the doc, so a loaded team that does
+    // not list this user is a picture that cannot be trusted — and the claim
+    // then touches `ownerId` and nothing else: this effect never adds anyone
+    // to `members`.
+    if (!members.includes(user.uid)) return;
     const otherMembers = members.filter(
       (uid: string) => uid && uid !== user?.uid,
     );
@@ -3573,15 +3579,10 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       "teams",
       activeTeamId,
     );
-    // `members` is never written as a list: a list is this device's copy, and
+    // `members` is not written at all: a list is this device's copy, and
     // sending it back drops any coach who joined since that copy was read.
-    // arrayUnion can only ADD this user, and it is left out entirely when
-    // they are already on the list (the normal case — the rules require
-    // membership to write at all).
-    const payload: Record<string, unknown> = { ownerId: user.uid };
-    if (!members.includes(user.uid)) payload.members = arrayUnion(user.uid);
     beginWrite();
-    updateDoc(ref, payload).then(
+    updateDoc(ref, { ownerId: user.uid }).then(
       () => endWrite(true),
       (e) => {
         // Background housekeeping the coach never asked for: no toast. A
