@@ -4,8 +4,15 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { getDoc } from "firebase/firestore";
 import { answerGetDoc, portalDocs, schedulePath } from "./portalTestDocs";
 import { newSignupId, upsertSignupDoc } from "../utils/tryoutSignupDocs";
+import { signInAnonymously } from "firebase/auth";
+import { auth } from "../firebase";
 
-vi.mock("../firebase", () => ({ auth: {}, appId: "app", db: {} }));
+vi.mock("../firebase", () => ({
+  // A visitor with no session, unless a test signs a coach in.
+  auth: { currentUser: null, authStateReady: () => Promise.resolve() },
+  appId: "app",
+  db: {},
+}));
 vi.mock("firebase/auth", () => ({
   signInAnonymously: vi.fn(() => Promise.resolve()),
 }));
@@ -55,6 +62,7 @@ beforeEach(() => {
   extraDocs = {};
   mockUpsert.mockClear();
   mockNewSignupId.mockClear();
+  (signInAnonymously as unknown as ReturnType<typeof vi.fn>).mockClear();
 });
 
 describe("AvailabilityPortal", () => {
@@ -116,6 +124,66 @@ describe("AvailabilityPortal", () => {
       "availabilitySubmissions",
     );
     expect(sub.id).toBe("aAbBcCdDeEfFgGhHiIjJ");
+  });
+
+  // firestore.rules: `dates` must be bare yyyy-mm-dd strings and there may
+  // never be more `blocks` than `dates` — a time window rides ON its date's
+  // block, it never adds one.
+  it("sends exactly one block per date, the time window and reason on it", async () => {
+    renderPortal();
+    await screen.findByText("Submit Availability");
+
+    fill(/first name/i, "Ava");
+    fill(/last name/i, "Rivera");
+    fill(/date of birth/i, "2015-04-10");
+    fill(/^from$/i, "2099-07-04");
+    fill(/^to$/i, "2099-07-05");
+    fireEvent.click(screen.getByText("Add"));
+    fireEvent.change(screen.getAllByLabelText(/start time/i)[0], {
+      target: { value: "08:00" },
+    });
+    fireEvent.change(screen.getAllByLabelText(/end time/i)[0], {
+      target: { value: "10:00" },
+    });
+    fireEvent.change(screen.getAllByLabelText(/reason/i)[0], {
+      target: { value: "Dentist" },
+    });
+
+    fireEvent.click(screen.getByText("Submit Availability"));
+
+    await waitFor(() => expect(mockUpsert).toHaveBeenCalledTimes(1));
+    const sub = mockUpsert.mock.calls[0][4];
+    expect(sub.dates).toEqual(["2099-07-04", "2099-07-05"]);
+    for (const d of sub.dates) expect(d).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(sub.blocks).toEqual([
+      {
+        date: "2099-07-04",
+        startTime: "08:00",
+        endTime: "10:00",
+        reason: "Dentist",
+      },
+      { date: "2099-07-05" },
+    ]);
+    expect(sub.blocks.length).toBeLessThanOrEqual(sub.dates.length);
+  });
+
+  // Opening your own link in the browser you coach from used to replace the
+  // coach session with an anonymous one — signing every tab out of the app.
+  it("does not sign a signed-in coach out to open the form", async () => {
+    (auth as any).currentUser = { uid: "coach-1", isAnonymous: false };
+    try {
+      renderPortal();
+      await screen.findByText("Submit Availability");
+      expect(signInAnonymously).not.toHaveBeenCalled();
+    } finally {
+      (auth as any).currentUser = null;
+    }
+  });
+
+  it("gives a visitor with no session an anonymous one", async () => {
+    renderPortal();
+    await screen.findByText("Submit Availability");
+    expect(signInAnonymously).toHaveBeenCalledTimes(1);
   });
 
   it("shows an error phase when the share link is not found", async () => {

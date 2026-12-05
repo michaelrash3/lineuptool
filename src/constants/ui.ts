@@ -1,5 +1,6 @@
 // UI-only constants extracted from App.jsx Section 4.
-import type { DrillDefinition } from "../types";
+import type { DrillDefinition, PlayingTimeMode } from "../types";
+import { parseSeasonLabel } from "../utils/seasonLabel";
 import {
   resolveEvalCategories,
   type EvalCategoryConfig,
@@ -19,6 +20,57 @@ export const APP_NAME = "The Bench Coach";
 // the fairness/play-everyone engine; Tournament games run competitive).
 export const leagueRuleSetLabel = (rs?: string | null): string =>
   rs === "USSSA" ? "Tournament" : rs === "NKB" ? "Rec" : rs || "";
+
+// How much bench players field in a Tournament game (PlayingTimeMode in
+// types.ts; the engine reads it in generateTournamentLineup). The one place
+// the choices are worded — Settings, the per-game override, the What-If
+// sandbox and Help all read from here. Order = display order: most rotation
+// first.
+export const PLAYING_TIME_MODES: ReadonlyArray<{
+  value: PlayingTimeMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "balanced",
+    label: "Balanced",
+    description: "Nobody sits more than a third of the game",
+  },
+  {
+    value: "min2",
+    label: "Bench plays 2+ innings",
+    description:
+      "Starters stay in; each bench player gets at least 2 innings in the field",
+  },
+  {
+    value: "min1",
+    label: "Bench plays 1+ inning",
+    description:
+      "Starters stay in; each bench player gets at least 1 inning in the field",
+  },
+  {
+    value: "starters",
+    label: "Starters play all game",
+    description:
+      "The starting lineup plays every inning; you sub in bench players yourself",
+  },
+];
+
+// A stored mode as one of the four — absent, "" or anything unrecognised is
+// "balanced", the same fallback the engine applies.
+export const playingTimeModeOf = (stored: unknown): PlayingTimeMode =>
+  PLAYING_TIME_MODES.find((m) => m.value === stored)?.value ?? "balanced";
+
+export const playingTimeModeInfo = (stored: unknown) =>
+  PLAYING_TIME_MODES.find((m) => m.value === playingTimeModeOf(stored))!;
+
+// The mode a game is generated with: its own choice when it has one, else the
+// team's (useLineupActions passes the engine exactly this).
+export const effectivePlayingTimeMode = (
+  game: { playingTime?: unknown } | null | undefined,
+  team: { tournamentPlayingTime?: unknown } | null | undefined,
+): PlayingTimeMode =>
+  playingTimeModeOf(game?.playingTime || team?.tournamentPlayingTime);
 
 // Coach's Card v3 eval taxonomy (schema v9): coaches grade ONLY the
 // intangibles — the things standard and advanced stats can't measure. Every
@@ -521,15 +573,15 @@ export interface NextSeason {
 export const computeNextSeason = (
   currentSeasonStr: string,
 ): NextSeason | null => {
-  const parts = (currentSeasonStr || "").split(" ");
-  if (parts.length < 2) return null;
-  const season = parts[0].toLowerCase();
-  const year = parseInt(parts[parts.length - 1], 10);
-  if (Number.isNaN(year)) return null;
-  if (season === "spring") {
-    return { nextSeason: `Fall ${year}`, shouldBump: true };
-  } else if (season === "fall") {
-    return { nextSeason: `Spring ${year + 1}`, shouldBump: false };
+  // The shared parser (utils/seasonLabel.ts), so this and the age math can't
+  // disagree about what a label means. Only the Spring ⇄ Fall ladder has a
+  // "next": a bare year or a summer/winter label returns null.
+  const parsed = parseSeasonLabel(currentSeasonStr);
+  if (!parsed) return null;
+  if (parsed.term === "spring") {
+    return { nextSeason: `Fall ${parsed.year}`, shouldBump: true };
+  } else if (parsed.term === "fall") {
+    return { nextSeason: `Spring ${parsed.year + 1}`, shouldBump: false };
   }
   return null;
 };

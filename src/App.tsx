@@ -888,11 +888,44 @@ const MainShell = () => {
             <FadeSlideIn key={location.pathname}>
               <Routes>
                 <Route path="/" element={<HomeTab />} />
-                <Route path="/season-report" element={<SeasonReportPage />} />
-                <Route path="/awards" element={<AwardsPage />} />
+                {/* The season report and the awards are built on the season's
+                    stats, so they go with the Stats feature — off, a typed
+                    or bookmarked URL bounces home like /stats does. */}
+                <Route
+                  path="/season-report"
+                  element={
+                    featureOff("stats") ? (
+                      <Navigate to="/" replace />
+                    ) : (
+                      <SeasonReportPage />
+                    )
+                  }
+                />
+                <Route
+                  path="/awards"
+                  element={
+                    featureOff("stats") ? (
+                      <Navigate to="/" replace />
+                    ) : (
+                      <AwardsPage />
+                    )
+                  }
+                />
                 {/* Playing time & bench equity — the fairness page, kept
-                    off Stats so Stats stays about batting/pitching/fielding. */}
-                <Route path="/playing-time" element={<PlayingTimePage />} />
+                    off Stats so Stats stays about batting/pitching/fielding.
+                    It has its own switch (Playing Time Tracking): the
+                    numbers come from saved lineups, not imported stats, and
+                    a team that doesn't balance innings turns just this off. */}
+                <Route
+                  path="/playing-time"
+                  element={
+                    featureOff("playingTime") ? (
+                      <Navigate to="/" replace />
+                    ) : (
+                      <PlayingTimePage />
+                    )
+                  }
+                />
                 <Route
                   path="/stats"
                   element={
@@ -938,7 +971,13 @@ const MainShell = () => {
                 />
                 <Route
                   path="/roster/:playerId/trend/:statKey"
-                  element={<StatTrendPage />}
+                  element={
+                    featureOff("stats") ? (
+                      <Navigate to="/" replace />
+                    ) : (
+                      <StatTrendPage />
+                    )
+                  }
                 />
                 <Route
                   path="/roster/:playerId/letter/:kind"

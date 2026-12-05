@@ -52,6 +52,43 @@ describe("sanitizeBackup", () => {
     expect("evaluationEvents" in data).toBe(false);
   });
 
+  it("never restores a public link or the registration switch — the team keeps what it has today", () => {
+    // A backup file outlives the links it was exported with: restoring these
+    // re-opened a calendar feed the head had turned off, pointed the parent
+    // forms back at a share id that was rotated away, and re-opened tryout
+    // registration.
+    const { data } = sanitizeBackup(
+      {
+        name: "Hawks",
+        calendarFeedToken: "old-feed-token",
+        tryoutShareId: "old-share",
+        tryoutDateSlug: "old-date-slug",
+        tryoutDateLinks: [{ slug: "old-date-slug", date: "2025-08-01" }],
+        tryoutDateBySlug: { "old-date-slug": "2025-08-01" },
+        tryoutDateSlugs: ["old-date-slug"],
+        tryoutsOpen: true,
+        tryoutsPhase: "open",
+        // The tryout SCHEDULE is content, not a link — it still restores.
+        tryoutDates: ["2025-08-01"],
+      },
+      TODAY,
+    );
+    for (const k of [
+      "calendarFeedToken",
+      "tryoutShareId",
+      "tryoutDateSlug",
+      "tryoutDateLinks",
+      "tryoutDateBySlug",
+      "tryoutDateSlugs",
+      "tryoutsOpen",
+      "tryoutsPhase",
+    ]) {
+      expect(k in data).toBe(false);
+    }
+    expect(data.name).toBe("Hawks");
+    expect(data.tryoutDates).toEqual(["2025-08-01"]);
+  });
+
   it("trims datetime strings to their date without counting a repair", () => {
     const { data, repairedFinanceDates } = sanitizeBackup(
       {

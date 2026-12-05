@@ -1,10 +1,11 @@
 import React, { memo, useMemo } from "react";
+import { useToday } from "../hooks/useToday";
 import { Icons } from "../icons";
 import { useTeam } from "../contexts";
 import { PlayerNameLink } from "./PlayerNameLink";
-import { generateLineup, buildCompetitiveLineup } from "../lineupEngine";
+import { generateLineup, generateTournamentLineup } from "../lineupEngine";
 import { isGameFinalized, formatGameDateDisplay } from "../utils/helpers";
-import { getLocalDateString, leagueRuleSetLabel } from "../constants/ui";
+import { effectivePlayingTimeMode, leagueRuleSetLabel } from "../constants/ui";
 
 // Roster-side preview of the recommended lineup for the next game, built from
 // the players currently marked PRESENT on the roster. It runs the same engine
@@ -26,16 +27,19 @@ export const OptimalLineupPanel = memo(() => {
     inningsCount,
     catcherMaxInnings,
     catcherConsecutive,
+    tournamentPlayingTime,
   } = team;
 
+  // Live, not read once inside the memo: left open overnight, "next game"
+  // would otherwise still be yesterday's (see useToday).
+  const today = useToday();
   const nextGame = useMemo(() => {
-    const today = getLocalDateString();
     return (games || [])
       .filter((g: any) => (g.status || "scheduled") !== "postponed")
       .filter((g: any) => !isGameFinalized(g))
       .filter((g: any) => g.date && g.date >= today)
       .sort((a: any, b: any) => a.date.localeCompare(b.date))[0];
-  }, [games]);
+  }, [games, today]);
 
   // Present = roster's own present/absent marking (what the coach toggles here).
   const present = useMemo(
@@ -61,10 +65,14 @@ export const OptimalLineupPanel = memo(() => {
       pitchingFormat: nextGame.pitchingFormat || pitchingFormat,
       catcherMaxInnings,
       catcherConsecutive,
+      // The same Tournament playing-time mode the real Generate passes.
+      playingTime: effectivePlayingTimeMode(nextGame, {
+        tournamentPlayingTime,
+      }),
       seed: 7, // stable so the preview doesn't reshuffle on every render
     };
     return ruleSet === "USSSA"
-      ? buildCompetitiveLineup(input)
+      ? generateTournamentLineup(input)
       : generateLineup(input);
     // All inputs are listed so a mid-session team-setting change (catcher cap,
     // pitching format, innings, etc.) re-runs the preview. They're primitives /
@@ -85,6 +93,7 @@ export const OptimalLineupPanel = memo(() => {
     pitchingFormat,
     catcherMaxInnings,
     catcherConsecutive,
+    tournamentPlayingTime,
   ]);
 
   if (currentRole !== "head" || !nextGame) return null;

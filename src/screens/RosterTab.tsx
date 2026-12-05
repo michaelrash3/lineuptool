@@ -16,6 +16,7 @@ import { ImportCsvButton } from "../components/ImportCsvButton";
 import { RosterIntegrityPanel } from "./roster/RosterIntegrityPanel";
 import { RosterRecoveryCard } from "../components/RosterRecoveryCard";
 import { RosterStatsPanel } from "../components/RosterStatsPanel";
+import { teamGamesPlayed } from "../utils/statLeaders";
 import { StaggerList, StaggerItem } from "../components/motion";
 import { downloadRosterDirectoryPdf } from "../roster/rosterDirectoryPdf";
 import { collectParentEmails } from "../utils/reminderDraft";
@@ -447,6 +448,8 @@ export const RosterTab = memo(() => {
     [allTeamPlayers],
   );
   const stripped = (team as any).statDisplay === "stripped";
+  // The Team Leaders panel's yardstick for a qualifying hitting sample.
+  const gamesPlayed = useMemo(() => teamGamesPlayed(team.games), [team.games]);
   // Health badges + the Injured filter belong to the Development module.
   const devEnabled = featureEnabled(team, "development");
 
@@ -807,6 +810,7 @@ export const RosterTab = memo(() => {
           players={players}
           selectedId={selectedStatsId}
           onSelect={setSelectedStatsId}
+          gamesPlayed={gamesPlayed}
         />
       </div>
 

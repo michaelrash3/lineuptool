@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import React from "react";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -52,5 +53,31 @@ describe("TryoutControlsPanel", () => {
     // it is a no-op, not a redundant write.
     await user.click(next);
     expect(updateTeam).toHaveBeenCalledTimes(1);
+  });
+});
+
+// "Today" was the UTC date, which rolls over at 5–8 pm in US time zones — so
+// tonight's tryout dropped out of the upcoming count while it was running.
+describe("TryoutControlsPanel — a tryout tonight, in a US evening", () => {
+  it("still counts tonight's date as upcoming after UTC has rolled to tomorrow", () => {
+    const prevTz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 8 pm May 9 in Los Angeles = 03:00 May 10 UTC.
+    vi.setSystemTime(new Date("2026-05-10T03:00:00Z"));
+    try {
+      renderWithProviders(<TryoutControlsPanel />, {
+        team: {
+          team: { ...team, tryoutDates: ["2026-05-09"] },
+          currentRole: "head",
+        },
+      });
+      expect(
+        screen.getByRole("button", { name: /tryout setup/i }),
+      ).toHaveTextContent("1 upcoming date(s)");
+    } finally {
+      vi.useRealTimers();
+      process.env.TZ = prevTz;
+    }
   });
 });

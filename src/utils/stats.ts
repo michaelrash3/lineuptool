@@ -3,6 +3,8 @@
 // with no dependency on the rest of the helpers grab-bag.
 
 import type { PlayerStats, CsvImportResult } from "../types";
+import { countsTowardStats } from "./gameStatus";
+import { csvUnprefix } from "./csv";
 
 // Parse a percentage-ish cell ("75%", "0.75", "75") into a 0..1 fraction.
 export const parsePercent = (val: unknown): number => {
@@ -23,8 +25,10 @@ export const parseCsvRecords = (text: unknown): string[][] => {
   let cell = "";
   let inQuotes = false;
 
+  // csvUnprefix: a cell this app's own exports guarded with a leading
+  // apostrophe (see utils/csv.ts) reads back as the value that was stored.
   const pushCell = (): void => {
-    row.push(cell.trim());
+    row.push(csvUnprefix(cell.trim()));
     cell = "";
   };
   const pushRow = (): void => {
@@ -138,9 +142,12 @@ export const buildCsvHeaderIndex = (headers: string[]): CsvHeaderIndex => {
     email: find("email", "contact 1 email", "parent email"),
     parent: find("contact 1 name", "parent name"),
     position: find("position"),
-    ld: find("ld", "ld%", "line drive", "line drives"),
-    fb: find("fb", "fb%", "fly ball", "fly balls"),
-    gb: find("gb", "gb%", "ground ball", "ground balls"),
+    // The "%" spelling first, like QAB% below: a bare "fb" elsewhere in the
+    // row is a different stat (the pitching section's fastball count), and
+    // the first-occurrence search would read it as the fly-ball rate.
+    ld: find("ld%", "ld", "line drive", "line drives"),
+    fb: find("fb%", "fb", "fly ball", "fly balls"),
+    gb: find("gb%", "gb", "ground ball", "ground balls"),
     hard: find("hard", "hard%", "hard hit", "hard hit%"),
     // QAB% before QAB: an export with both would otherwise read the at-bat
     // COUNT as a percentage.
@@ -405,6 +412,28 @@ export const stripPitchingStatsForFormat = (
   return out;
 };
 
+// Innings pitched are written in baseball's thirds notation: the digit after
+// the point counts OUTS, so 5.2 is 5⅔ innings and 4.2 + 3.2 + 0.2 is 9.0 —
+// not the 7.6 plain decimal addition gives. Everything that adds or weights by
+// innings goes through outs.
+//
+// A fraction digit of 3 or more can't be thirds notation; it is either a true
+// decimal from another scoring app (4.33, 4.67) or a total an earlier version
+// of this code mis-summed. Read those as decimal innings and round to the
+// nearest out rather than inventing outs that were never recorded.
+export const inningsToOuts = (ip: unknown): number => {
+  const n = Number(ip);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const whole = Math.floor(n);
+  const tenths = Math.round((n - whole) * 10);
+  return tenths <= 2 ? whole * 3 + tenths : Math.round(n * 3);
+};
+export const outsToInnings = (outs: number): number =>
+  Math.floor(outs / 3) + (outs % 3) / 10;
+
+// Keys stored in thirds notation (season `ip` and the pitching section's).
+const INNINGS_KEYS = new Set(["ip", "pIp"]);
+
 // Stat keys that SUM across game lines (true counting stats).
 const SUMMABLE_KEYS = [
   "pa",
@@ -493,7 +522,10 @@ const sampleWeight = (
 ): number => {
   for (const k of weightAlt ? [weightBy, weightAlt] : [weightBy]) {
     const raw = Number(line[k]);
-    if (Number.isFinite(raw) && raw > 0) return raw;
+    if (!Number.isFinite(raw) || raw <= 0) continue;
+    // Real innings (outs / 3), so a 0.2-inning outing weighs ⅔ of an inning
+    // rather than a fifth of one.
+    return INNINGS_KEYS.has(k) ? inningsToOuts(raw) / 3 : raw;
   }
   return 1;
 };
@@ -512,11 +544,11 @@ export const aggregateGameLines = (
     for (const line of lines) {
       const v = Number(line[k]);
       if (Number.isFinite(v)) {
-        s += v;
+        s += INNINGS_KEYS.has(k) ? inningsToOuts(v) : v;
         any = true;
       }
     }
-    if (any) out[k] = s;
+    if (any) out[k] = INNINGS_KEYS.has(k) ? outsToInnings(s) : s;
   }
   if (Number.isFinite(out.ab) && out.ab > 0 && Number.isFinite(out.h)) {
     out.avg = out.h / out.ab;
@@ -563,36 +595,109 @@ export const teamStatAverages = (
   return aggregateGameLines(lines);
 };
 
-// line. Pitching keys only exist on Kid Pitch lines (stripped at import), so
+// A game's stat lines feed season totals only while the game COUNTS: it is
+// final and not a scrimmage (countsTowardStats — the same rule the record,
+// hitting form and development trends use). A scrimmage's box score, or one
+// left on a game whose score was since cleared, stays attached to the game
+// but out of the season.
+type GameWithLines = {
+  date?: string;
+  opponent?: string;
+  playerStats?: Record<string, any>;
+  status?: string;
+  teamScore?: number | string | null;
+  opponentScore?: number | string | null;
+  isScrimmage?: boolean;
+};
+const countedLineGames = <G extends GameWithLines>(
+  games: ReadonlyArray<G> | null | undefined,
+  playerId: string,
+): G[] =>
+  (games || []).filter((g) => {
+    const line = countsTowardStats(g) ? g?.playerStats?.[playerId] : null;
+    return !!line && typeof line === "object";
+  });
+
+// Season totals derived from a player's per-game lines (counted games only).
+// Pitching keys only exist on Kid Pitch lines (stripped at import), so
 // the summed season pitching is kid-pitch-only by construction — exactly the
 // rule for mixed machine/coach + kid-pitch schedules. Returns null when the
-// player has no per-game lines (callers then leave season-CSV stats untouched).
+// player has no counted per-game lines (callers then leave season-CSV stats
+// untouched).
 export const deriveSeasonFromGameLines = (
-  games: Array<{ playerStats?: Record<string, any> }> | null | undefined,
+  games: ReadonlyArray<GameWithLines> | null | undefined,
   playerId: string,
 ): Record<string, number> | null => {
-  const lines: Array<Record<string, number>> = [];
-  for (const g of games || []) {
-    const line = g?.playerStats?.[playerId];
-    if (line && typeof line === "object") lines.push(line);
-  }
+  const lines = countedLineGames(games, playerId).map(
+    (g) => g.playerStats![playerId] as Record<string, number>,
+  );
   if (lines.length === 0) return null;
   return aggregateGameLines(lines);
 };
 
+// Bring one player's season stats back in line with the games as they stand
+// now — after a game is deleted, flipped to/from a scrimmage, or has its score
+// cleared or entered, none of which touch the lines themselves.
+//
+// Derived keys overwrite. A key the player's counted lines USED to produce
+// (per `priorGames`, the schedule before the change) but no longer do is
+// dropped, so a deleted outing doesn't leave its innings behind. Keys no
+// game line ever produced — a season-CSV import for a player with no per-game
+// lines, a hand-entered velocity — are never touched, and a player whose
+// stats didn't move comes back as the same object (safe inside a mapEntries
+// map, and a no-op write when nothing changed). Pure.
+export const rederivePlayerSeasonStats = <
+  P extends { id: string; stats?: Record<string, any> | null },
+>(
+  player: P,
+  games: ReadonlyArray<GameWithLines> | null | undefined,
+  priorGames?: ReadonlyArray<GameWithLines> | null,
+): P => {
+  const derived = deriveSeasonFromGameLines(games, player.id);
+  const prior = priorGames
+    ? deriveSeasonFromGameLines(priorGames, player.id)
+    : null;
+  if (!derived && !prior) return player;
+  const current = player.stats || {};
+  const next: Record<string, any> = { ...current };
+  for (const k of Object.keys(prior || {})) {
+    if (!derived || !(k in derived)) delete next[k];
+  }
+  Object.assign(next, derived || {});
+  const keys = new Set([...Object.keys(current), ...Object.keys(next)]);
+  for (const k of keys) {
+    if (current[k] !== next[k]) return { ...player, stats: next };
+  }
+  return player;
+};
+
+// rederivePlayerSeasonStats over a roster. Returns the SAME array when no
+// player's stats moved, so a caller can skip the write.
+export const rederiveSeasonStats = <
+  P extends { id: string; stats?: Record<string, any> | null },
+>(
+  players: ReadonlyArray<P> | null | undefined,
+  games: ReadonlyArray<GameWithLines> | null | undefined,
+  priorGames?: ReadonlyArray<GameWithLines> | null,
+): P[] => {
+  const list = (players || []) as P[];
+  let changed = false;
+  const next = list.map((p) => {
+    const out = rederivePlayerSeasonStats(p, games, priorGames);
+    if (out !== p) changed = true;
+    return out;
+  });
+  return changed ? next : list;
+};
+
+// Recent Movement for per-game importers: a player's season
 // stats derived from all of their game lines vs the same derivation with the
 // newest game excluded. Lets Recent Movement work for coaches who import
 // stats per game (no statsHistory snapshots from a season-CSV upload).
-// Null when the player has fewer than two game lines — no before/after.
+// Null when the player has fewer than two counted game lines — no
+// before/after.
 export const latestGameLineMovement = (
-  games:
-    | Array<{
-        date?: string;
-        opponent?: string;
-        playerStats?: Record<string, any>;
-      }>
-    | null
-    | undefined,
+  games: ReadonlyArray<GameWithLines> | null | undefined,
   playerId: string,
 ): {
   prior: Record<string, number>;
@@ -600,9 +705,9 @@ export const latestGameLineMovement = (
   date?: string;
   opponent?: string;
 } | null => {
-  const withLines = (games || [])
-    .filter((g) => g?.playerStats?.[playerId])
-    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+  const withLines = countedLineGames(games, playerId).sort((a, b) =>
+    String(a.date || "").localeCompare(String(b.date || "")),
+  );
   if (withLines.length < 2) return null;
   const latest = withLines[withLines.length - 1];
   const prior = deriveSeasonFromGameLines(withLines.slice(0, -1), playerId);
@@ -612,20 +717,16 @@ export const latestGameLineMovement = (
 };
 
 // A player's season line as it stood after each imported game, chronological:
-// entry i aggregates their first i+1 game lines. The per-game-import
+// entry i aggregates their first i+1 counted game lines. The per-game-import
 // equivalent of the statsHistory snapshot trail — powers the profile's
 // Recent Movement sparklines for coaches who never upload a season CSV.
 export const seasonSeriesFromGameLines = (
-  games:
-    | Array<{ date?: string; playerStats?: Record<string, any> }>
-    | null
-    | undefined,
+  games: ReadonlyArray<GameWithLines> | null | undefined,
   playerId: string,
 ): Array<Record<string, number>> => {
-  const lines = (games || [])
-    .filter((g) => g?.playerStats?.[playerId])
+  const lines = countedLineGames(games, playerId)
     .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")))
-    .map((g: any) => g.playerStats[playerId]);
+    .map((g) => g.playerStats![playerId] as Record<string, number>);
   return lines.map((_, i) => aggregateGameLines(lines.slice(0, i + 1)));
 };
 

@@ -43,8 +43,22 @@ import {
   isoInstantToLocalTimeInput,
   localDateTimeToIso,
 } from "../utils/icsParse";
-import { allowedPitchingFormats, leagueRuleSetLabel } from "../constants/ui";
+import {
+  allowedPitchingFormats,
+  effectivePlayingTimeMode,
+  leagueRuleSetLabel,
+  PLAYING_TIME_MODES,
+  playingTimeModeInfo,
+} from "../constants/ui";
 import { LineupGrid } from "./LineupGrid";
+import {
+  describeBlock,
+  isTimedBlock,
+  playerBlocksOnDate,
+} from "../utils/availability";
+import { DraftInput } from "../components/DraftInput";
+import { useToday } from "../hooks/useToday";
+import { useSeasonStatsSync } from "../hooks/useSeasonStatsSync";
 import { GameActionBar } from "./schedule/GameActionBar";
 import {
   GameDetailsDisclosure,
@@ -274,6 +288,13 @@ export const ScheduleTab = memo(() => {
   } = team;
 
   const toast = useToast();
+  // Today's local date, kept current while the tab stays open (the "today"
+  // accent and the Start Game button follow it past midnight).
+  const todayStr = useToday();
+
+  // Scrimmage toggle / score clear / score entry move a game in or out of
+  // the season's counted games; the roster's derived totals follow.
+  const { resyncSeasonStats, updateGameAndSeasonStats } = useSeasonStatsSync();
 
   // Schedule import lives at /schedule/import; template save/delete moved to
   // the game screen's action bar (schedule/GameActionBar).
@@ -518,6 +539,13 @@ export const ScheduleTab = memo(() => {
     // Rec-only knobs (Big Game, even-out-playing-time) don't apply and are hidden.
     const isTournamentGame =
       (currentGame.leagueRuleSet || leagueRuleSet) === "USSSA";
+    // This game's own playing-time choice ("" = follow the team's setting).
+    const gamePlayingTimeOverride = PLAYING_TIME_MODES.some(
+      (m) => m.value === currentGame.playingTime,
+    )
+      ? (currentGame.playingTime as string)
+      : "";
+    const gamePlayingTime = effectivePlayingTimeMode(currentGame, team);
 
     // Tournament subs only enter the picture for their own tournament's
     // games; everyone else is filtered by attendance alone.
@@ -557,6 +585,7 @@ export const ScheduleTab = memo(() => {
       isBigGame,
       applySeasonalFairness,
       isTournamentGame,
+      playingTime: gamePlayingTime,
     });
 
     return (
@@ -626,11 +655,18 @@ export const ScheduleTab = memo(() => {
                 {gamePlayers
                   .filter((p: any) => p.present !== false)
                   .map((p: any) => {
-                    const scheduledOut = isPlayerScheduledOut(
-                      p,
-                      currentGame.date,
-                    );
+                    // The game, not just its date: a block a parent gave a
+                    // time window for only counts when it overlaps first
+                    // pitch.
+                    const scheduledOut = isPlayerScheduledOut(p, currentGame);
                     const injuredOut = isPlayerHealthOut(p, currentGame.date);
+                    // What the family said about that day — the window and
+                    // the reason — so "out 8–10 am, dentist" reads as
+                    // exactly that, whether or not it reaches game time.
+                    const blockNote = playerBlocksOnDate(p, currentGame.date)
+                      .filter((b) => isTimedBlock(b) || b.reason)
+                      .map(describeBlock)
+                      .join("; ");
                     return (
                       <button
                         key={p.id}
@@ -665,10 +701,15 @@ export const ScheduleTab = memo(() => {
                             <span className="block text-[9px] font-bold text-loss normal-case tracking-normal">
                               Injured — marked Out
                             </span>
+                          ) : scheduledOut ? (
+                            <span className="block text-[9px] font-bold text-warnfg normal-case tracking-normal">
+                              Scheduled out this date
+                              {blockNote ? ` — ${blockNote}` : ""}
+                            </span>
                           ) : (
-                            scheduledOut && (
-                              <span className="block text-[9px] font-bold text-warnfg normal-case tracking-normal">
-                                Scheduled out this date
+                            blockNote && (
+                              <span className="block text-[9px] font-bold text-ink-3 normal-case tracking-normal">
+                                Away {blockNote} — clear of game time
                               </span>
                             )
                           )}
@@ -877,12 +918,15 @@ export const ScheduleTab = memo(() => {
                 >
                   Location
                 </label>
-                <input
+                <DraftInput
+                  // Keyed by game so a draft never carries over to the next
+                  // game opened in this editor.
+                  key={selectedGameId}
                   id={`${fieldId}-location`}
                   type="text"
                   value={currentGame.location || ""}
-                  onChange={(e) =>
-                    updateGame(selectedGameId, { location: e.target.value })
+                  onCommit={(location) =>
+                    updateGame(selectedGameId, { location })
                   }
                   placeholder="Field / Location"
                   className="w-full p-2.5 bg-surface border border-line text-xs font-bold rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] shadow-sm"
@@ -1055,6 +1099,56 @@ export const ScheduleTab = memo(() => {
                   <option value="11">11</option>
                 </select>
               </div>
+              {/* How much the bench fields in THIS game — pool play and a
+                  bracket game are coached differently, so a game can depart
+                  from the team's setting. Tournament-style games only: a Rec
+                  game always rotates fairly and the engine never reads this
+                  there. "Team default" stores nothing, so the game keeps
+                  following Settings. */}
+              {isTournamentGame && (
+                <div className="w-full col-span-2 sm:col-span-3 md:col-span-2">
+                  <label
+                    htmlFor={`${fieldId}-playing-time`}
+                    className="block text-[10px] font-extrabold text-ink-3 uppercase tracking-widest mb-1.5"
+                  >
+                    Playing time
+                  </label>
+                  <select
+                    id={`${fieldId}-playing-time`}
+                    value={gamePlayingTimeOverride}
+                    aria-describedby={`${fieldId}-playing-time-help`}
+                    onChange={(e) =>
+                      updateGame(selectedGameId, {
+                        // undefined, not "": the field is removed from the
+                        // game, so it follows the team setting again.
+                        playingTime: e.target.value || undefined,
+                      })
+                    }
+                    className="w-full p-2.5 bg-surface border border-line text-xs font-bold rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] cursor-pointer shadow-sm"
+                  >
+                    <option value="">
+                      Team default (
+                      {playingTimeModeInfo(team.tournamentPlayingTime).label})
+                    </option>
+                    {PLAYING_TIME_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p
+                    id={`${fieldId}-playing-time-help`}
+                    className="text-[10px] text-ink-3 font-medium mt-1.5 leading-snug"
+                  >
+                    {
+                      playingTimeModeInfo(
+                        effectivePlayingTimeMode(currentGame, team),
+                      ).description
+                    }
+                    .
+                  </p>
+                </div>
+              )}
             </div>
             {canEdit && (
               <div className="px-6 pb-6">
@@ -1067,7 +1161,7 @@ export const ScheduleTab = memo(() => {
                     <button
                       type="button"
                       onClick={() =>
-                        updateGame(selectedGameId, {
+                        updateGameAndSeasonStats(selectedGameId, {
                           isScrimmage: !isScrimmage,
                         })
                       }
@@ -1909,11 +2003,6 @@ export const ScheduleTab = memo(() => {
                       : "tie"
                   : null;
                 const isEnteringScore = scoringGameId === game.id;
-                const today = new Date();
-                today.setMinutes(
-                  today.getMinutes() - today.getTimezoneOffset(),
-                );
-                const todayStr = today.toISOString().split("T")[0];
                 const isToday = game.date === todayStr;
                 const canStartInGame =
                   isToday && !isPostponed && !isFinal && game.lineup;
@@ -2194,13 +2283,21 @@ export const ScheduleTab = memo(() => {
                         )}
                         {canEdit && isFinal && (
                           <label
-                            className="flex-1 sm:flex-none min-w-[6rem] text-xs px-3 sm:px-4 py-2.5 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap cursor-pointer"
-                            title="Attach this game's stat line — upload the GameChanger CSV filtered to just this game. Season totals re-sum from your game lines."
+                            // sr-only (not display:none) keeps the input in
+                            // the tab order, like every other import button;
+                            // the ring shows where focus is, since the input
+                            // itself can't be seen.
+                            className="relative flex-1 sm:flex-none min-w-[6rem] text-xs px-3 sm:px-4 py-2.5 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap cursor-pointer focus-within:ring-2 focus-within:ring-[var(--team-primary)]"
+                            title={
+                              game.isScrimmage
+                                ? "Attach this scrimmage's stat line. It stays on the game — scrimmages never count toward season totals."
+                                : "Attach this game's stat line — upload the GameChanger CSV filtered to just this game. Season totals re-sum from your game lines."
+                            }
                           >
                             <input
                               type="file"
                               accept=".csv,text/csv"
-                              className="hidden"
+                              className="sr-only"
                               onChange={(e) => uploadGameStatsCsv(game.id, e)}
                             />
                             <Icons.Upload className="w-4 h-4" />{" "}
@@ -2227,10 +2324,19 @@ export const ScheduleTab = memo(() => {
                         tertiaryColor={tertiaryColor}
                         onSave={(ts: any, os: any, inningsPlayed: any) => {
                           finalizeGame(game.id, ts, os, inningsPlayed);
+                          // A score entered on a game that already carries
+                          // an imported box score (cleared earlier, now
+                          // final again) brings its lines back into the
+                          // season.
+                          resyncSeasonStats(game.id, {
+                            teamScore: Number(ts),
+                            opponentScore: Number(os),
+                            status: "final",
+                          });
                           setScoringGameId(null);
                         }}
                         onClear={() => {
-                          updateGame(game.id, {
+                          updateGameAndSeasonStats(game.id, {
                             teamScore: null,
                             opponentScore: null,
                             status: "scheduled",
@@ -2250,9 +2356,6 @@ export const ScheduleTab = memo(() => {
 
         {/* Desktop season-summary rail — hidden on mobile/tablet */}
         {(() => {
-          const today = new Date();
-          today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
-          const todayStr = today.toISOString().split("T")[0];
           const finalGames = sortedGames.filter((g: any) => isGameFinalized(g));
           const upcomingGames = sortedGames.filter(
             (g: any) =>

@@ -29,6 +29,7 @@ import {
 } from "../lineupEngine";
 import { aggregateGameLines, isRosterPlayer } from "../utils/helpers";
 import { ageFromTeamAge, isKidPitchFormat } from "../constants/ui";
+import { countsTowardStats } from "../utils/gameStatus";
 import {
   compareHittingForm,
   countedGameLines,
@@ -372,7 +373,11 @@ export const StatsTab = memo(() => {
   const scopedStatsForPlayer = useCallback(
     (p: Player): PlayerStats => {
       if (effectiveStatFormat === "all") return p.stats || {};
+      // Same rule as the season totals above (deriveSeasonFromGameLines):
+      // only games that count — final, not a scrimmage — so the format view
+      // can't show numbers the All Formats view doesn't have.
       const lines = filteredGames
+        .filter((g) => countsTowardStats(g))
         .map((g) => g?.playerStats?.[p.id])
         .filter(
           (line): line is PlayerStats => !!line && typeof line === "object",

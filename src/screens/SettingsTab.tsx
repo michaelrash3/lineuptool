@@ -1,4 +1,5 @@
 import React, {
+  useRef,
   memo,
   useCallback,
   useEffect,
@@ -21,6 +22,9 @@ import {
   handGradedCategoriesForTeam,
   isKidPitchFormat,
   leagueRuleSetLabel,
+  PLAYING_TIME_MODES,
+  playingTimeModeInfo,
+  playingTimeModeOf,
   type EvalCategory,
 } from "../constants/ui";
 import {
@@ -44,6 +48,9 @@ import {
   toggleFeature,
 } from "../constants/features";
 import { useConfirm, useTeam, useUI, useToast } from "../contexts";
+import { DraftInput } from "../components/DraftInput";
+import { extractPlaceQueries } from "../utils/weather";
+import { parseSeasonLabel } from "../utils/seasonLabel";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
 import { extractLogoPalette } from "../components/shared";
@@ -53,28 +60,70 @@ import {
 } from "./settings/AdvancedSettingsPanel";
 
 // One row per team color: swatch (native color picker) + hex text input.
-// Typing a valid #rrggbb commits on every keystroke; invalid input is
+// Typing a valid #rrggbb commits as soon as it is complete; invalid input is
 // ignored, and the field snaps back to the stored value on blur.
+//
+// The swatch commits when the pick is FINISHED, not while it is being made.
+// Dragging through a native picker fires an `input` event per pointer move —
+// React's onChange listens to those — and each one used to be a team-doc
+// write: hundreds per drag, re-theming every connected coach's screen as they
+// landed. The drag now only moves a local preview; the DOM `change` event
+// (fired once, when the picker closes or the value is committed) is what
+// saves, with blur as a backstop.
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 const TeamColorPicker = memo(({ colorKey, val, label, updateTeam }: any) => {
   const [draft, setDraft] = useState(val);
+  const [preview, setPreview] = useState(val);
+  const swatchRef = useRef<HTMLInputElement>(null);
   // Keep draft in sync when the underlying team value changes externally
   // (e.g. another tab edits the team or the user picks via the swatch).
+  // The pick this swatch last saved, so the blur that follows a `change`
+  // doesn't save it twice before the stored value catches up.
+  const lastSaved = useRef<string | null>(null);
   React.useEffect(() => {
     setDraft(val);
+    setPreview(val);
+    lastSaved.current = null;
   }, [val]);
+  const latest = useRef({ val, updateTeam });
+  latest.current = { val, updateTeam };
+  React.useEffect(() => {
+    const el = swatchRef.current;
+    if (!el) return;
+    const commit = () => {
+      const next = String(el.value || "").toLowerCase();
+      if (
+        !HEX_RE.test(next) ||
+        next === latest.current.val ||
+        next === lastSaved.current
+      )
+        return;
+      lastSaved.current = next;
+      latest.current.updateTeam({ [colorKey]: next });
+    };
+    el.addEventListener("change", commit);
+    el.addEventListener("blur", commit);
+    return () => {
+      el.removeEventListener("change", commit);
+      el.removeEventListener("blur", commit);
+    };
+  }, [colorKey]);
   return (
     <div className="flex items-center gap-3">
       <div className="w-10 h-10 rounded-full shadow-inner border-2 border-line overflow-hidden relative shrink-0">
         <input
+          ref={swatchRef}
           type="color"
-          value={val}
-          onChange={(e) => updateTeam({ [colorKey]: e.target.value })}
+          value={preview}
+          onChange={(e) => {
+            setPreview(e.target.value);
+            setDraft(e.target.value);
+          }}
           className="absolute -inset-2 w-16 h-16 cursor-pointer opacity-0"
           aria-label={`${label} color picker`}
         />
-        <div className="w-full h-full" style={{ backgroundColor: val }} />
+        <div className="w-full h-full" style={{ backgroundColor: preview }} />
       </div>
       <div className="flex-1 min-w-0">
         <span className="block text-[9px] font-black text-ink-3 uppercase tracking-widest mb-1">
@@ -507,11 +556,11 @@ const TryoutsSettingsPanel = memo(({ team, updateTeam }: any) => {
           >
             Head coach phone (for offer letters)
           </label>
-          <input
+          <DraftInput
             id={`${fieldId}-head-coach-phone-for`}
             type="tel"
             value={team.headCoachPhone || ""}
-            onChange={(e) => updateTeam?.({ headCoachPhone: e.target.value })}
+            onCommit={(headCoachPhone) => updateTeam?.({ headCoachPhone })}
             placeholder="(555) 123-4567"
             className="w-full p-2.5 bg-surface border border-line rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] text-sm font-bold"
           />
@@ -528,12 +577,12 @@ const TryoutsSettingsPanel = memo(({ team, updateTeam }: any) => {
             >
               Coach Venmo account name
             </label>
-            <input
+            <DraftInput
               id={`${fieldId}-coach-venmo-account-name`}
               type="text"
               value={team.coachVenmoAccountName || ""}
-              onChange={(e) =>
-                updateTeam?.({ coachVenmoAccountName: e.target.value })
+              onCommit={(coachVenmoAccountName) =>
+                updateTeam?.({ coachVenmoAccountName })
               }
               placeholder="@CoachVenmo"
               className="w-full p-2.5 bg-surface border border-line rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] text-sm font-bold"
@@ -561,11 +610,11 @@ const TryoutsSettingsPanel = memo(({ team, updateTeam }: any) => {
             >
               Coach name (public)
             </label>
-            <input
+            <DraftInput
               id={`${fieldId}-coach-name-public`}
               type="text"
               value={team.headCoachName || ""}
-              onChange={(e) => updateTeam?.({ headCoachName: e.target.value })}
+              onCommit={(headCoachName) => updateTeam?.({ headCoachName })}
               placeholder="Coach Smith"
               className="w-full p-2.5 bg-surface border border-line rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] text-sm font-bold"
             />
@@ -577,12 +626,12 @@ const TryoutsSettingsPanel = memo(({ team, updateTeam }: any) => {
             >
               Coach email (public)
             </label>
-            <input
+            <DraftInput
               id={`${fieldId}-coach-email-public`}
               type="email"
               value={team.headCoachPublicEmail || ""}
-              onChange={(e) =>
-                updateTeam?.({ headCoachPublicEmail: e.target.value })
+              onCommit={(headCoachPublicEmail) =>
+                updateTeam?.({ headCoachPublicEmail })
               }
               placeholder="coach@team.com"
               className="w-full p-2.5 bg-surface border border-line rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] text-sm font-bold"
@@ -902,6 +951,13 @@ export const SettingsTab = memo(() => {
     currentSeason,
   } = team;
   const isDefenseLocked = !(leagueRuleSet === "NKB" && teamAge === "9U");
+  // Both are free text that other screens compute from; say so here when the
+  // text can't be read, rather than letting ages / the forecast go quiet.
+  const seasonLabelUnreadable =
+    Boolean((currentSeason || "").trim()) && !parseSeasonLabel(currentSeason);
+  const homeLocationUnreadable =
+    Boolean((team.homeLocation || "").trim()) &&
+    extractPlaceQueries(team.homeLocation).length === 0;
   // Which category is open is the URL, not component state: /settings/staff
   // is linkable, survives a reload, and — the part that made this screen feel
   // like a stack of modals — makes the browser/Android back button walk back
@@ -1344,6 +1400,50 @@ export const SettingsTab = memo(() => {
                         </p>
                       </div>
                     </div>
+                    {/* How much the bench fields in Tournament games. A travel
+                        team that plays its best nine picks one of the
+                        starter-heavy modes; the default is the rotation the
+                        engine always used. Each game can override it (game
+                        editor → Playing time). */}
+                    <div className="mt-5">
+                      <label
+                        htmlFor={`${fieldId}-tournament-playing-time`}
+                        className="block text-[10px] font-extrabold text-ink-3 uppercase tracking-widest mb-1.5"
+                      >
+                        {leagueRuleSetLabel("USSSA")} playing time
+                      </label>
+                      <select
+                        id={`${fieldId}-tournament-playing-time`}
+                        value={playingTimeModeOf(team.tournamentPlayingTime)}
+                        onChange={(e) =>
+                          updateTeam({
+                            tournamentPlayingTime: playingTimeModeOf(
+                              e.target.value,
+                            ),
+                          })
+                        }
+                        aria-describedby={`${fieldId}-tournament-playing-time-help`}
+                        className="w-full p-3 bg-surface border border-line text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--team-primary)] cursor-pointer rounded-xl shadow-sm transition-all hover:bg-surface-2"
+                      >
+                        {PLAYING_TIME_MODES.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p
+                        id={`${fieldId}-tournament-playing-time-help`}
+                        className="text-[11px] text-ink-3 mt-2 font-medium leading-snug"
+                      >
+                        {
+                          playingTimeModeInfo(team.tournamentPlayingTime)
+                            .description
+                        }
+                        . Applies to {leagueRuleSetLabel("USSSA")} games only —{" "}
+                        {leagueRuleSetLabel("NKB")} games always rotate fairly.
+                        Any game can set its own under Game details.
+                      </p>
+                    </div>
                     <div className="grid grid-cols-2 gap-5 mt-5">
                       <div>
                         <label
@@ -1717,16 +1817,36 @@ export const SettingsTab = memo(() => {
                         >
                           Current Season
                         </label>
-                        <input
+                        <DraftInput
                           id={`${fieldId}-current-season`}
                           type="text"
-                          value={currentSeason}
-                          onChange={(e) =>
-                            updateTeam({ currentSeason: e.target.value })
+                          value={currentSeason || ""}
+                          // Saved trimmed: a trailing space (phone
+                          // autocomplete adds one) is not part of the label.
+                          normalize={(s) => s.trim().replace(/\s+/g, " ")}
+                          onCommit={(next) =>
+                            updateTeam({ currentSeason: next })
+                          }
+                          aria-describedby={
+                            seasonLabelUnreadable
+                              ? `${fieldId}-current-season-warn`
+                              : undefined
                           }
                           placeholder="Spring 2026"
                           className="w-full p-3 bg-surface border border-line rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--team-primary)] shadow-inner"
                         />
+                        {seasonLabelUnreadable && (
+                          <p
+                            id={`${fieldId}-current-season-warn`}
+                            role="status"
+                            className="mt-1.5 text-[11px] font-bold text-warnfg leading-snug"
+                          >
+                            Write the season as a term and a year, like
+                            &ldquo;Spring 2026&rdquo; or &ldquo;Fall
+                            2026&rdquo;. Player ages and Advance Season are
+                            worked out from it.
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-end">
                         <button
@@ -1747,6 +1867,40 @@ export const SettingsTab = memo(() => {
                       advance to the next season. Stats from finished games are
                       archived to season history.
                     </p>
+
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-home-location`}
+                        className="block text-[10px] font-extrabold text-ink-3 uppercase tracking-widest mb-1.5"
+                      >
+                        Home location
+                      </label>
+                      <DraftInput
+                        id={`${fieldId}-home-location`}
+                        type="text"
+                        value={team.homeLocation || ""}
+                        normalize={(s) => s.trim()}
+                        onCommit={(homeLocation) =>
+                          updateTeam({ homeLocation })
+                        }
+                        aria-describedby={`${fieldId}-home-location-hint`}
+                        placeholder="Florence, KY or 41042"
+                        autoComplete="off"
+                        className="w-full sm:max-w-xs p-3 bg-surface border border-line rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--team-primary)] shadow-inner"
+                      />
+                      <p
+                        id={`${fieldId}-home-location-hint`}
+                        className={`mt-1.5 text-[11px] font-medium leading-snug ${
+                          homeLocationUnreadable
+                            ? "text-warnfg font-bold"
+                            : "text-ink-3"
+                        }`}
+                      >
+                        {homeLocationUnreadable
+                          ? "Enter a town and state, like “Florence, KY”, or a 5-digit ZIP."
+                          : "Your town and state, or a ZIP. The game-day forecast uses it when a game’s location is just a field name."}
+                      </p>
+                    </div>
 
                     <div className="mt-6 flex flex-wrap items-center gap-3">
                       <button
@@ -1977,6 +2131,7 @@ export const SettingsTab = memo(() => {
               {settingsMenu === "advanced" && (
                 <TeamManagementPanel
                   teams={teams}
+                  isOwner={Boolean(user?.uid) && team.ownerId === user.uid}
                   leaveTeamCmd={leaveTeamCmd}
                   deleteTeamCmd={deleteTeamCmd}
                 />

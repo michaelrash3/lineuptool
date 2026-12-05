@@ -25,6 +25,48 @@ const icsEscapeText = (value: string): string =>
 
 const icsCompactDate = (iso: string): string => iso.replace(/-/g, "");
 
+// RFC 5545 §3.1: a content line is at most 75 OCTETS, longer ones continue on
+// the next line after a single space. Counted in UTF-8 bytes, and cut only
+// between characters — a fold inside a multi-byte character (an accented
+// opponent, an emoji in a field name) leaves two invalid halves that strict
+// parsers reject. Iterating the string by code point keeps surrogate pairs
+// whole too.
+const ICS_LINE_OCTETS = 75;
+const utf8Length = (ch: string): number => {
+  const cp = ch.codePointAt(0) ?? 0;
+  return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+};
+export const foldIcsLine = (line: string): string => {
+  const out: string[] = [];
+  let cur = "";
+  let bytes = 0;
+  for (const ch of line) {
+    const n = utf8Length(ch);
+    if (bytes + n > ICS_LINE_OCTETS) {
+      out.push(cur);
+      // The continuation's leading space counts toward its own 75.
+      cur = " ";
+      bytes = 1;
+    }
+    cur += ch;
+    bytes += n;
+  }
+  out.push(cur);
+  return out.join("\r\n");
+};
+
+// A game the coach called off. It is not a normal event, but in a SUBSCRIBED
+// feed it can't simply be left out either: an event that drops out of a feed
+// is silently deleted from the subscriber's calendar (or lingers, depending on
+// the app), and nobody is told. Keeping the same UID with STATUS:CANCELLED is
+// how a calendar learns the game is off.
+const calledOffLabel = (status: string | undefined): string | null =>
+  status === "postponed"
+    ? "Postponed"
+    : status === "cancelled" || status === "canceled"
+      ? "Cancelled"
+      : null;
+
 // All-day DTEND is exclusive, so it points at the day after DTSTART.
 const icsNextDay = (iso: string): string => {
   const [y, m, d] = iso.split("-").map(Number);
@@ -59,12 +101,17 @@ export interface ScheduleIcsOptions {
   // Names the calendar and asks subscribers to re-fetch hourly. Only a feed
   // needs it — a downloaded file is merged into a calendar the user picks.
   calendarName?: string;
+  // Keep postponed and cancelled games, marked STATUS:CANCELLED. A feed wants
+  // this (see calledOffLabel); the one-time download leaves them out, since
+  // there is no point adding a game that is off to a calendar.
+  includeCalledOff?: boolean;
 }
 
-// Build an RFC 5545 VCALENDAR string for the team's games. Postponed games
-// and rows without a parseable date are omitted, as are played games unless
-// `includePlayed`; events are sorted by date, then by start time. Returns a
-// valid (empty) calendar when nothing qualifies.
+// Build an RFC 5545 VCALENDAR string for the team's games. Rows without a
+// parseable date are omitted, as are played games unless `includePlayed` and
+// postponed/cancelled games unless `includeCalledOff`; events are sorted by
+// date, then by start time. Returns a valid (empty) calendar when nothing
+// qualifies.
 export const buildScheduleIcs = (
   games:
     | Array<{
@@ -83,14 +130,18 @@ export const buildScheduleIcs = (
     | undefined,
   teamName: string | null | undefined,
   now: Date = new Date(),
-  { includePlayed = false, calendarName = "" }: ScheduleIcsOptions = {},
+  {
+    includePlayed = false,
+    calendarName = "",
+    includeCalledOff = false,
+  }: ScheduleIcsOptions = {},
 ): string => {
   const stamp = icsStamp(now);
   const team = (teamName || "").trim() || "Team";
 
   const events = (Array.isArray(games) ? games : [])
     .filter((g) => g && g.id)
-    .filter((g) => (g!.status || "scheduled") !== "postponed")
+    .filter((g) => includeCalledOff || !calledOffLabel(g!.status))
     .filter((g) => includePlayed || !isGameFinalized(g!))
     .map((g) => ({
       g: g!,
@@ -126,7 +177,10 @@ export const buildScheduleIcs = (
     // An all-day event has nowhere else to carry a clock time; `time` is the
     // free-text field on games saved before startUtc existed.
     const legacyTime = timed ? "" : (g.time || "").trim();
-    const summary = legacyTime ? `${matchup} (${legacyTime})` : matchup;
+    const calledOff = calledOffLabel(g.status);
+    const summary =
+      (calledOff ? `${calledOff}: ` : "") +
+      (legacyTime ? `${matchup} (${legacyTime})` : matchup);
     const location = String(g.location || "").trim();
     lines.push(
       "BEGIN:VEVENT",
@@ -143,11 +197,12 @@ export const buildScheduleIcs = (
           ]),
       `SUMMARY:${icsEscapeText(summary)}`,
       ...(location ? [`LOCATION:${icsEscapeText(location)}`] : []),
+      ...(calledOff ? ["STATUS:CANCELLED"] : []),
       "END:VEVENT",
     );
   }
   lines.push("END:VCALENDAR");
-  return lines.join("\r\n") + "\r\n";
+  return lines.map(foldIcsLine).join("\r\n") + "\r\n";
 };
 
 // Hand the calendar to the browser as a download. On a phone the OS offers to

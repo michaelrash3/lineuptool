@@ -1,6 +1,12 @@
 import { vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { setDoc, getDoc, deleteDoc, updateDoc } from "firebase/firestore";
+import {
+  setDoc,
+  getDoc,
+  getDocs,
+  deleteDoc,
+  updateDoc,
+} from "firebase/firestore";
 import { downloadTeamBackup } from "../utils/teamBackup";
 import { saveEvalRound, deleteEvalRound } from "../utils/evalRounds";
 import {
@@ -22,15 +28,31 @@ import { makeToast, makeConfirm } from "../test-utils";
 
 vi.mock("../firebase", () => ({ auth: {}, db: {}, appId: "test-app" }));
 // Every writeBatch commit, as the list of doc paths it deleted — so a test can
-// assert two deletes went out as ONE commit rather than two.
+// assert two deletes went out as ONE commit rather than two. A commit that
+// was REFUSED (see commitRefusals) applies nothing and is not recorded here.
 const batchCommits = vi.hoisted(() => [] as string[][]);
+// The set() half of each APPLIED commit (the team-delete tombstone), in order.
+const batchSets = vi.hoisted(
+  () => [] as Array<{ path: string; data: unknown }>,
+);
+// Every commit ATTEMPT, applied or refused, as its delete paths.
+const batchAttempts = vi.hoisted(() => [] as string[][]);
+// Errors to throw from the next commits, first in first out — how a test
+// plays "the deployed rules refuse this batch".
+const commitRefusals = vi.hoisted(() => [] as unknown[]);
 vi.mock("firebase/firestore", () => {
   const deleteDoc = vi.fn((_ref: { path: string }) => Promise.resolve());
   return {
     // Encode the path so assertions can tell the team doc from the settings doc.
     doc: vi.fn((_db: unknown, ...path: string[]) => ({ path: path.join("/") })),
+    collection: vi.fn((_db: unknown, ...path: string[]) => ({
+      path: path.join("/"),
+    })),
     setDoc: vi.fn(() => Promise.resolve()),
     getDoc: vi.fn(() => Promise.resolve({ exists: () => false })),
+    // The eval-rounds sweep lists the subcollection; empty unless a test
+    // hands it docs.
+    getDocs: vi.fn(() => Promise.resolve({ docs: [] })),
     updateDoc: vi.fn(() => Promise.resolve()),
     // The team doc is deleted through a batch now. Its deletes are replayed
     // through this mock at commit time, so the assertions below still read
@@ -38,17 +60,32 @@ vi.mock("firebase/firestore", () => {
     deleteDoc,
     writeBatch: vi.fn(() => {
       const refs: { path: string }[] = [];
+      const sets: Array<{ path: string; data: unknown }> = [];
       return {
         delete: (ref: { path: string }) => {
           refs.push(ref);
         },
+        set: (ref: { path: string }, data: unknown) => {
+          sets.push({ path: ref.path, data });
+        },
         commit: async () => {
+          batchAttempts.push(refs.map((r) => r.path));
+          // A refused commit is atomic: none of its writes happen.
+          if (commitRefusals.length) throw commitRefusals.shift();
           batchCommits.push(refs.map((r) => r.path));
+          batchSets.push(...sets);
           for (const ref of refs) await deleteDoc(ref);
         },
       };
     }),
     arrayRemove: vi.fn((v) => ({ __arrayRemove: v })),
+    deleteField: vi.fn(() => ({ __deleteField: true })),
+    FieldPath: class {
+      segments: string[];
+      constructor(...segments: string[]) {
+        this.segments = segments;
+      }
+    },
   };
 });
 vi.mock("../utils/teamBackup", () => ({ downloadTeamBackup: vi.fn() }));
@@ -72,6 +109,7 @@ vi.mock("../components/shared", () => ({
 
 const mockSetDoc = setDoc as unknown as ReturnType<typeof vi.fn>;
 const mockGetDoc = getDoc as unknown as ReturnType<typeof vi.fn>;
+const mockGetDocs = getDocs as unknown as ReturnType<typeof vi.fn>;
 const mockDeleteDoc = deleteDoc as unknown as ReturnType<typeof vi.fn>;
 const mockUpdateDoc = updateDoc as unknown as ReturnType<typeof vi.fn>;
 const mockBackup = downloadTeamBackup as unknown as ReturnType<typeof vi.fn>;
@@ -88,12 +126,21 @@ const mockDownscale = downscaleImageToDataURL as unknown as ReturnType<
 >;
 
 const SETTINGS_PATH = "artifacts/test-app/users/u1/settings/teams";
+const TEAM_PATH = "artifacts/test-app/public/data/teams/t1";
+const MIRROR_PATH = "artifacts/test-app/public/data/teamPublic/t1";
+const TOMBSTONE_PATH = "artifacts/test-app/public/data/deletedTeams/t1";
+const denied = () =>
+  Object.assign(new Error("Missing or insufficient permissions."), {
+    code: "permission-denied",
+  });
 
 // A season mid-flight: one final game, one eval round, a returning and a
 // non-returning player, and a running ledger. Fall → Spring keeps the age
 // tier AND leaves the finances untouched (the season YEAR is Fall–Spring).
 const makeFixture = () => ({
   name: "Hawks",
+  // The signed-in coach (u1) created this team.
+  ownerId: "u1",
   currentSeason: "Fall 2025",
   teamAge: "10U",
   pitchingFormat: "Kid Pitch",
@@ -187,6 +234,9 @@ const setup = (over: Partial<Args> = {}) => {
 beforeEach(() => {
   jest.clearAllMocks();
   batchCommits.length = 0;
+  batchSets.length = 0;
+  batchAttempts.length = 0;
+  commitRefusals.length = 0;
 });
 
 describe("switchTeam", () => {
@@ -327,17 +377,224 @@ describe("deleteTeamCmd", () => {
     expect(batchCommits).toEqual([
       [
         `artifacts/test-app/public/data/calendarFeeds/t1.${token}`,
-        "artifacts/test-app/public/data/teams/t1",
+        MIRROR_PATH,
+        TEAM_PATH,
       ],
     ]);
   });
 
-  it("deletes just the team doc when the team has no calendar link", async () => {
+  it("a team with no links goes with its public mirror and a tombstone, in ONE commit", async () => {
+    // (Was: "deletes just the team doc when the team has no calendar link" —
+    // which is exactly what left teamPublic/{id} behind for good.)
     const { result } = setup();
     await act(async () => {
       await result.current.deleteTeamCmd();
     });
-    expect(batchCommits).toEqual([["artifacts/test-app/public/data/teams/t1"]]);
+    expect(batchCommits).toEqual([[MIRROR_PATH, TEAM_PATH]]);
+    // The tombstone the create rule checks: exactly these two fields, the
+    // caller's uid, a short ISO instant — the rule refuses anything else.
+    expect(batchSets).toHaveLength(1);
+    expect(batchSets[0].path).toBe(TOMBSTONE_PATH);
+    const stone = batchSets[0].data as Record<string, string>;
+    expect(Object.keys(stone).sort()).toEqual(["deletedAt", "deletedBy"]);
+    expect(stone.deletedBy).toBe("u1");
+    expect(stone.deletedAt).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
+    expect(stone.deletedAt.length).toBeLessThanOrEqual(40);
+    // Write-only: the tombstone is never read back.
+    expect(
+      mockGetDoc.mock.calls.some((c: unknown[]) =>
+        (c[0] as { path: string }).path.includes("deletedTeams"),
+      ),
+    ).toBe(false);
+  });
+
+  it("takes the invite, the parent-form link and its schedule down in the same commit — seven writes", async () => {
+    // Each of these is public (or resolves a secret to this team), and each
+    // one's delete rule reads membership off the team doc: after the team is
+    // gone nobody could ever remove them.
+    const token = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4";
+    const { result } = setup({
+      teamDataRef: {
+        current: {
+          ...makeFixture(),
+          calendarFeedToken: token,
+          joinCode: " abc123 ",
+          tryoutShareId: "hawks-forms",
+        },
+      } as Args["teamDataRef"],
+    });
+    await act(async () => {
+      await result.current.deleteTeamCmd();
+    });
+    expect(batchCommits).toEqual([
+      [
+        `artifacts/test-app/public/data/calendarFeeds/t1.${token}`,
+        MIRROR_PATH,
+        // The spelling the provider publishes the invite under.
+        "artifacts/test-app/public/data/teamInvites/ABC123",
+        "artifacts/test-app/public/data/portalLinks/hawks-forms",
+        "artifacts/test-app/public/data/portalSchedules/hawks-forms",
+        TEAM_PATH,
+      ],
+    ]);
+    expect(batchSets.map((s) => s.path)).toEqual([TOMBSTONE_PATH]);
+    // Six deletes + the tombstone: the shape the rules were tested with.
+    expect(batchCommits[0].length + batchSets.length).toBe(7);
+  });
+
+  it("leaves a link that belongs to ANOTHER team alone", async () => {
+    // A team that came to hold another team's share id (an old backup of team
+    // A restored into team B carried it) must not take A's live parent-form
+    // link down with it. The same coach is on both teams, so the rules would
+    // let it through — this check is the only thing in the way.
+    mockGetDoc.mockImplementation((ref: { path: string }) =>
+      Promise.resolve(
+        ref.path.includes("/portalLinks/") ||
+          ref.path.includes("/portalSchedules/")
+          ? { exists: () => true, data: () => ({ teamId: "other-team" }) }
+          : ref.path.includes("/teamInvites/")
+            ? { exists: () => true, data: () => ({ teamId: "t1" }) }
+            : { exists: () => false },
+      ),
+    );
+    try {
+      const { result } = setup({
+        teamDataRef: {
+          current: {
+            ...makeFixture(),
+            joinCode: "ABC123",
+            tryoutShareId: "shared-slug",
+          },
+        } as Args["teamDataRef"],
+      });
+      await act(async () => {
+        await result.current.deleteTeamCmd();
+      });
+      expect(batchCommits).toEqual([
+        [
+          MIRROR_PATH,
+          "artifacts/test-app/public/data/teamInvites/ABC123",
+          TEAM_PATH,
+        ],
+      ]);
+    } finally {
+      mockGetDoc.mockImplementation(() =>
+        Promise.resolve({ exists: () => false }),
+      );
+    }
+  });
+
+  it("sweeps the evaluation rounds too, before the team doc goes", async () => {
+    // Rounds are a subcollection like the signups: they don't go when the
+    // team doc does, and they hold per-player grades and notes.
+    mockGetDocs.mockResolvedValueOnce({
+      docs: [
+        { ref: { path: `${TEAM_PATH}/evalRounds/ev1` } },
+        { ref: { path: `${TEAM_PATH}/evalRounds/ev2` } },
+      ],
+    });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.deleteTeamCmd();
+    });
+    expect(mockGetDocs.mock.calls[0][0].path).toBe(`${TEAM_PATH}/evalRounds`);
+    // Their own batch, ahead of the final one — which stays small.
+    expect(batchCommits).toEqual([
+      [`${TEAM_PATH}/evalRounds/ev1`, `${TEAM_PATH}/evalRounds/ev2`],
+      [MIRROR_PATH, TEAM_PATH],
+    ]);
+  });
+
+  it("falls back to the old shape ONCE when the rules refuse the new one", async () => {
+    // Rules that predate the tombstone refuse the whole commit. The coach
+    // must still be able to delete: one retry, team doc + calendar feed only.
+    const token = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4";
+    commitRefusals.push(denied());
+    const { result, toast } = setup({
+      teamDataRef: {
+        current: {
+          ...makeFixture(),
+          calendarFeedToken: token,
+          joinCode: "ABC123",
+        },
+      } as Args["teamDataRef"],
+    });
+    await act(async () => {
+      await result.current.deleteTeamCmd();
+    });
+    expect(batchAttempts).toHaveLength(2);
+    // Nothing from the refused commit was applied...
+    expect(batchSets).toEqual([]);
+    // ...and the retry is exactly the shape every rules version accepts.
+    expect(batchCommits).toEqual([
+      [`artifacts/test-app/public/data/calendarFeeds/t1.${token}`, TEAM_PATH],
+    ]);
+    expect(toast.push).toHaveBeenCalledWith({
+      kind: "success",
+      title: "Team deleted",
+    });
+  });
+
+  it("reports a failure it cannot retry around, and keeps the team in the list", async () => {
+    // Refused twice: a real refusal, not a rules-version mismatch.
+    commitRefusals.push(denied(), denied());
+    const first = setup();
+    await act(async () => {
+      await first.result.current.deleteTeamCmd();
+    });
+    expect(batchAttempts).toHaveLength(2);
+    expect(batchCommits).toEqual([]);
+    expect(mockSetDoc).not.toHaveBeenCalled();
+    expect(first.toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "error", title: "Delete failed" }),
+    );
+
+    // Anything that is NOT a rules refusal (offline, quota) is not retried in
+    // a different shape — that would only drop the tombstone for no reason.
+    batchAttempts.length = 0;
+    commitRefusals.push(
+      Object.assign(new Error("offline"), { code: "unavailable" }),
+    );
+    const second = setup();
+    await act(async () => {
+      await second.result.current.deleteTeamCmd();
+    });
+    expect(batchAttempts).toHaveLength(1);
+    expect(second.toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "error", title: "Delete failed" }),
+    );
+  });
+
+  it("refuses outright for anyone but the owner — BEFORE any sweep runs", async () => {
+    // The sweeps are member-level deletes and they run first; only the last
+    // step (the team doc) is owner-only in the rules. A co-head who pressed
+    // Delete used to wipe the roster, the schedule and every signup and THEN
+    // be told "Delete failed".
+    const { result, confirm, toast } = setup({
+      teamDataRef: {
+        current: {
+          ...makeFixture(),
+          ownerId: "someone-else",
+          members: ["someone-else", "u1"],
+          coachRoles: { u1: "head" },
+        },
+      } as Args["teamDataRef"],
+    });
+    await act(async () => {
+      await result.current.deleteTeamCmd();
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(mockSweepSignups).not.toHaveBeenCalled();
+    expect(mockGetDocs).not.toHaveBeenCalled();
+    expect(batchAttempts).toEqual([]);
+    expect(mockSetDoc).not.toHaveBeenCalled();
+    expect(mockBackup).not.toHaveBeenCalled();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "error",
+        title: "Only the team owner can delete this team",
+      }),
+    );
   });
 
   it("AWAITS every sweep to completion before deleting the parent doc", async () => {
@@ -380,7 +637,12 @@ describe("deleteTeamCmd", () => {
       await p;
     });
     expect(done).toBe(true);
-    expect(mockDeleteDoc).toHaveBeenCalledTimes(1);
+    // (One commit: the team doc and its public mirror.)
+    expect(
+      mockDeleteDoc.mock.calls.filter(
+        (c: unknown[]) => (c[0] as { path: string }).path === TEAM_PATH,
+      ),
+    ).toHaveLength(1);
     // ...and the sweeps all landed before it.
     expect(Math.max(...mockSweepSignups.mock.invocationCallOrder)).toBeLessThan(
       mockDeleteDoc.mock.invocationCallOrder[0],
@@ -516,6 +778,87 @@ describe("leaveTeamCmd", () => {
     });
   });
 
+  it("takes the leaver's own role entry with them — one key, never the roles map", async () => {
+    // Left behind, a co-head who walked away still read as "head" in the
+    // roles map. The write names exactly two things: this uid out of
+    // `members`, and this uid's key out of coachRoles.
+    const { result, toast } = setup({
+      teamDataRef: {
+        current: {
+          ...makeFixture(),
+          ownerId: "owner",
+          members: ["owner", "u1", "u9"],
+          coachRoles: { u1: "assistant", u9: "head" },
+        },
+      } as Args["teamDataRef"],
+    });
+    await act(async () => {
+      await result.current.leaveTeamCmd();
+    });
+    expect(mockUpdateDoc).toHaveBeenCalledTimes(1);
+    const [teamRef, ...fields] = mockUpdateDoc.mock.calls[0];
+    expect(teamRef.path).toBe(TEAM_PATH);
+    expect(fields).toHaveLength(4);
+    expect(fields[0]).toBe("members");
+    expect(fields[1]).toEqual({ __arrayRemove: "u1" });
+    expect((fields[2] as { segments: string[] }).segments).toEqual([
+      "coachRoles",
+      "u1",
+    ]);
+    expect(fields[3]).toEqual({ __deleteField: true });
+    expect(toast.push).toHaveBeenCalledWith({
+      kind: "success",
+      title: "Left team",
+    });
+  });
+
+  it("falls back to the members-only write when the rules refuse the role cleanup", async () => {
+    // Rules that predate the allowance let an assistant change nothing in
+    // coachRoles. Leaving must still work: one retry, in the old shape.
+    mockUpdateDoc.mockRejectedValueOnce(denied());
+    const { result, toast } = setup({
+      teamDataRef: {
+        current: {
+          ...makeFixture(),
+          ownerId: "owner",
+          members: ["owner", "u1"],
+          coachRoles: { u1: "assistant" },
+        },
+      } as Args["teamDataRef"],
+    });
+    await act(async () => {
+      await result.current.leaveTeamCmd();
+    });
+    expect(mockUpdateDoc).toHaveBeenCalledTimes(2);
+    expect(mockUpdateDoc.mock.calls[1].slice(1)).toEqual([
+      { members: { __arrayRemove: "u1" } },
+    ]);
+    expect(mockSetDoc).toHaveBeenCalledTimes(1);
+    expect(toast.push).toHaveBeenCalledWith({
+      kind: "success",
+      title: "Left team",
+    });
+  });
+
+  it("does not retry — or touch the team list — when leaving fails for any other reason", async () => {
+    mockUpdateDoc.mockRejectedValueOnce(
+      Object.assign(new Error("offline"), { code: "unavailable" }),
+    );
+    const { result, toast } = setup({
+      teamDataRef: {
+        current: { ...makeFixture(), coachRoles: { u1: "assistant" } },
+      } as Args["teamDataRef"],
+    });
+    await act(async () => {
+      await result.current.leaveTeamCmd();
+    });
+    expect(mockUpdateDoc).toHaveBeenCalledTimes(1);
+    expect(mockSetDoc).not.toHaveBeenCalled();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "error", title: "Could not leave" }),
+    );
+  });
+
   it("rebuilds the settings list from the SERVER's list, not from local state", async () => {
     mockGetDoc.mockResolvedValueOnce({
       exists: () => true,
@@ -583,7 +926,9 @@ describe("advanceSeason", () => {
     // One big patch, with the empty-roster wipe guard explicitly waived.
     expect(updateTeam).toHaveBeenCalledTimes(1);
     const [patch, opts] = updateTeam.mock.calls[0];
-    expect(opts).toEqual({ allowEmptyPlayers: true });
+    // quietFailure: the hook words a rejected advance itself ("Season not
+    // advanced … nothing was deleted") instead of the generic revert toast.
+    expect(opts).toEqual({ allowEmptyPlayers: true, quietFailure: true });
     expect(patch).toMatchObject({
       currentSeason: "Spring 2026", // Fall → Spring: same season YEAR
       teamAge: "10U", // no age bump on the mid-year advance
@@ -881,6 +1226,195 @@ describe("advanceSeason", () => {
     // Nothing failed, so nothing is reported failed.
     const kinds = (toast.push as jest.Mock).mock.calls.map((c) => c[0].kind);
     expect(kinds).not.toContain("warn");
+  });
+
+  it("destroys NOTHING when the season patch is rejected", async () => {
+    // The sweeps used to run straight after the patch was issued. A patch the
+    // rules refused (a head whose role was removed on another device, an
+    // oversized doc) rolled the season back on screen — with every eval round,
+    // tryout signup and game already deleted, and no backup able to restore
+    // the first two.
+    const fixture = makeFixture();
+    (fixture as Record<string, unknown>).tryoutSignups = [{ id: "ts1" }];
+    const updateTeam = jest.fn(() => Promise.resolve(false));
+    const { result, toast } = setup({
+      teamDataRef: { current: fixture },
+      updateTeam,
+    });
+    await act(async () => {
+      await result.current.advanceSeason();
+    });
+    expect(updateTeam).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRound).not.toHaveBeenCalled();
+    expect(mockSaveRound).not.toHaveBeenCalled();
+    expect(mockSweepSignups).not.toHaveBeenCalled();
+    expect(mockDropLegacyArray).not.toHaveBeenCalled();
+    const pushed = (toast.push as jest.Mock).mock.calls.map((c) => c[0]);
+    expect(pushed.map((t) => t.kind)).not.toContain("success");
+    const failure = pushed.find((t) => t.kind === "error");
+    expect(failure.title).toBe("Season not advanced");
+    expect(failure.message).toMatch(/nothing was deleted/i);
+    expect(failure.message).toContain("Fall 2025");
+  });
+
+  it("treats a persist that THROWS as rejected too", async () => {
+    const updateTeam = jest.fn(() => Promise.reject(new Error("boom")));
+    const { result, toast } = setup({ updateTeam });
+    await act(async () => {
+      await result.current.advanceSeason();
+    });
+    expect(mockDeleteRound).not.toHaveBeenCalled();
+    expect(mockSweepSignups).not.toHaveBeenCalled();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "error", title: "Season not advanced" }),
+    );
+  });
+
+  it("waits for a slow (offline) season patch: sweeps only once it LANDS, and never on a guess", async () => {
+    vi.useFakeTimers();
+    try {
+      // Queued offline: the persist settles only when the device reconnects.
+      let land: (ok: boolean) => void = () => {};
+      const updateTeam = jest.fn(
+        () =>
+          new Promise<boolean>((res) => {
+            land = res;
+          }),
+      );
+      const { result, toast } = setup({ updateTeam });
+      let settled = false;
+      await act(async () => {
+        const advancing = result.current.advanceSeason().then(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(30_000);
+        await advancing;
+      });
+      // The page is not held hostage...
+      expect(settled).toBe(true);
+      // ...but nothing has been destroyed for a season that has not advanced,
+      // and the coach is told the cleanup is still to come.
+      expect(mockDeleteRound).not.toHaveBeenCalled();
+      expect(mockSweepSignups).not.toHaveBeenCalled();
+      expect(mockDropLegacyArray).not.toHaveBeenCalled();
+      const pushed = (toast.push as jest.Mock).mock.calls.map((c) => c[0]);
+      expect(pushed.map((t) => t.kind)).toEqual(["info"]);
+      expect(pushed[0].title).toBe("Advancing to Spring 2026");
+
+      // Back online: the patch lands, and only now do the sweeps run.
+      await act(async () => {
+        land(true);
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(mockDeleteRound).toHaveBeenCalledTimes(1);
+      expect(mockSweepSignups).toHaveBeenCalledTimes(2);
+      expect(mockDropLegacyArray).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a slow season patch that is finally REJECTED never sweeps", async () => {
+    vi.useFakeTimers();
+    try {
+      let land: (ok: boolean) => void = () => {};
+      const updateTeam = jest.fn(
+        () =>
+          new Promise<boolean>((res) => {
+            land = res;
+          }),
+      );
+      const { result, toast } = setup({ updateTeam });
+      await act(async () => {
+        const advancing = result.current.advanceSeason();
+        await vi.advanceTimersByTimeAsync(30_000);
+        await advancing;
+      });
+      await act(async () => {
+        land(false);
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(mockDeleteRound).not.toHaveBeenCalled();
+      expect(mockSweepSignups).not.toHaveBeenCalled();
+      expect(mockDropLegacyArray).not.toHaveBeenCalled();
+      expect(toast.push).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "error",
+          title: "Season not advanced",
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets what belonged to the closed season: awards, Returning answers, catching log, tryout phase", async () => {
+    const fixture = makeFixture() as Record<string, any>;
+    fixture.players[0] = {
+      ...fixture.players[0],
+      // Last year's explicit "yes": kept, next year's planning would open
+      // with this kid already confirmed before any family was asked.
+      returning: true,
+      // Innings caught per game — games that are being deleted.
+      catching: { log: [{ date: "2025-09-20", innings: 4 }] },
+      pitching: { recentPitches: 55, lastPitchDate: "2025-10-01" },
+    };
+    fixture.seasonAwards = { mvp: "p1", mostImproved: "__none__" };
+    fixture.tryoutsPhase = "completed";
+    const { result, updateTeam } = setup({ teamDataRef: { current: fixture } });
+    await act(async () => {
+      await result.current.advanceSeason();
+    });
+    const [patch] = updateTeam.mock.calls[0];
+    // Manual award picks were decisions about the archived season.
+    expect(patch.seasonAwards).toEqual({});
+    // A stale "completed" must not label next season's Tryouts tab.
+    expect(patch.tryoutsPhase).toBe("intake_closed");
+    const ray = patch.players[0];
+    expect(ray.id).toBe("p1");
+    expect("returning" in ray).toBe(false);
+    expect("catching" in ray).toBe(false);
+    // (The pitching log beside it was already reset.)
+    expect(ray.pitching).toEqual({ recentPitches: 0, lastPitchDate: null });
+    // The roster decision itself is untouched: Ray is still on the team.
+    expect(ray.playerStatus).toBe("returning");
+  });
+
+  it("prunes players who left from the depth chart and the fee exemptions — and nothing else", async () => {
+    const fixture = makeFixture() as Record<string, any>;
+    // p2 (Leaving Lee) is dropped by this advance; p1 stays.
+    fixture.depthChart = { P: ["p2", "p1"], C: ["p2"], SS: ["p1"] };
+    fixture.finances = {
+      ...fixture.finances,
+      feeExemptIds: ["p1", "p2"],
+      nextClubFee: 650,
+    };
+    const { result, updateTeam } = setup({ teamDataRef: { current: fixture } });
+    await act(async () => {
+      await result.current.advanceSeason();
+    });
+    const [patch] = updateTeam.mock.calls[0];
+    expect(patch.depthChart).toEqual({ P: ["p1"], C: [], SS: ["p1"] });
+    // Fall → Spring normally leaves the ledger alone; pruning the exemption
+    // sends finances WHOLE (a partial object would have its missing keys
+    // deleted by the provider), with everything else exactly as it was.
+    expect(patch.finances).toEqual({
+      ...fixture.finances,
+      feeExemptIds: ["p1"],
+    });
+  });
+
+  it("leaves the depth chart and finances out of the patch when nobody listed in them left", async () => {
+    const fixture = makeFixture() as Record<string, any>;
+    fixture.depthChart = { P: ["p1"] };
+    fixture.finances = { ...fixture.finances, feeExemptIds: ["p1"] };
+    const { result, updateTeam } = setup({ teamDataRef: { current: fixture } });
+    await act(async () => {
+      await result.current.advanceSeason();
+    });
+    const [patch] = updateTeam.mock.calls[0];
+    expect("depthChart" in patch).toBe(false);
+    expect("finances" in patch).toBe(false);
   });
 
   it("bumps the age tier on Spring → Fall and self-heals a now-illegal pitching format (skipConfirm path)", async () => {

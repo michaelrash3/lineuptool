@@ -7,6 +7,8 @@
 #   - Merges only when the `build-and-test` CI job (typecheck + lint + tests +
 #     build + audit, see ci.yml) has succeeded AND every other check run and
 #     commit status (e.g. the Vercel deployment) on the head commit is green.
+#     The merge is pinned to that commit: if the branch moved in the meantime,
+#     GitHub refuses it and the new head waits for its own checks.
 #   - Drafts are NOT held: a green claude/* PR is promoted out of draft (if
 #     needed) and squash-merged hands-off. There is no manual "Ready for
 #     review" gate.
@@ -200,9 +202,15 @@ jobs:
                 }
               }
 
+              // Merge exactly the commit whose checks were read above — `sha`,
+              // never "whatever the branch head is by now". Without it, a commit
+              // pushed between the checks read and this call is merged with no
+              // CI at all: the API merges the current head. With it GitHub
+              // refuses (409, "Head branch was modified") and the new head gets
+              // its own CI run and its own pass through this loop.
               try {
-                await github.rest.pulls.merge({ owner, repo, pull_number: number, merge_method: "squash" });
-                core.info(`${tag}: squash-merged. ✅`);
+                await github.rest.pulls.merge({ owner, repo, pull_number: number, merge_method: "squash", sha });
+                core.info(`${tag}: squash-merged ${sha}. ✅`);
               } catch (e) {
                 core.warning(`${tag}: merge failed — ${e.status || ""} ${e.message}`);
               }

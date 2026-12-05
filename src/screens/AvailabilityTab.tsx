@@ -13,10 +13,20 @@ import {
   isRosterPlayer,
   playersOutOnDate,
 } from "../utils/helpers";
+import {
+  describeBlock,
+  formatBlockWindow,
+  playerBlocksOnDate,
+  readAvailabilitySubmission,
+  type CleanAvailabilitySubmission,
+} from "../utils/availability";
 
-const formatShort = (iso: string): string => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
-  if (!m) return iso;
+// Always returns a string: this is rendered straight into the page, and the
+// values it is handed started life in a public form.
+const formatShort = (iso: unknown): string => {
+  const text = typeof iso === "string" ? iso : "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!m) return text;
   return new Date(
     Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])),
   ).toLocaleDateString(undefined, {
@@ -80,12 +90,22 @@ export const AvailabilityTab = memo(() => {
     return map;
   }, [team?.games, team?.practices]);
 
+  // Read every submission through the sanitizer ONCE, here, so nothing below
+  // ever renders a raw field. The form is public: a doc whose `dates` holds
+  // an object (or whose name is one) would otherwise throw during render and
+  // take the whole tab down for every coach until someone deleted it by hand.
   const submissions = useMemo(
-    () => team?.availabilitySubmissions || [],
+    () =>
+      (Array.isArray(team?.availabilitySubmissions)
+        ? (team.availabilitySubmissions as unknown[])
+        : []
+      )
+        .map(readAvailabilitySubmission)
+        .filter((s): s is CleanAvailabilitySubmission => s !== null),
     [team?.availabilitySubmissions],
   );
   const pending = useMemo(
-    () => submissions.filter((s: any) => !s.appliedToPlayerId),
+    () => submissions.filter((s) => !s.appliedToPlayerId),
     [submissions],
   );
 
@@ -98,13 +118,13 @@ export const AvailabilityTab = memo(() => {
   const [matchById, setMatchById] = useState<Record<string, string>>({});
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
-  // Auto-apply confident (unique name+DOB) matches whenever submissions change.
+  // Auto-apply confident (birthdate) matches whenever submissions change.
   // Idempotent: applied entries get appliedToPlayerId so re-runs are no-ops.
   useEffect(() => {
     if (isHead) autoApplyAvailability?.();
   }, [isHead, autoApplyAvailability]);
 
-  const guessMatch = (sub: any): string => {
+  const guessMatch = (sub: CleanAvailabilitySubmission): string => {
     const norm = (v: any) =>
       String(v ?? "")
         .trim()
@@ -215,7 +235,7 @@ export const AvailabilityTab = memo(() => {
         icon={Icons.Calendar}
         description="Send to parents to collect the dates their kid is unavailable."
         filenameSuffix="availability"
-        hint="A unique name + birthdate match auto-fills that player's absences; anything unclear waits in the match queue below."
+        hint="A birthdate that matches one player auto-fills that player's absences; anything unclear waits in the match queue below."
       />
 
       {isHead && (
@@ -377,14 +397,27 @@ export const AvailabilityTab = memo(() => {
                   <p className="t-meta text-ink-3">Everyone is available.</p>
                 ) : (
                   <div className="grid gap-1.5">
-                    {outOnSelected.map((player: any) => (
-                      <span
-                        key={player.id}
-                        className="px-2 py-1.5 rounded-md text-sm font-bold bg-loss-bg text-loss border border-loss"
-                      >
-                        {player.name}
-                      </span>
-                    ))}
+                    {outOnSelected.map((player: any) => {
+                      // When and why, from the parent's form — a morning
+                      // appointment and a week away are different answers
+                      // to "can he make the 5 pm game?".
+                      const details = playerBlocksOnDate(player, selectedDate)
+                        .map(describeBlock)
+                        .join("; ");
+                      return (
+                        <span
+                          key={player.id}
+                          className="px-2 py-1.5 rounded-md text-sm font-bold bg-loss-bg text-loss border border-loss"
+                        >
+                          {player.name}
+                          {details && (
+                            <span className="block text-[11px] font-medium normal-case">
+                              {details}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -409,11 +442,11 @@ export const AvailabilityTab = memo(() => {
           <div className="grid gap-2">
             {[...submissions]
               .sort(
-                (a: any, b: any) =>
+                (a, b) =>
                   new Date(b.submittedAt || 0).getTime() -
                   new Date(a.submittedAt || 0).getTime(),
               )
-              .map((sub: any) => {
+              .map((sub) => {
                 const matched = activePlayers.find(
                   (p: any) => p.id === sub.appliedToPlayerId,
                 );
@@ -446,21 +479,33 @@ export const AvailabilityTab = memo(() => {
                       </span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {(sub.dates || []).length === 0 ? (
+                      {sub.blocks.length === 0 ? (
                         <span className="text-[11px] font-bold text-ink-3">
                           No unavailable dates selected.
                         </span>
                       ) : (
-                        (sub.dates || []).map((date: string) => (
-                          <button
-                            key={`${sub.id}-${date}`}
-                            type="button"
-                            onClick={() => setSelectedDate(date)}
-                            className="px-2 py-1 rounded-md text-[11px] font-bold bg-app text-ink border border-line hover:border-[var(--team-primary)]"
-                          >
-                            {formatShort(date)}
-                          </button>
-                        ))
+                        sub.blocks.map((block, i) => {
+                          const window = formatBlockWindow(block);
+                          return (
+                            <button
+                              key={`${sub.id}-${block.date}-${i}`}
+                              type="button"
+                              onClick={() => setSelectedDate(block.date)}
+                              className="px-2 py-1 rounded-md text-[11px] font-bold bg-app text-ink border border-line hover:border-[var(--team-primary)] text-left"
+                            >
+                              {formatShort(block.date)}
+                              {window && (
+                                <span className="font-medium"> · {window}</span>
+                              )}
+                              {block.reason && (
+                                <span className="font-medium text-ink-3">
+                                  {" "}
+                                  · {block.reason}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                     <div className="mt-2 text-[10px] font-bold uppercase tracking-widest text-ink-3">
@@ -482,7 +527,7 @@ export const AvailabilityTab = memo(() => {
             <Icons.Alert className="w-4 h-4" /> Needs matching ({pending.length}
             )
           </h3>
-          {pending.map((sub: any) => {
+          {pending.map((sub) => {
             const armed = pendingDeleteId === sub.id;
             const matchId =
               sub.id in matchById ? matchById[sub.id] : guessMatch(sub);
@@ -501,10 +546,18 @@ export const AvailabilityTab = memo(() => {
                     )}
                   </div>
                   <div className="text-[11px] text-ink-3 font-medium mt-0.5">
-                    {(sub.dates || []).length} date
-                    {(sub.dates || []).length === 1 ? "" : "s"}:{" "}
-                    {(sub.dates || []).slice(0, 6).map(formatShort).join(", ")}
-                    {(sub.dates || []).length > 6 ? "…" : ""}
+                    {sub.blocks.length} date
+                    {sub.blocks.length === 1 ? "" : "s"}:{" "}
+                    {sub.blocks
+                      .slice(0, 6)
+                      .map((b) => {
+                        const window = formatBlockWindow(b);
+                        return window
+                          ? `${formatShort(b.date)} (${window})`
+                          : formatShort(b.date);
+                      })
+                      .join(", ")}
+                    {sub.blocks.length > 6 ? "…" : ""}
                   </div>
                 </div>
                 <div className="flex flex-col gap-1.5 shrink-0 sm:w-44">

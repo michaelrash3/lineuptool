@@ -133,6 +133,18 @@ describe("GameLineupViewPage", () => {
     expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
   });
 
+  it("holds a loader instead of bouncing while the games list is still arriving", () => {
+    renderPage(
+      "/schedule/game/nope/lineup",
+      {},
+      {
+        gamesReady: false,
+      },
+    );
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("SCHEDULE LIST")).not.toBeInTheDocument();
+  });
+
   it("redirects a game with no lineup to the schedule", () => {
     renderPage("/schedule/game/g1/lineup", { lineup: null });
     expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();

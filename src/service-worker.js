@@ -199,6 +199,19 @@ const cacheFirst = async (request) => {
   return res;
 };
 
+// Is this navigation response the app shell — an HTML page from this origin?
+// A "navigation" is just the address bar: opening /robots.txt, /manifest.json
+// or an icon is one too, and those answer 200 with text, JSON or a PNG. Only
+// HTML may ever be stored as the offline shell; anything else would replace
+// index.html with a file the app can't boot from, and the next offline launch
+// would open a page of robots.txt. (Every app route is HTML: vercel.json
+// rewrites any path that isn't a real file to /index.html.)
+const isShellResponse = (res) => {
+  if (!res || !res.ok || res.type !== "basic") return false;
+  const type = (res.headers && res.headers.get("content-type")) || "";
+  return /^\s*text\/html\s*(;|$)/i.test(type);
+};
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -215,14 +228,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          // Refresh the offline shell from any successful navigation. This is
-          // what makes offline SELF-HEALING: install swallows precache
-          // failures (a single dead asset must not abort the install), and
-          // install does NOT re-run until the worker's bytes change — so an
-          // install that happened during a network blip would otherwise leave
-          // this client with no shell to fall back on until the next deploy.
-          // Every online navigation now repairs that.
-          if (res && res.ok && res.type === "basic") {
+          // Refresh the offline shell from any successful navigation to an
+          // app page. This is what makes offline SELF-HEALING: install
+          // swallows precache failures (a single dead asset must not abort
+          // the install), and install does NOT re-run until the worker's
+          // bytes change — so an install that happened during a network blip
+          // would otherwise leave this client with no shell to fall back on
+          // until the next deploy. Every online navigation now repairs that.
+          // HTML only — see isShellResponse.
+          if (isShellResponse(res)) {
             const copy = res.clone();
             event.waitUntil(
               caches

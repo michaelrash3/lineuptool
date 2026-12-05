@@ -1,4 +1,5 @@
 import {
+  assessGamesPlan,
   assessTournamentPlan,
   laterPlannedGamesForPlayer,
   orderedTournamentGames,
@@ -310,6 +311,62 @@ describe("assessTournamentPlan", () => {
     expect(a2.violations).toHaveLength(1);
     expect(a2.violations[0].kind).toBe("insufficientRest");
     expect(a2.violations[0].message).toContain("threw 60 on 2026-06-05");
+  });
+
+  it("a light Saturday outing does not launder Friday's heavy start", () => {
+    // Fri 70 (real) owes 4 days — through Tuesday. Sat 15 owes nothing. Only
+    // the LATEST throwing day used to be measured, so Sunday's 50 looked
+    // legal: the 15-pitch day had wiped out the 70-pitch one.
+    const players = [
+      pitcher("p1", "Ace", {
+        pitching: { log: [{ date: "2026-06-05", pitches: 70 }] },
+      }),
+    ];
+    const t = tournament({
+      g1: [{ playerId: "p1", role: "relief", plannedPitches: 15 }],
+      g3: [{ playerId: "p1", role: "start", plannedPitches: 50 }],
+    });
+    const [, , a3] = assessTournamentPlan({
+      tournament: t,
+      games: GAMES,
+      players,
+      teamAge: AGE,
+      ruleSet: RULES,
+    });
+    expect(a3.arms.find((a) => a.id === "p1")?.status).toBe("resting");
+    expect(a3.violations).toHaveLength(1);
+    expect(a3.violations[0].kind).toBe("insufficientRest");
+    // …and it names the outing that binds, with the real ready date.
+    expect(a3.violations[0].message).toContain("threw 70 on 2026-06-05");
+    expect(a3.violations[0].message).toContain("ready 2026-06-10");
+  });
+
+  it("a game whose date isn't a date doesn't take the planner down", () => {
+    // "TBD" reached new Date(...).toISOString() → RangeError: Invalid time
+    // value, from both the arm table and the violation's "ready" probe.
+    const players = [
+      pitcher("p1", "Ace", {
+        pitching: { log: [{ date: "2026-06-05", pitches: 70 }] },
+      }),
+      pitcher("p2", "Lefty"),
+    ];
+    const tbd = { id: "gx", date: "TBD" } as Game;
+    let out: ReturnType<typeof assessGamesPlan> = [];
+    expect(() => {
+      out = assessGamesPlan({
+        orderedGames: [tbd],
+        planFor: () => [{ playerId: "p1", role: "start", plannedPitches: 30 }],
+        players,
+        teamAge: AGE,
+        ruleSet: RULES,
+      });
+    }).not.toThrow();
+    expect(out).toHaveLength(1);
+    expect(out[0].arms.find((a) => a.id === "p2")?.status).toBe("ready");
+    // The debt can't be measured against an unknown day, so it stands — with
+    // no made-up ready date.
+    expect(out[0].violations[0]).toMatchObject({ kind: "insufficientRest" });
+    expect(out[0].violations[0].message).not.toContain("ready");
   });
 
   it("consumed entries are not double-counted against the real log", () => {

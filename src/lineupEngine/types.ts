@@ -38,6 +38,24 @@ export type BenchFailure = {
   position?: string;
   inning?: number;
   playerName?: string;
+  // Only on "bench-schedule-impossible": what the pre-schedule ran out of, and
+  // in which inning (1-based) — see BenchScheduleDiag.
+  benchReason?: BenchInfeasibleReason;
+  benchInning?: number;
+};
+
+// Why precomputeBenchSchedule gave up (it returns null), so the coach-facing
+// error can name the real blocker instead of one catch-all sentence.
+//   catcher-supply  no catcher left (under the cap) for a block of innings
+//   bench-rotation  not enough kids who may sit that inning
+//   coverage        the kids left on the field can't cover every position
+export type BenchInfeasibleReason =
+  | "catcher-supply"
+  | "bench-rotation"
+  | "coverage";
+export type BenchScheduleDiag = {
+  reason?: BenchInfeasibleReason;
+  inning?: number; // 1-based
 };
 
 // Options bag for the inner position-scoring function.
@@ -65,6 +83,11 @@ export type PickBestOpts = {
   isKidPitch?: boolean;
   pitchRules?: PitchRuleSet;
   sameDayRoles?: { pitched?: Set<string>; caught?: Set<string> } | null;
+  // The game being built, so pitch-count checks ignore its own logged outing
+  // (a box score imported before a re-roll must not bench its own starter).
+  currentGameId?: string | null;
+  // Resolved catcher cap: Infinity = the coach chose "no limit"; undefined =
+  // caller predates the setting, so the auto default for the alignment applies.
   catcherCap?: number;
   // Kid-Pitch game-long pitcher pin (see generator.ts): when set, P is not a
   // rotating slot — only this player may take the mound.
@@ -101,6 +124,8 @@ export type BenchScheduleOpts = {
   // build; on a mid-game rebuild (fromInning > 0 + currentLineup) it's the
   // first RE-SOLVED inning, so a coach's in-game pin lands where they made it.
   overrideInning?: number;
+  // Filled in (when provided) just before an infeasible `null` return.
+  diag?: BenchScheduleDiag;
   // Mid-game rebuild history: what ACTUALLY happened in innings 0..R-1 (the
   // replayed innings), one entry per inning — who sat, and who caught. When
   // present the schedule plans only innings R.. and treats this as fact: sits
@@ -143,6 +168,8 @@ export type TryBuildCtx = {
   isKidPitch?: boolean;
   pitchRules?: PitchRuleSet;
   sameDayRoles?: { pitched?: Set<string>; caught?: Set<string> };
+  // See PickBestOpts.currentGameId.
+  currentGameId?: string | null;
   catcherPolicy?: CatcherPolicy;
   // Kid-Pitch game-long pitcher pin resolved by the generator (null for
   // machine/coach pitch, or when no valid arm could be resolved).

@@ -1,7 +1,25 @@
 // Loaded before the test suite (see vite.config.ts `test.setupFiles`).
 // Adds the jest-dom matchers (toBeInTheDocument, toHaveTextContent, etc.).
 import "@testing-library/jest-dom";
+import React from "react";
 import { vi } from "vitest";
+
+// The app mounts its router with useTransitions={false} (src/index.tsx), so a
+// navigation is visible in the render it was asked for. Give every test's
+// MemoryRouter the same default: left at React Router 7's own default, a test
+// would exercise router timing the app never runs with. A test that wants the
+// other mode can still pass useTransitions explicitly.
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  const MemoryRouter = (
+    props: React.ComponentProps<typeof actual.MemoryRouter>,
+  ) =>
+    React.createElement(actual.MemoryRouter, {
+      useTransitions: false,
+      ...props,
+    });
+  return { ...actual, MemoryRouter };
+});
 
 // The suite was written against Jest's `jest.*` API. Vitest's `vi` is a drop-in
 // for the surface we use (fn/spyOn/clearAllMocks/etc.), so alias it globally to

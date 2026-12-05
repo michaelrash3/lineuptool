@@ -2913,3 +2913,1026 @@ describe("calendar subscription feed (calendarFeeds)", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Security review follow-ups. Each block pairs the exploit (denied) with the
+// flows the app really issues (still allowed) — including what a CACHED client
+// from before the change sends, since installed apps run old code against new
+// rules for days.
+// ---------------------------------------------------------------------------
+
+const deletedTeamPath = (teamId: string) =>
+  ["artifacts", APP_ID, "public", "data", "deletedTeams", teamId] as const;
+
+describe("a deleted team's id can't be claimed (tombstones)", () => {
+  const FEED_TOKEN = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4"; // 32 url-safe chars
+  const tombstone = (uid = OWNER) => ({
+    deletedAt: "2026-12-01T10:00:00.000Z",
+    deletedBy: uid,
+  });
+  // The batch deleteTeamCmd commits: the team doc, its tombstone, and every
+  // sibling doc keyed to the team — WITHOUT first reading which of them exist.
+  const deleteBatch = (uid: string, teamId = "team-1") => {
+    const db = dbFor(uid);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, ...calendarFeedPath(`${teamId}.${FEED_TOKEN}`)));
+    batch.delete(doc(db, ...mirrorPath(teamId)));
+    batch.delete(doc(db, ...invitePath("ABC234")));
+    batch.delete(doc(db, ...portalLinkPath("share-1")));
+    batch.delete(doc(db, ...portalSchedulePath("share-1")));
+    batch.set(doc(db, ...deletedTeamPath(teamId)), tombstone(uid));
+    batch.delete(doc(db, ...teamPath(teamId)));
+    return batch;
+  };
+  const seedSiblings = () =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await updateDoc(doc(db, ...teamPath("team-1")), {
+        calendarFeedToken: FEED_TOKEN,
+      });
+      await setDoc(doc(db, ...calendarFeedPath(`team-1.${FEED_TOKEN}`)), {
+        teamId: "team-1",
+        ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+        updatedAt: 1,
+      });
+      await setDoc(doc(db, ...portalLinkPath("share-1")), { teamId: "team-1" });
+      await setDoc(doc(db, ...portalSchedulePath("share-1")), {
+        teamId: "team-1",
+        gameDays: [],
+        practiceDays: [],
+        updatedAt: 1,
+      });
+    });
+  const exists = async (path: readonly string[]) => {
+    let found = false;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      found = (await getDoc(doc(ctx.firestore(), ...path))).exists();
+    });
+    return found;
+  };
+  const stranger = () => ({
+    name: "Hawks",
+    ownerId: OUTSIDER,
+    members: [OUTSIDER],
+  });
+
+  it("lets the owner delete the team, its sibling docs and write the tombstone in ONE commit", async () => {
+    await seedSiblings();
+    await assertSucceeds(deleteBatch(OWNER).commit());
+    expect(await exists(teamPath("team-1"))).toBe(false);
+    expect(await exists(mirrorPath("team-1"))).toBe(false);
+    expect(await exists(invitePath("ABC234"))).toBe(false);
+    expect(await exists(portalLinkPath("share-1"))).toBe(false);
+    expect(await exists(portalSchedulePath("share-1"))).toBe(false);
+    expect(await exists(calendarFeedPath(`team-1.${FEED_TOKEN}`))).toBe(false);
+    expect(await exists(deletedTeamPath("team-1"))).toBe(true);
+  });
+
+  it("the same commit passes when the link, schedule and feed were never created", async () => {
+    // Seeded team-1 has a mirror and an invite, but no portalLinks /
+    // portalSchedules / calendarFeeds doc. The batch deletes them blind; a
+    // refused no-op would fail the whole delete.
+    await assertSucceeds(deleteBatch(OWNER).commit());
+    expect(await exists(teamPath("team-1"))).toBe(false);
+    expect(await exists(deletedTeamPath("team-1"))).toBe(true);
+  });
+
+  it("DENIES re-creating a tombstoned id — by a stranger, and by the old owner", async () => {
+    await assertSucceeds(deleteBatch(OWNER).commit());
+    // The exploit: a coach account that learned the id (it is in every form
+    // link's lookup) makes itself owner of whatever outlived the team.
+    await assertFails(
+      setDoc(doc(dbFor(OUTSIDER), ...teamPath("team-1")), stranger()),
+    );
+    await assertFails(
+      setDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
+        name: "Hawks",
+        ownerId: OWNER,
+        members: [OWNER],
+      }),
+    );
+    // ...so the eval round the delete left behind stays out of reach.
+    await assertFails(
+      getDoc(doc(dbFor(OUTSIDER), ...evalRoundPath("team-1", "round-head"))),
+    );
+    await assertFails(
+      getDocs(
+        collection(
+          dbFor(OUTSIDER),
+          "artifacts",
+          APP_ID,
+          "public",
+          "data",
+          "teams",
+          "team-1",
+          "evalRounds",
+        ),
+      ),
+    );
+  });
+
+  it("DENIES re-creating an id a CACHED client deleted (no tombstone): its mirror still stands", async () => {
+    // What every build before tombstones does: the team doc alone.
+    await assertSucceeds(deleteDoc(doc(dbFor(OWNER), ...teamPath("team-1"))));
+    expect(await exists(deletedTeamPath("team-1"))).toBe(false);
+    expect(await exists(mirrorPath("team-1"))).toBe(true);
+    await assertFails(
+      setDoc(doc(dbFor(OUTSIDER), ...teamPath("team-1")), stranger()),
+    );
+    // And nobody can clear the orphaned mirror to get around it.
+    await assertFails(deleteDoc(doc(dbFor(OUTSIDER), ...mirrorPath("team-1"))));
+    await assertFails(deleteDoc(doc(dbFor(OWNER), ...mirrorPath("team-1"))));
+  });
+
+  it("still lets a coach create a brand-new team (the REAL createTeam payload)", async () => {
+    await assertSucceeds(deleteBatch(OWNER).commit());
+    for (const uid of [OUTSIDER, OWNER]) {
+      await assertSucceeds(
+        setDoc(doc(dbFor(uid), ...teamPath(`team-new-${uid}`)), {
+          ...NEW_TEAM_DOC,
+          name: "Fresh",
+          ownerId: uid,
+          members: [uid],
+        }),
+      );
+    }
+  });
+
+  it("only the owner can write a tombstone, and only while deleting the team", async () => {
+    const ref = (uid: string, teamId = "team-1") =>
+      doc(dbFor(uid), ...deletedTeamPath(teamId));
+    // On its own — the team would still exist after the commit.
+    await assertFails(setDoc(ref(OWNER), tombstone(OWNER)));
+    // A co-head or assistant can't delete the team, so neither their batch
+    // nor a bare tombstone lands.
+    await assertFails(setDoc(ref(COHEAD), tombstone(COHEAD)));
+    await assertFails(deleteBatch(COHEAD).commit());
+    await assertFails(deleteBatch(ASSISTANT).commit());
+    await assertFails(setDoc(ref(OUTSIDER), tombstone(OUTSIDER)));
+    // An id that never was a team (or already isn't one): nothing to own.
+    await assertFails(setDoc(ref(OWNER, "team-never"), tombstone(OWNER)));
+    // A parent's anonymous session never, whatever it claims.
+    await assertFails(setDoc(ref("parent-uid"), tombstone("parent-uid")));
+    expect(await exists(teamPath("team-1"))).toBe(true);
+    expect(await exists(deletedTeamPath("team-1"))).toBe(false);
+  });
+
+  it("holds the tombstone to exactly { deletedAt, deletedBy }", async () => {
+    const attempt = async (data: Record<string, unknown>) => {
+      const db = dbFor(OWNER);
+      const batch = writeBatch(db);
+      batch.set(doc(db, ...deletedTeamPath("team-1")), data);
+      batch.delete(doc(db, ...teamPath("team-1")));
+      return batch.commit();
+    };
+    await assertFails(attempt({ ...tombstone(), note: "x".repeat(900000) }));
+    await assertFails(attempt({ ...tombstone(), deletedBy: OUTSIDER }));
+    await assertFails(attempt({ deletedBy: OWNER }));
+    await assertFails(attempt({ deletedAt: "2026-12-01T10:00:00.000Z" }));
+    await assertFails(attempt({ ...tombstone(), deletedAt: 1764583200000 }));
+    await assertFails(attempt({ ...tombstone(), deletedAt: "x".repeat(41) }));
+    // The team is still there after every refused commit.
+    expect(await exists(teamPath("team-1"))).toBe(true);
+    await assertSucceeds(attempt(tombstone()));
+  });
+
+  it("a tombstone can't be read, listed, changed or removed — even by whoever wrote it", async () => {
+    await assertSucceeds(deleteBatch(OWNER).commit());
+    for (const uid of [OWNER, OUTSIDER]) {
+      const ref = doc(dbFor(uid), ...deletedTeamPath("team-1"));
+      await assertFails(getDoc(ref));
+      await assertFails(updateDoc(ref, { deletedAt: "2020-01-01" }));
+      await assertFails(setDoc(ref, tombstone(uid)));
+      await assertFails(deleteDoc(ref));
+      await assertFails(
+        getDocs(
+          collection(
+            dbFor(uid),
+            "artifacts",
+            APP_ID,
+            "public",
+            "data",
+            "deletedTeams",
+          ),
+        ),
+      );
+    }
+    expect(await exists(deletedTeamPath("team-1"))).toBe(true);
+  });
+
+  it("deleting a sibling doc that isn't there is a coach-account no-op, never a parent's", async () => {
+    for (const path of [
+      portalLinkPath("no-such-slug"),
+      portalSchedulePath("no-such-slug"),
+      invitePath("ZZZ999"),
+      calendarFeedPath(`team-1.${FEED_TOKEN}`),
+    ]) {
+      await assertSucceeds(deleteDoc(doc(dbFor(OUTSIDER), ...path)));
+      await assertFails(deleteDoc(doc(anonFor("parent-uid"), ...path)));
+      await assertFails(deleteDoc(doc(dbFor(), ...path)));
+    }
+    // One that IS there still needs a member of its team.
+    await assertFails(deleteDoc(doc(dbFor(OUTSIDER), ...invitePath("ABC234"))));
+  });
+});
+
+describe("coaches who left the team (evaluation rounds and roles)", () => {
+  // Exactly what leaveTeamCmd has always written: the uid leaves `members`,
+  // the coachRoles entry stays behind.
+  const leaveLikeACachedClient = (uid: string) =>
+    updateDoc(doc(dbFor(uid), ...teamPath("team-1")), {
+      members: arrayRemove(uid),
+    });
+  const rounds = (uid: string) =>
+    collection(
+      dbFor(uid),
+      "artifacts",
+      APP_ID,
+      "public",
+      "data",
+      "teams",
+      "team-1",
+      "evalRounds",
+    );
+  const round = (uid: string, id: string) =>
+    doc(dbFor(uid), ...evalRoundPath("team-1", id));
+  const teamNow = async () => {
+    let data: Record<string, any> = {};
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      data = (
+        await getDoc(doc(ctx.firestore(), ...teamPath("team-1")))
+      ).data() as Record<string, any>;
+    });
+    return data;
+  };
+
+  it("a co-head who left can no longer read, list, rewrite or delete any round", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), ...evalRoundPath("team-1", "round-cohead")),
+        { evaluatorId: COHEAD, coachRole: "Head", grades: {} },
+      );
+    });
+    await assertSucceeds(getDocs(rounds(COHEAD)));
+    await assertSucceeds(leaveLikeACachedClient(COHEAD));
+    // The stale role is still on the doc — that is the case being tested.
+    expect((await teamNow()).coachRoles[COHEAD]).toBe("head");
+
+    await assertFails(getDoc(round(COHEAD, "round-head")));
+    await assertFails(getDocs(rounds(COHEAD)));
+    await assertFails(
+      updateDoc(round(COHEAD, "round-head"), {
+        grades: { p1: { contact: 1 } },
+      }),
+    );
+    await assertFails(deleteDoc(round(COHEAD, "round-asst")));
+    // Not even the one they wrote themselves.
+    await assertFails(getDoc(round(COHEAD, "round-cohead")));
+    await assertFails(
+      getDocs(query(rounds(COHEAD), where("evaluatorId", "==", COHEAD))),
+    );
+    await assertFails(updateDoc(round(COHEAD, "round-cohead"), { notes: "x" }));
+    await assertFails(deleteDoc(round(COHEAD, "round-cohead")));
+    await assertFails(
+      setDoc(round(COHEAD, "round-new"), { evaluatorId: COHEAD, grades: {} }),
+    );
+  });
+
+  it("an assistant who left (or was removed) loses their own rounds too", async () => {
+    await assertSucceeds(leaveLikeACachedClient(ASSISTANT));
+    await assertFails(getDoc(round(ASSISTANT, "round-asst")));
+    await assertFails(
+      getDocs(query(rounds(ASSISTANT), where("evaluatorId", "==", ASSISTANT))),
+    );
+    await assertFails(
+      updateDoc(round(ASSISTANT, "round-asst"), {
+        grades: { p1: { contact: 5 } },
+      }),
+    );
+    await assertFails(deleteDoc(round(ASSISTANT, "round-asst")));
+    // The head still manages what they left behind.
+    await assertSucceeds(getDoc(round(OWNER, "round-asst")));
+    await assertSucceeds(deleteDoc(round(OWNER, "round-asst")));
+  });
+
+  it("coaches still on the team keep exactly the access they had", async () => {
+    await assertSucceeds(getDocs(rounds(OWNER)));
+    await assertSucceeds(getDocs(rounds(COHEAD)));
+    await assertSucceeds(getDoc(round(COHEAD, "round-asst")));
+    await assertSucceeds(getDoc(round(ASSISTANT, "round-asst")));
+    await assertSucceeds(
+      getDocs(query(rounds(ASSISTANT), where("evaluatorId", "==", ASSISTANT))),
+    );
+    await assertSucceeds(
+      updateDoc(round(ASSISTANT, "round-asst"), {
+        grades: { p1: { contact: 4 } },
+      }),
+    );
+    await assertFails(getDoc(round(ASSISTANT, "round-head")));
+  });
+
+  it("an owner the members list never recorded is still head (legacy teams)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, ...teamPath("team-old")), {
+        name: "Old",
+        ownerId: OWNER,
+      });
+      await setDoc(doc(db, ...evalRoundPath("team-old", "r1")), {
+        evaluatorId: "someone-long-gone",
+        grades: {},
+      });
+    });
+    await assertSucceeds(
+      getDoc(doc(dbFor(OWNER), ...evalRoundPath("team-old", "r1"))),
+    );
+    await assertSucceeds(
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-old")), {
+        finances: { clubFee: 1 },
+      }),
+    );
+  });
+
+  it("a departed co-head's leftover role opens nothing on the team's other docs", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ...portalLinkPath("share-1")), {
+        teamId: "team-1",
+      });
+    });
+    await assertSucceeds(leaveLikeACachedClient(COHEAD));
+    await assertFails(getDoc(doc(dbFor(COHEAD), ...teamPath("team-1"))));
+    await assertFails(
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
+        finances: { clubFee: 0 },
+      }),
+    );
+    await assertFails(
+      deleteDoc(doc(dbFor(COHEAD), ...portalLinkPath("share-1"))),
+    );
+    await assertFails(
+      getDocs(
+        collection(
+          dbFor(COHEAD),
+          "artifacts",
+          APP_ID,
+          "public",
+          "data",
+          "teams",
+          "team-1",
+          "players",
+        ),
+      ),
+    );
+  });
+
+  it("lets a leaving coach take their OWN role entry with them", async () => {
+    await assertSucceeds(
+      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+        members: arrayRemove(ASSISTANT),
+        [`coachRoles.${ASSISTANT}`]: deleteField(),
+      }),
+    );
+    const after = await teamNow();
+    expect(after.members).toEqual([OWNER, COHEAD]);
+    expect(after.coachRoles).toEqual({ [OWNER]: "head", [COHEAD]: "head" });
+    // A co-head leaving the same way.
+    await assertSucceeds(
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
+        members: arrayRemove(COHEAD),
+        [`coachRoles.${COHEAD}`]: deleteField(),
+      }),
+    );
+  });
+
+  it("the leave clause covers the leaver's own entry and nothing else", async () => {
+    const team = doc(dbFor(ASSISTANT), ...teamPath("team-1"));
+    // Someone else's role, on the way out.
+    await assertFails(
+      updateDoc(team, {
+        members: arrayRemove(ASSISTANT),
+        [`coachRoles.${ASSISTANT}`]: deleteField(),
+        [`coachRoles.${COHEAD}`]: deleteField(),
+      }),
+    );
+    await assertFails(
+      updateDoc(team, {
+        members: arrayRemove(ASSISTANT),
+        [`coachRoles.${COHEAD}`]: "assistant",
+      }),
+    );
+    // Rewriting the entry instead of removing it.
+    await assertFails(
+      updateDoc(team, {
+        members: arrayRemove(ASSISTANT),
+        [`coachRoles.${ASSISTANT}`]: "head",
+      }),
+    );
+    // Dropping the entry WITHOUT leaving is a role edit, and a head's call.
+    await assertFails(
+      updateDoc(team, { [`coachRoles.${ASSISTANT}`]: deleteField() }),
+    );
+    // Swapping someone in while stepping out.
+    await assertFails(
+      updateDoc(team, {
+        members: [OWNER, COHEAD, OUTSIDER],
+        [`coachRoles.${ASSISTANT}`]: deleteField(),
+      }),
+    );
+    expect((await teamNow()).members).toEqual([OWNER, ASSISTANT, COHEAD]);
+  });
+
+  it("a head can't park a role on someone who isn't on the team", async () => {
+    for (const uid of [COHEAD, OWNER]) {
+      const team = doc(dbFor(uid), ...teamPath("team-1"));
+      await assertFails(
+        updateDoc(team, { [`coachRoles.${OUTSIDER}`]: "head" }),
+      );
+      await assertFails(
+        updateDoc(team, { [`coachRoles.${OUTSIDER}`]: "assistant" }),
+      );
+    }
+    // The whole-map shape setCoachRole sends.
+    await assertFails(
+      setDoc(
+        doc(dbFor(COHEAD), ...teamPath("team-1")),
+        {
+          coachRoles: {
+            [OWNER]: "head",
+            [ASSISTANT]: "assistant",
+            [COHEAD]: "head",
+            [OUTSIDER]: "head",
+          },
+        },
+        { merge: true },
+      ),
+    );
+  });
+
+  it("heads still manage roles for members — and can clear a departed coach's", async () => {
+    await assertSucceeds(leaveLikeACachedClient(ASSISTANT));
+    const team = doc(dbFor(COHEAD), ...teamPath("team-1"));
+    // The leftover entry doesn't block an unrelated role change (setCoachRole
+    // re-sends the whole map, stale entry included)...
+    await assertSucceeds(
+      setDoc(
+        team,
+        {
+          coachRoles: {
+            [OWNER]: "head",
+            [ASSISTANT]: "assistant",
+            [COHEAD]: "assistant",
+          },
+        },
+        { merge: true },
+      ),
+    );
+    await assertSucceeds(
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
+        [`coachRoles.${COHEAD}`]: "head",
+      }),
+    );
+    // ...and a head can remove it.
+    await assertSucceeds(
+      updateDoc(team, { [`coachRoles.${ASSISTANT}`]: deleteField() }),
+    );
+    // But not revive it: the uid is no longer a member.
+    await assertFails(updateDoc(team, { [`coachRoles.${ASSISTANT}`]: "head" }));
+  });
+});
+
+describe("what an assistant can't change on the team doc", () => {
+  const team = (uid: string) => doc(dbFor(uid), ...teamPath("team-1"));
+
+  it("DENIES an assistant adding anyone to members", async () => {
+    await assertFails(
+      updateDoc(team(ASSISTANT), { members: arrayUnion(OUTSIDER) }),
+    );
+    await assertFails(
+      updateDoc(team(ASSISTANT), {
+        members: [OWNER, ASSISTANT, COHEAD, OUTSIDER, "another-uid"],
+      }),
+    );
+    // Stepping out while swapping someone else in.
+    await assertFails(
+      updateDoc(team(ASSISTANT), { members: [OWNER, COHEAD, OUTSIDER] }),
+    );
+    // Bundled with a field an assistant may write.
+    await assertFails(
+      updateDoc(team(ASSISTANT), {
+        name: "Hawks 2",
+        members: arrayUnion(OUTSIDER),
+      }),
+    );
+    // And the stranger didn't get in.
+    await assertFails(getDoc(team(OUTSIDER)));
+  });
+
+  it("lets a head coach add a member, and everyone re-send the list unchanged", async () => {
+    await assertSucceeds(
+      updateDoc(team(COHEAD), { members: arrayUnion("new-coach-1") }),
+    );
+    await assertSucceeds(
+      updateDoc(team(OWNER), { members: arrayUnion("new-coach-2") }),
+    );
+    // The auto-claim / merge shapes carry `members` as it already is.
+    await assertSucceeds(
+      setDoc(
+        team(ASSISTANT),
+        {
+          name: "Hawks",
+          members: [OWNER, ASSISTANT, COHEAD, "new-coach-1", "new-coach-2"],
+        },
+        { merge: true },
+      ),
+    );
+  });
+
+  it("the join code still adds exactly the joiner (the one way in for a non-head)", async () => {
+    await assertSucceeds(
+      updateDoc(team(JOINER), {
+        members: arrayUnion(JOINER),
+        [`coachRoles.${JOINER}`]: "assistant",
+        lastJoin: { uid: JOINER, code: "ABC234" },
+      }),
+    );
+  });
+
+  it("DENIES an assistant rotating, setting or clearing the join code", async () => {
+    await assertFails(updateDoc(team(ASSISTANT), { joinCode: "ZZZ999" }));
+    await assertFails(updateDoc(team(ASSISTANT), { joinCode: null }));
+    await assertFails(updateDoc(team(ASSISTANT), { joinCode: deleteField() }));
+    await assertFails(
+      updateDoc(team(ASSISTANT), { name: "Hawks 2", joinCode: "ZZZ999" }),
+    );
+  });
+
+  it("lets a head coach rotate the join code and publish its invite", async () => {
+    for (const [uid, code] of [
+      [COHEAD, "DEF567"],
+      [OWNER, "GHJ789"],
+    ] as const) {
+      await assertSucceeds(updateDoc(team(uid), { joinCode: code }));
+      await assertSucceeds(
+        setDoc(doc(dbFor(uid), ...invitePath(code)), {
+          teamId: "team-1",
+          teamName: "Hawks",
+          updatedAt: 2,
+        }),
+      );
+    }
+  });
+
+  it("DENIES an assistant opening/closing tryouts or changing the form link", async () => {
+    await assertFails(updateDoc(team(ASSISTANT), { tryoutsOpen: false }));
+    await assertFails(
+      updateDoc(team(ASSISTANT), { tryoutShareId: "attacker-slug" }),
+    );
+    await assertFails(updateDoc(team(ASSISTANT), { tryoutShareId: null }));
+    // The exact generateTryoutShareId / setTryoutsOpen / completeTryouts
+    // payloads, from an assistant.
+    await assertFails(
+      updateDoc(team(ASSISTANT), {
+        tryoutShareId: "abcdefghijkl",
+        tryoutsOpen: true,
+        tryoutsPhase: "open",
+      }),
+    );
+    await assertFails(
+      updateDoc(team(ASSISTANT), {
+        tryoutsOpen: false,
+        tryoutsPhase: "intake_closed",
+      }),
+    );
+  });
+
+  it("lets a head coach run every tryout control", async () => {
+    await assertSucceeds(
+      updateDoc(team(COHEAD), {
+        tryoutsOpen: false,
+        tryoutsPhase: "intake_closed",
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(team(OWNER), {
+        tryoutShareId: "abcdefghijkl",
+        tryoutsOpen: true,
+        tryoutsPhase: "open",
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(team(COHEAD), {
+        tryoutsOpen: false,
+        tryoutsPhase: "completed",
+      }),
+    );
+  });
+
+  it("never blocks an assistant's other saves — including ones that re-send these fields unchanged", async () => {
+    await assertSucceeds(
+      updateDoc(team(ASSISTANT), { practices: [{ id: "pr1" }] }),
+    );
+    await assertSucceeds(
+      setDoc(
+        team(ASSISTANT),
+        {
+          lineupTemplates: [],
+          joinCode: "ABC234",
+          tryoutsOpen: true,
+          tryoutShareId: "share-1",
+        },
+        { merge: true },
+      ),
+    );
+  });
+
+  it("the sole member of a legacy unclaimed team can still claim it, then is head", async () => {
+    const legacy = doc(dbFor(SOLO), ...teamPath("team-legacy"));
+    await assertSucceeds(
+      setDoc(legacy, { ownerId: SOLO, members: [SOLO] }, { merge: true }),
+    );
+    await assertSucceeds(updateDoc(legacy, { joinCode: "KLM234" }));
+    await assertSucceeds(
+      updateDoc(legacy, {
+        tryoutShareId: "abcdefghijkl",
+        tryoutsOpen: true,
+        tryoutsPhase: "open",
+      }),
+    );
+  });
+});
+
+describe("the live parent-form link is a head coach's to delete", () => {
+  const seedLink = (slug = "share-1") =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ...portalLinkPath(slug)), {
+        teamId: "team-1",
+      });
+    });
+
+  it("DENIES an assistant deleting the team's CURRENT link (every form would go dark)", async () => {
+    await seedLink();
+    await assertFails(
+      deleteDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("share-1"))),
+    );
+  });
+
+  it("lets a head coach delete it — before or after the team doc moves to the new link", async () => {
+    await seedLink();
+    await assertSucceeds(
+      deleteDoc(doc(dbFor(COHEAD), ...portalLinkPath("share-1"))),
+    );
+    await seedLink();
+    await assertSucceeds(
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
+        tryoutShareId: "abcdefghijkl",
+        tryoutsOpen: true,
+        tryoutsPhase: "open",
+      }),
+    );
+    await assertSucceeds(
+      deleteDoc(doc(dbFor(OWNER), ...portalLinkPath("share-1"))),
+    );
+  });
+
+  it("lets any coach on the team clean up a rotated-out link, and still create the current one", async () => {
+    await seedLink("old-share");
+    await assertSucceeds(
+      deleteDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("old-share"))),
+    );
+    await assertSucceeds(
+      setDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("share-1")), {
+        teamId: "team-1",
+        createdAt: 1,
+      }),
+    );
+  });
+
+  it("still denies everyone off the team", async () => {
+    await seedLink();
+    await seedLink("old-share");
+    for (const slug of ["share-1", "old-share"]) {
+      await assertFails(
+        deleteDoc(doc(dbFor(OUTSIDER), ...portalLinkPath(slug))),
+      );
+      await assertFails(
+        deleteDoc(doc(anonFor("parent-uid"), ...portalLinkPath(slug))),
+      );
+    }
+  });
+});
+
+describe("availability form: every date is a date", () => {
+  const submit = (data: Record<string, unknown>, id = AUTO_ID_2) =>
+    setDoc(doc(anonFor("parent-uid"), ...availabilitySubPath("team-1", id)), {
+      ...portalAvailability,
+      id,
+      ...data,
+    });
+  const isoDays = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10),
+    );
+
+  it("DENIES a map in dates (it crashed the coach's Availability tab)", async () => {
+    await assertFails(submit({ dates: [{ x: 1 }], blocks: [] }));
+    await assertFails(submit({ dates: ["2026-08-01", { x: 1 }], blocks: [] }));
+    // (A list directly inside a list can't be sent at all — Firestore has no
+    // nested arrays — so a map is the only container an element can be.)
+  });
+
+  it("DENIES an oversized element (one 900 KB string used to be accepted)", async () => {
+    await assertFails(submit({ dates: ["x".repeat(900000)], blocks: [] }));
+    await assertFails(
+      submit({ dates: ["2026-08-01" + "x".repeat(900000)], blocks: [] }),
+    );
+    // Many real dates smuggled into ONE element: passes a pattern-only check.
+    await assertFails(submit({ dates: [isoDays(300).join(",")], blocks: [] }));
+    await assertFails(
+      submit({ dates: ["2026-08-01,2026-08-02", ""], blocks: [] }),
+    );
+  });
+
+  it("DENIES anything that isn't a bare yyyy-mm-dd string", async () => {
+    for (const bad of [
+      "2026-8-1",
+      "08/01/2026",
+      "2026-08-01T00:00:00.000Z",
+      " 2026-08-01",
+      "2026-08-01\n",
+      "",
+      20260801,
+      true,
+      null,
+    ]) {
+      await assertFails(submit({ dates: [bad], blocks: [] }));
+      await assertFails(submit({ dates: ["2026-08-01", bad], blocks: [] }));
+    }
+    await assertFails(submit({ dates: "2026-08-01", blocks: [] }));
+    await assertFails(submit({ dates: { 0: "2026-08-01" }, blocks: [] }));
+  });
+
+  it("DENIES more blocks than dates, or blocks with no dates at all", async () => {
+    await assertFails(
+      submit({
+        dates: ["2026-08-01"],
+        blocks: [{ date: "2026-08-01" }, { date: "2026-08-02" }],
+      }),
+    );
+    const { dates: _dates, ...noDates } = portalAvailability;
+    await assertFails(
+      setDoc(
+        doc(anonFor("parent-uid"), ...availabilitySubPath("team-1", AUTO_ID_2)),
+        noDates,
+      ),
+    );
+    await assertFails(submit({ dates: [], blocks: [{ date: "2026-08-01" }] }));
+  });
+
+  it("accepts everything the form can send, up to its 366-day ceiling", async () => {
+    // One day, no details — the smallest submission.
+    await assertSucceeds(
+      submit({ dates: ["2026-08-01"], blocks: [{ date: "2026-08-01" }] }),
+    );
+    // The largest: 366 days, every one with a time window and a full reason.
+    const days = isoDays(366);
+    await assertSucceeds(
+      submit(
+        {
+          dates: days,
+          blocks: days.map((date) => ({
+            date,
+            startTime: "09:00",
+            endTime: "17:30",
+            reason: "r".repeat(140),
+          })),
+        },
+        AUTO_ID,
+      ),
+    );
+  });
+
+  it("still accepts the lists being absent or empty, and 400 dates but not 401", async () => {
+    const { dates: _d, blocks: _b, ...bare } = portalAvailability;
+    await assertSucceeds(
+      setDoc(
+        doc(anonFor("parent-uid"), ...availabilitySubPath("team-1", AUTO_ID_2)),
+        bare,
+      ),
+    );
+    await assertSucceeds(submit({ dates: [], blocks: [] }, AUTO_ID));
+    await assertSucceeds(
+      submit({ dates: isoDays(400), blocks: [] }, "cCdDeEfFgGhHiIjJkKlL"),
+    );
+    await assertFails(
+      submit({ dates: isoDays(401), blocks: [] }, "dDeEfFgGhHiIjJkKlLmM"),
+    );
+  });
+
+  it("leaves a coach's own writes alone (the backfill copies legacy entries verbatim)", async () => {
+    await assertSucceeds(
+      setDoc(
+        doc(dbFor(ASSISTANT), ...availabilitySubPath("team-1", "av-legacy")),
+        {
+          id: "av-legacy",
+          firstName: "Old",
+          dates: ["8/1/2026"],
+          appliedToPlayerId: "p1",
+        },
+      ),
+    );
+  });
+
+  it("the other public forms take no list or map a parent could stuff", async () => {
+    const lead = (data: Record<string, unknown>) =>
+      setDoc(
+        doc(anonFor("parent-uid"), ...interestSignupPath("team-1", AUTO_ID)),
+        {
+          id: AUTO_ID,
+          firstName: "Kid",
+          lastName: "Name",
+          primaryPosition: "SS",
+          secondaryPosition: "2B",
+          ...data,
+        },
+      );
+    await assertFails(lead({ comfortablePositions: [{ x: 1 }] }));
+    await assertFails(lead({ comfortablePositions: ["x".repeat(900000)] }));
+    await assertFails(lead({ comfortablePositions: ["SS", { p: "2B" }] }));
+    await assertFails(lead({ notes: ["a", "b"] }));
+    await assertFails(lead({ firstName: { first: "Kid" } }));
+    await assertSucceeds(lead({ comfortablePositions: ["SS", "2B"] }));
+    await assertFails(
+      setDoc(
+        doc(anonFor("parent-uid"), ...playerInfoSubPath("team-1", AUTO_ID)),
+        { ...portalPlayerInfo, notes: ["a".repeat(900000)] },
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(anonFor("parent-uid"), ...playerInfoSubPath("team-1", AUTO_ID)),
+        { ...portalPlayerInfo, shirtSize: { size: "YL" } },
+      ),
+    );
+  });
+});
+
+describe("published schedule days are bare dates (portalSchedules)", () => {
+  const publish = (data: Record<string, unknown>) =>
+    setDoc(doc(dbFor(ASSISTANT), ...portalSchedulePath("share-1")), {
+      teamId: "team-1",
+      gameDays: [],
+      practiceDays: [],
+      updatedAt: 1,
+      ...data,
+    });
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ...portalLinkPath("share-1")), {
+        teamId: "team-1",
+      });
+    });
+  });
+
+  it("accepts what buildPortalSchedule publishes, empty lists included", async () => {
+    await assertSucceeds(publish({}));
+    await assertSucceeds(
+      publish({
+        gameDays: ["2026-05-16", "2026-05-17"],
+        practiceDays: ["2026-05-12"],
+      }),
+    );
+    const full = Array.from({ length: 150 }, (_, i) =>
+      new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10),
+    );
+    await assertSucceeds(publish({ gameDays: full, practiceDays: full }));
+  });
+
+  it("DENIES anything else in the lists a parent's browser will read", async () => {
+    await assertFails(publish({ gameDays: [{ opponent: "Sharks" }] }));
+    await assertFails(publish({ practiceDays: ["x".repeat(900000)] }));
+    await assertFails(publish({ gameDays: ["2026-05-16 vs Sharks, 6pm"] }));
+    await assertFails(publish({ practiceDays: ["2026-05-12,2026-05-13"] }));
+    await assertFails(publish({ gameDays: [20260516] }));
+  });
+});
+
+describe("the form link a submission came through (viaSlug)", () => {
+  // No portal build sends viaSlug yet (phase 1 of section 12 in
+  // docs/firebase-rules-rollout.md) — every existing public-create test above
+  // is the "absent" case. These pin what happens once one does.
+  const lanes = [
+    ["tryout signup", tryoutSignupPath, { firstName: "Kid", status: "tryout" }],
+    ["interest lead", interestSignupPath, { firstName: "Kid" }],
+    ["player-info", playerInfoSubPath, { firstName: "Kid", shirtSize: "YL" }],
+    ["availability", availabilitySubPath, { firstName: "Kid", dates: [] }],
+  ] as const;
+
+  for (const [name, path, body] of lanes) {
+    it(`${name}: accepts the team's current link, denies any other`, async () => {
+      const create = (id: string, viaSlug: unknown) =>
+        setDoc(doc(anonFor("parent-uid"), ...path("team-1", id)), {
+          ...body,
+          id,
+          viaSlug,
+        });
+      await assertSucceeds(create(AUTO_ID, "share-1"));
+      await assertFails(create(AUTO_ID_2, "some-other-slug"));
+      await assertFails(create(AUTO_ID_2, ""));
+      await assertFails(create(AUTO_ID_2, null));
+      await assertFails(create(AUTO_ID_2, ["share-1"]));
+      await assertFails(create(AUTO_ID_2, "share-1" + "x".repeat(900000)));
+      // The head rotates the link: the old one stops being accepted.
+      await assertSucceeds(
+        updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
+          tryoutShareId: "abcdefghijkl",
+        }),
+      );
+      await assertFails(create(AUTO_ID_2, "share-1"));
+      await assertSucceeds(create(AUTO_ID_2, "abcdefghijkl"));
+    });
+  }
+
+  it("can't be satisfied by a team that has no link at all", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ...teamPath("team-nolink")), {
+        name: "No Link",
+        ownerId: OWNER,
+        members: [OWNER],
+        tryoutsOpen: true,
+      });
+    });
+    const create = (viaSlug: unknown) =>
+      setDoc(
+        doc(anonFor("parent-uid"), ...tryoutSignupPath("team-nolink", AUTO_ID)),
+        { id: AUTO_ID, firstName: "Kid", viaSlug },
+      );
+    await assertFails(create(null));
+    await assertFails(create(""));
+    await assertFails(create("anything"));
+  });
+});
+
+describe("user settings docs: coach accounts, one doc", () => {
+  it("DENIES a parent's anonymous session writing under its own uid", async () => {
+    const anon = anonFor("parent-uid");
+    await assertFails(
+      setDoc(doc(anon, ...settingsPath("parent-uid")), {
+        teams: [],
+        activeTeamId: null,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(anon, ...settingsPath("parent-uid", "junk-1")), {
+        blob: "x".repeat(900000),
+      }),
+    );
+  });
+
+  it("DENIES a coach account writing any doc but 'teams'", async () => {
+    for (const docId of ["junk", "teams2", "prefs", "Teams"]) {
+      await assertFails(
+        setDoc(doc(dbFor(OWNER), ...settingsPath(OWNER, docId)), { a: 1 }),
+      );
+    }
+  });
+
+  it("still lets a coach create, merge into, read and delete their own 'teams' doc", async () => {
+    const ref = doc(dbFor(JOINER), ...settingsPath(JOINER));
+    await assertSucceeds(
+      setDoc(ref, {
+        teams: [{ id: "team-1", name: "Hawks" }],
+        activeTeamId: "team-1",
+      }),
+    );
+    // switchTeam / the name-sync effect: a merge of one key.
+    await assertSucceeds(
+      setDoc(ref, { activeTeamId: "team-2" }, { merge: true }),
+    );
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(deleteDoc(ref));
+    // An anonymous session may still READ its own (empty) doc — the app's
+    // listener attaches before it knows the session is a parent's.
+    await assertSucceeds(
+      getDoc(doc(anonFor("parent-uid"), ...settingsPath("parent-uid"))),
+    );
+  });
+});
+
+describe("calendar feed: the owner's delete batch with no feed published", () => {
+  it("passes when the batch deletes a feed doc that was never written", async () => {
+    // deleteTeamCmd adds the feed delete whenever the team has a token; with
+    // nothing published yet that delete targets a missing doc, and it used
+    // to sink the whole commit ("Delete failed").
+    const TOKEN = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
+        calendarFeedToken: TOKEN,
+      });
+    });
+    const db = dbFor(OWNER);
+    const gone = writeBatch(db);
+    gone.delete(doc(db, ...calendarFeedPath(`team-1.${TOKEN}`)));
+    gone.delete(doc(db, ...teamPath("team-1")));
+    await assertSucceeds(gone.commit());
+  });
+});

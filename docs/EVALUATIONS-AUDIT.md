@@ -302,11 +302,11 @@ is genuinely missing.
 - **New categories never appear on the mph/data-driven paths.** A custom
   category is never `dataDriven`, so nothing tries to derive it from stats.
 
-**Observed while wiring this (pre-existing, not fixed here):**
-`sanitizeGrades` clamps EVERY catalog id into 1–5, including the `mph`
-measurement `pitchVelo` — so "Copy From Last Round" turns a 44 mph reading into
-`5`. It predates this work and is out of scope for a categories PR, but it is a
-real data-loss bug on a real field and wants its own small fix.
+**Observed while wiring this (pre-existing, since fixed):**
+`sanitizeGrades` used to clamp EVERY catalog id into 1–5, including the `mph`
+measurement `pitchVelo` — so "Copy From Last Round" turned a 44 mph reading into
+`5`. Measurement categories are now exempt from the grade clamp
+(`src/utils/evalScoring.ts`).
 
 ### Considered, recommend not planning
 
@@ -346,8 +346,8 @@ Recommended order (each an independent PR); all five have since shipped:
    shipped and what was deliberately cut.
 
 Opportunistic (bundle when touching the code): single-pass tryout blend (3.3) —
-**done**, rounds once at the final blend. Still open: the `sanitizeGrades`
-mph-clamp bug noted at the end of §4.1, and editable per-category weights.
+**done**, rounds once at the final blend. The `sanitizeGrades` mph-clamp bug
+noted at the end of §4.1 is **done**. Still open: editable per-category weights.
 
 Everything in "not planning" stays out of scope until a coach reopens it.
 

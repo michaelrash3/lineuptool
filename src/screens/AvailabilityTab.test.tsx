@@ -116,6 +116,101 @@ describe("AvailabilityTab", () => {
   });
 });
 
+describe("AvailabilityTab — time windows and reasons", () => {
+  it("shows the window and reason the parent entered on each submitted date", () => {
+    setup({
+      availabilitySubmissions: [
+        submission({
+          blocks: [
+            {
+              date: "2026-07-04",
+              startTime: "08:00",
+              endTime: "10:00",
+              reason: "Dentist",
+            },
+            { date: "2026-07-11", reason: "Vacation" },
+          ],
+        }),
+      ],
+    });
+    const timed = screen.getByRole("button", { name: /Jul 4/ });
+    expect(timed).toHaveTextContent("8:00 AM–10:00 AM");
+    expect(timed).toHaveTextContent("Dentist");
+    const allDay = screen.getByRole("button", { name: /Jul 11/ });
+    expect(allDay).toHaveTextContent("Vacation");
+    expect(allDay).not.toHaveTextContent(/AM|PM/);
+    // The match queue's one-line summary carries the window too.
+    expect(
+      screen.getByText(/Jul 4 \(8:00 AM–10:00 AM\), Jul 11/),
+    ).toBeInTheDocument();
+  });
+
+  it("says when and why each player is out on the selected day", async () => {
+    const user = userEvent.setup();
+    setup({
+      players: [
+        {
+          id: "p1",
+          name: "Ava Rivera",
+          availabilityBlocks: [
+            {
+              date: "2026-07-04",
+              startTime: "08:00",
+              endTime: "10:00",
+              reason: "Dentist",
+            },
+          ],
+        },
+        { id: "p2", name: "Ben Stone", absences: ["2026-07-04"] },
+      ],
+      availabilitySubmissions: [
+        submission({ appliedToPlayerId: "p1", dates: ["2026-07-04"] }),
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: /Jul 4/ }));
+    expect(screen.getByText("8:00 AM–10:00 AM · Dentist")).toBeInTheDocument();
+    expect(screen.getByText("All day")).toBeInTheDocument();
+  });
+});
+
+describe("AvailabilityTab — hostile submissions", () => {
+  it("renders (and stays usable) when a submission's fields are the wrong type", () => {
+    // What an anonymous client can write past the form: objects where dates,
+    // blocks and names should be. Rendered raw, any one of these throws
+    // "Objects are not valid as a React child" and blanks the tab.
+    setup({
+      players: [{ id: "p1", name: "Ava Rivera" }],
+      availabilitySubmissions: [
+        submission({
+          id: "bad1",
+          firstName: { $evil: true },
+          lastName: ["x"],
+          parentName: { a: 1 },
+          email: 7,
+          dob: { y: 2017 },
+          submittedAt: { seconds: 1 },
+          dates: [{ date: "2026-07-04" }, 42, "2026-07-05", null],
+          blocks: [
+            { date: { a: 1 }, reason: { b: 2 } },
+            "nope",
+            { date: "2026-07-05", startTime: { h: 8 }, reason: ["r"] },
+          ],
+        }),
+        submission({ id: "bad2", dates: "2026-07-04", blocks: { a: 1 } }),
+        null,
+        "a string",
+        submission({ id: "good" }),
+      ],
+    });
+    // The well-formed one is there, the malformed ones are reduced to what
+    // could be read from them, and nothing threw.
+    expect(screen.getAllByText("Submitted forms").length).toBe(1);
+    expect(screen.getAllByRole("button", { name: /^Jul 5$/ }).length).toBe(1);
+    expect(screen.getAllByText(/No unavailable dates selected/).length).toBe(1);
+    expect(screen.getAllByRole("button", { name: /^Jul 11$/ }).length).toBe(1);
+  });
+});
+
 describe("AvailabilityTab — showing game and practice days on the form", () => {
   const toggle = () =>
     screen.queryByRole("checkbox", {

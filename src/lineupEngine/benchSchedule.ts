@@ -13,7 +13,13 @@ import {
   INFIELD_NON_1B,
   POS_DIFFICULTY,
 } from "./eligibility";
-import { checkPitchEligibility, DEFAULT_PITCH_RULE_SET } from "./pitchRules";
+import {
+  checkPitchEligibility,
+  armFreshnessFor,
+  compareArmFreshness,
+  DEFAULT_PITCH_RULE_SET,
+} from "./pitchRules";
+import type { PitchRuleSet } from "./pitchRules";
 import { dualRoleBlocked } from "./evaluation";
 import {
   SCARCITY_RESERVE_WEIGHT,
@@ -28,6 +34,7 @@ import type {
   PickBestOpts,
   CatcherBlock,
   BenchScheduleOpts,
+  BenchScheduleDiag,
   ReplayedInning,
   TryBuildCtx,
 } from "./types";
@@ -181,9 +188,36 @@ export const SCORE_WEIGHTS = {
 } as const;
 
 // Catcher inning cap under the "auto" policy, mirrored from
-// resolveCatcherPolicy for the paths that run before/without a finite resolved
-// cap: 10-fielder games run back-to-back pairs, everything else caps at 3.
+// resolveCatcherPolicy for callers that pass NO resolved cap at all
+// (`catcherCap` undefined): 10-fielder games run back-to-back pairs,
+// everything else caps at 3. It is NOT a stand-in for an infinite cap — that
+// is the coach's explicit "no limit" and must stay unlimited.
 export const AUTO_CATCHER_CAP = { TEN_FIELDER: 2, DEFAULT: 3 } as const;
+
+// The pitch-count gate (daily max + rest owed) on a candidate for P. It
+// follows the FORMAT, not the league: a kid-pitch mound is a real arm-care
+// decision whether the game is Rec (NKB) or Tournament (USSSA) — gating on
+// NKB alone let a USSSA mid-game rebuild hand the ball to an arm that threw
+// yesterday. NKB keeps its historical gate even when the format string is
+// missing (teams saved before the setting existed). The game's own logged
+// outing is excluded: the question is what the arm carries INTO this game.
+type PitchGate = {
+  isKidPitch?: boolean;
+  leagueRuleSet?: string;
+  targetDateStr?: string;
+  teamAge?: string;
+  pitchRules: PitchRuleSet;
+  currentGameId?: string | null;
+};
+const pitchCountBlocks = (p: Player, g: PitchGate): boolean =>
+  (!!g.isKidPitch || g.leagueRuleSet === "NKB") &&
+  !checkPitchEligibility(
+    p,
+    g.targetDateStr ?? "",
+    g.teamAge ?? "",
+    g.pitchRules,
+    g.currentGameId ? { excludeGameId: g.currentGameId } : undefined,
+  );
 
 // Age gate for the premium ("spine") position set. 8U and below is machine or
 // coach pitch — no real pitcher, and catcher matters less with no strikes or
@@ -290,7 +324,20 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
     overrideInning = 0,
     fixedPitcherId = null,
     replayed = [],
+    diag,
   } = opts;
+  // Record why the schedule is infeasible before a `null` return, so the
+  // caller's error can name the blocker (see BenchScheduleDiag).
+  const giveUp = (
+    reason: NonNullable<typeof diag>["reason"],
+    inning: number,
+  ): null => {
+    if (diag) {
+      diag.reason = reason;
+      diag.inning = inning + 1;
+    }
+    return null;
+  };
 
   // MID-GAME REBUILD HISTORY. Innings 0..R-1 already happened (`replayed`); the
   // schedule plans only innings R.. and treats the history as fact. The whole-
@@ -875,7 +922,7 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
       if (!candidate) {
         // Infeasible: not enough catcher-eligible kids (under the cap) to
         // cover this block. Caller restarts the attempt / surfaces an error.
-        return null;
+        return giveUp("catcher-supply", block[0]);
       }
 
       const id = candidate.p.id;
@@ -996,6 +1043,31 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
     const remainingSlots = slotsThisInning - alreadyBenched.size;
     if (remainingSlots <= 0) continue;
 
+    // BACK-TO-BACK RELIEF (oversized rosters). "No kid sits two innings in a
+    // row" is a hard rule only while it is possible: the kids free to sit this
+    // inning without repeating are the ones who were on the field last inning
+    // (minus this inning's catcher, the pinned pitcher, and pinned must-plays).
+    // Once more than that must sit — a roster over twice the defense, e.g. 20
+    // kids for 9 spots — some kid HAS to repeat, and enforcing the rule made
+    // every attempt infeasible. In exactly that case, kids who sat last inning
+    // become a last-resort tier (shortest current streak first). Ordinary
+    // rosters never hit the condition, so the rule stays hard for them.
+    const satPrev = (id: string) => inn > 0 && schedule.get(id).has(inn - 1);
+    let freeToSit = 0;
+    for (const p of profiled) {
+      if (alreadyBenched.has(p.id) || offFieldByInning[inn].has(p.id)) continue;
+      if (inn === overrideInning && firstInningMustPlay.has(p.id)) continue;
+      if (p.id === fixedPitcherId || satPrev(p.id)) continue;
+      freeToSit++;
+    }
+    const repeatUnavoidable = freeToSit < remainingSlots;
+    // Consecutive innings a kid has sat coming into this one.
+    const sitStreak = (id: string) => {
+      let n = 0;
+      for (let i = inn - 1; i >= 0 && schedule.get(id).has(i); i--) n++;
+      return n;
+    };
+
     // Build eligible list for this inning:
     //  has remaining debt
     //  not already benched this inning
@@ -1008,7 +1080,7 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
       // 1st Inning Override safety: Do not bench a kid if the user explicitly forced them into a position in the override inning
       if (inn === overrideInning && firstInningMustPlay.has(p.id)) continue;
       // Hard rule: no kid sits two innings in a row.
-      if (inn > 0 && schedule.get(p.id).has(inn - 1)) continue;
+      if (satPrev(p.id)) continue;
       // Never bench the last available player for any position.
       if (wouldStrand(p.id, inn)) continue;
 
@@ -1033,6 +1105,7 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
         firstHx: firstInningBenchHx.get(p.id) || 0,
         defScore: p.profile.defensiveScore,
         rand: rand(),
+        streak: 0,
       });
     }
 
@@ -1074,11 +1147,40 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
           firstHx: firstInningBenchHx.get(p.id) || 0,
           defScore: p.profile.defensiveScore,
           rand: rand(),
+          streak: 0,
         });
         remaining.set(p.id, 1); // they now have 1 to use
       }
+      if (eligible.length < remainingSlots && repeatUnavoidable) {
+        // Last resort (see BACK-TO-BACK RELIEF above): kids who sat last
+        // inning. Every other guard still applies. The sort below keeps them
+        // behind everyone who can sit without repeating.
+        for (const p of profiled) {
+          if (!satPrev(p.id) || alreadyBenched.has(p.id)) continue;
+          if (p.id === fixedPitcherId) continue;
+          if (offFieldByInning[inn].has(p.id)) continue;
+          if (inn === overrideInning && firstInningMustPlay.has(p.id)) continue;
+          if (wouldStrand(p.id, inn)) continue;
+          const hist = priorExtraSits.get(p.id);
+          const totalPrior = (hist?.benchInn || 0) + (hist?.defInn || 0);
+          eligible.push({
+            p,
+            debt: remaining.get(p.id) || 0,
+            priorRatio:
+              totalPrior > 0
+                ? (hist?.benchInn || 0) / totalPrior
+                : BENCH_WEIGHTS.NEUTRAL_PRIOR_RATIO,
+            defInn: hist?.defInn || 0,
+            priorExtra: hist?.extraSits || 0,
+            firstHx: firstInningBenchHx.get(p.id) || 0,
+            defScore: p.profile.defensiveScore,
+            rand: rand(),
+            streak: sitStreak(p.id),
+          });
+        }
+      }
       if (eligible.length < remainingSlots) {
-        return null; // infeasible
+        return giveUp("bench-rotation", inn); // infeasible
       }
     }
 
@@ -1094,6 +1196,9 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
     //   6. Lower defensive score (better defenders stay on field when fair)
     //   7. Random tiebreaker
     eligible.sort((a, b) => {
+      // Back-to-back sitters (streak > 0, oversized rosters only) go last,
+      // shortest streak first, so nobody rides the bench longer than needed.
+      if (a.streak !== b.streak) return a.streak - b.streak;
       if (a.debt !== b.debt) return b.debt - a.debt;
       // Use raw priorRatio (not rounded) so subtle differences differentiate
       // kids who'd otherwise tie. Lower ratio = more played = sit earlier.
@@ -1128,6 +1233,10 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
       // this one the last available player for a position.
       if (wouldStrand(e.p.id, inn)) continue;
       if (
+        // Not on an oversized roster's forced-repeat inning: skipping a
+        // top-half kid there hands his sit to someone who sat last inning,
+        // which parked the same half of the team on the bench all game.
+        !repeatUnavoidable &&
         topHalfIds.has(e.p.id) &&
         topHalfCount >= BENCH_WEIGHTS.TOP_HALF_BENCH_CAP
       ) {
@@ -1150,7 +1259,9 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
         // because the alternative is notably more under played.
       }
       schedule.get(e.p.id).add(inn);
-      remaining.set(e.p.id, (remaining.get(e.p.id) || 0) - 1);
+      // Floored at 0: a back-to-back sitter may owe nothing, and a negative
+      // debt would hide them from the overflow tier in later innings.
+      remaining.set(e.p.id, Math.max(0, (remaining.get(e.p.id) || 0) - 1));
       if (topHalfIds.has(e.p.id)) topHalfCount++;
       benchedThisInning++;
     }
@@ -1163,11 +1274,12 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
         if (schedule.get(e.p.id).has(inn)) continue;
         if (wouldStrand(e.p.id, inn)) continue;
         schedule.get(e.p.id).add(inn);
-        remaining.set(e.p.id, (remaining.get(e.p.id) || 0) - 1);
+        remaining.set(e.p.id, Math.max(0, (remaining.get(e.p.id) || 0) - 1));
         benchedThisInning++;
       }
     }
-    if (benchedThisInning < remainingSlots) return null;
+    if (benchedThisInning < remainingSlots)
+      return giveUp("bench-rotation", inn);
 
     // JOINT-coverage repair: the cheap per-position guard can still leave an
     // inning where a few kids are jointly the only options for several spots
@@ -1190,7 +1302,8 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
           if (o.id === fixedPitcherId) continue; // pinned pitcher stays on
           if (offFieldByInning[inn].has(o.id)) continue;
           if (inn === overrideInning && firstInningMustPlay.has(o.id)) continue;
-          if (inn > 0 && schedule.get(o.id).has(inn - 1)) continue; // no back-to-back
+          // No back-to-back — unless this inning can't avoid one anyway.
+          if (!repeatUnavoidable && satPrev(o.id)) continue;
           const trial = new Set(benchedThisInn);
           trial.delete(b);
           trial.add(o.id);
@@ -1206,7 +1319,7 @@ export function precomputeBenchSchedule(opts: BenchScheduleOpts): {
         }
         if (repaired) break;
       }
-      if (!repaired) return null; // genuinely uncoverable inning
+      if (!repaired) return giveUp("coverage", inn); // genuinely uncoverable inning
     }
   }
 
@@ -1258,12 +1371,25 @@ export function tryBuildLineup(ctx: TryBuildCtx):
     isKidPitch,
     pitchRules = DEFAULT_PITCH_RULE_SET,
     sameDayRoles = { pitched: new Set(), caught: new Set() },
+    currentGameId = null,
     catcherPolicy,
     fixedPitcherId = null,
     rand,
     fromInning = 0,
     currentLineup = null,
   } = ctx;
+  const pitchGate: PitchGate = {
+    isKidPitch,
+    leagueRuleSet,
+    targetDateStr,
+    teamAge,
+    pitchRules,
+    currentGameId,
+  };
+  // The roster THIS build may seat. Played innings of a mid-game rebuild still
+  // name kids who have since been removed — anything read back out of a
+  // previous inning must be resolved through here first.
+  const profiledById = new Map(profiled.map((p) => [p.id, p]));
 
   // First RE-SOLVED inning on a mid-game rebuild (innings 0..mgFromInning-1 are
   // replayed verbatim from currentLineup below). 0 for a normal from-scratch
@@ -1379,6 +1505,7 @@ export function tryBuildLineup(ctx: TryBuildCtx):
   }
 
   // Pre compute bench schedule (math optimal distribution)
+  const benchDiag: BenchScheduleDiag = {};
   const sched = precomputeBenchSchedule({
     profiled,
     totalInnings,
@@ -1397,9 +1524,17 @@ export function tryBuildLineup(ctx: TryBuildCtx):
     overrideInning: mgFromInning, // ...at the inning the coach actually pinned
     fixedPitcherId, // Kid-Pitch game-long pitcher: never benched, never at C
     replayed, // mid-game rebuild: who already sat / caught
+    diag: benchDiag,
   });
   if (!sched)
-    return { ok: false, failure: { type: "bench-schedule-impossible" } };
+    return {
+      ok: false,
+      failure: {
+        type: "bench-schedule-impossible",
+        benchReason: benchDiag.reason,
+        benchInning: benchDiag.inning,
+      },
+    };
   const { schedule: benchSchedule, catcherByInning } = sched;
 
   const lineup: any[] = [];
@@ -1639,16 +1774,7 @@ export function tryBuildLineup(ctx: TryBuildCtx):
           if (pos === "P" && fixedPitcherId && p.id !== fixedPitcherId)
             continue;
           if (pos === "P" && defenseSize === "9") {
-            if (
-              leagueRuleSet === "NKB" &&
-              !checkPitchEligibility(
-                p,
-                targetDateStr,
-                teamAge ?? "",
-                pitchRules,
-              )
-            )
-              continue;
+            if (pitchCountBlocks(p, pitchGate)) continue;
             const pCount = st.positions["P"] || 0;
             const playedHereLast = inn > 0 && st.history[inn - 1] === pos;
             if (inn > 0 && pCount > 0 && !playedHereLast) continue;
@@ -1670,8 +1796,15 @@ export function tryBuildLineup(ctx: TryBuildCtx):
         // Collect (pos, player) pairs from last inning where the player is still
         // available and the position still needs filling.
         for (const pos of [...remainingPositions]) {
-          const prevPlayer = prevInning?.[pos] as any;
-          if (!prevPlayer) continue;
+          // Resolve through the current roster, never the stored record: a
+          // played inning of a mid-game rebuild holds slim {id,name,number}
+          // snapshots and may still name a kid who has since been REMOVED.
+          // Carrying that record forward re-seated the removed kid (and then
+          // crashed on his missing per-player state); the slim record also
+          // has no eligibility data, so the checks below read as "cleared".
+          const prevId = (prevInning?.[pos] as SlimPlayer | undefined)?.id;
+          const prevPlayer = prevId ? profiledById.get(prevId) : undefined;
+          if (!prevPlayer) continue; // empty slot, or no longer in the game
           if (benchedSet.has(prevPlayer.id)) continue; // they're sitting now
           if (used.has(prevPlayer.id)) continue; // already placed
           if (isPositionBlocked(prevPlayer, pos)) continue;
@@ -1679,16 +1812,12 @@ export function tryBuildLineup(ctx: TryBuildCtx):
           // carry them past the catcher inning cap — otherwise a position
           // lock chains the same kid behind the plate inning after inning
           // (in non-consecutive / auto modes C is still in remainingPositions
-          // when this runs). Mirror pickBestForPosition's cap, including its
-          // auto-mode default, so the slot falls through to a fair rotation.
+          // when this runs). The resolved cap is used as-is: "auto" already
+          // resolved to its finite default, and an infinite cap is the coach's
+          // "no limit" (it used to be mistaken for "unset" and capped at 2/3).
           if (pos === "C") {
             if (!isCatcherEligible(prevPlayer)) continue;
-            const cCap = Number.isFinite(catcherCap)
-              ? catcherCap
-              : defenseSize === "10"
-                ? AUTO_CATCHER_CAP.TEN_FIELDER
-                : AUTO_CATCHER_CAP.DEFAULT;
-            if ((state.get(prevPlayer.id)?.positions["C"] || 0) >= cCap)
+            if ((state.get(prevPlayer.id)?.positions["C"] || 0) >= catcherCap)
               continue;
           }
           // Pitcher carry over rule for 9 fielder games is handled in pickBest;
@@ -1725,16 +1854,7 @@ export function tryBuildLineup(ctx: TryBuildCtx):
           if (pos === "P" && fixedPitcherId && p.id !== fixedPitcherId)
             continue;
           if (pos === "P" && defenseSize === "9") {
-            if (
-              leagueRuleSet === "NKB" &&
-              !checkPitchEligibility(
-                p,
-                targetDateStr,
-                teamAge ?? "",
-                pitchRules,
-              )
-            )
-              continue;
+            if (pitchCountBlocks(p, pitchGate)) continue;
             const pCount = st.positions["P"] || 0;
             if (inn > 0 && pCount > 0 && !playedHereLast) continue;
           }
@@ -1793,6 +1913,7 @@ export function tryBuildLineup(ctx: TryBuildCtx):
           isKidPitch,
           pitchRules,
           sameDayRoles,
+          currentGameId,
           catcherCap,
           fixedPitcherId,
           rand,
@@ -2017,12 +2138,21 @@ export function pickBestForPosition(opts: PickBestOpts): ProfiledPlayer | null {
     isKidPitch,
     pitchRules = DEFAULT_PITCH_RULE_SET,
     sameDayRoles = { pitched: new Set(), caught: new Set() },
+    currentGameId = null,
     catcherCap,
     fixedPitcherId = null,
     rand,
     premiumPositions,
     positionFlexibility,
   } = opts;
+  const pitchGate: PitchGate = {
+    isKidPitch,
+    leagueRuleSet,
+    targetDateStr,
+    teamAge,
+    pitchRules,
+    currentGameId,
+  };
 
   // Premium positions are computed once in tryBuildLineup and passed in.
   // For Big Games, strong players are pulled toward these spots and weak
@@ -2047,9 +2177,11 @@ export function pickBestForPosition(opts: PickBestOpts): ProfiledPlayer | null {
 
   // D4 — P-slot short-circuit. When we have a pre-computed pitcher pool
   // (9U+ Kid Pitch, top N by gameType), pick exclusively from it. Prefer
-  // the candidate with the lowest `recentPitches` for fairness across
-  // the staff; ties break by pitcher score (already implicit in the pool
-  // ordering). Respect every other per-player gate: not used this
+  // the FRESHEST candidate for fairness across the staff (date-aware — see
+  // ArmFreshness; the raw recentPitches number said an arm that threw 30
+  // yesterday was fresher than one that threw 40 nine days ago); ties break
+  // by id (the pool is already top-N by score). Respect every other
+  // per-player gate: not used this
   // inning, not benched, not blocked from P by `comfortablePositions`,
   // and the existing "can't pitch non-adjacent innings" rule.
   if (
@@ -2061,7 +2193,7 @@ export function pickBestForPosition(opts: PickBestOpts): ProfiledPlayer | null {
     const poolCandidates: Array<{
       p: ProfiledPlayer;
       st: PlayerState;
-      recent: number;
+      fresh: ReturnType<typeof armFreshnessFor>;
     }> = [];
     for (const p of profiled) {
       if (!pitcherPoolIds.has(p.id)) continue;
@@ -2077,19 +2209,29 @@ export function pickBestForPosition(opts: PickBestOpts): ProfiledPlayer | null {
       const playedHereLast = inn > 0 && st.history[inn - 1] === "P";
       const pCount = st.positions["P"] || 0;
       // Mirror the existing rule: a kid can pitch consecutively but not
-      // resume after a gap. NKB further requires daily pitch eligibility,
-      // but that filter was already applied when building the pool.
+      // resume after a gap. Daily pitch eligibility was already applied
+      // when building the pool.
       if (inn > 0 && pCount > 0 && !playedHereLast) continue;
-      poolCandidates.push({ p, st, recent: p.pitching?.recentPitches || 0 });
+      poolCandidates.push({
+        p,
+        st,
+        fresh: armFreshnessFor(
+          p.pitching,
+          targetDateStr ?? "",
+          teamAge ?? "",
+          pitchRules,
+          currentGameId ? { excludeGameId: currentGameId } : undefined,
+        ),
+      });
     }
     if (poolCandidates.length > 0) {
-      // Sort: lowest recentPitches first (fairness). The pool is already
-      // top-N by score so ordering inside ties doesn't matter much, but
-      // we keep it deterministic via id.
-      poolCandidates.sort((a, b) => {
-        if (a.recent !== b.recent) return a.recent - b.recent;
-        return a.p.id < b.p.id ? -1 : 1;
-      });
+      // Sort: freshest arm first (fairness). The pool is already top-N by
+      // score so ordering inside ties doesn't matter much, but we keep it
+      // deterministic via id.
+      poolCandidates.sort(
+        (a, b) =>
+          compareArmFreshness(a.fresh, b.fresh) || (a.p.id < b.p.id ? -1 : 1),
+      );
       return poolCandidates[0].p;
     }
     // If the pool is empty (everyone rested out / blocked), fall through
@@ -2112,27 +2254,23 @@ export function pickBestForPosition(opts: PickBestOpts): ProfiledPlayer | null {
       continue;
 
     if (pos === "P" && defenseSize === "9") {
-      if (
-        leagueRuleSet === "NKB" &&
-        !checkPitchEligibility(
-          p,
-          targetDateStr ?? "",
-          teamAge ?? "",
-          pitchRules,
-        )
-      )
-        continue;
+      if (pitchCountBlocks(p, pitchGate)) continue;
       const pCount = st.positions["P"] || 0;
       if (inn > 0 && pCount > 0 && !playedHereLast) continue;
     }
 
     if (pos === "C") {
       if (!isCatcherEligible(p)) continue;
-      const cCap = Number.isFinite(catcherCap)
-        ? catcherCap!
-        : defenseSize === "10"
+      // The caller passes the RESOLVED cap: finite for "auto" and explicit
+      // settings, Infinity for "none" (no limit — never capped here). Only a
+      // caller that passes nothing gets the auto default; treating Infinity
+      // as "unset" silently turned "no limit" into a cap of 2/3, stricter
+      // than auto.
+      const cCap =
+        catcherCap ??
+        (defenseSize === "10"
           ? AUTO_CATCHER_CAP.TEN_FIELDER
-          : AUTO_CATCHER_CAP.DEFAULT;
+          : AUTO_CATCHER_CAP.DEFAULT);
       if ((st.positions["C"] || 0) >= cCap) continue;
     }
 

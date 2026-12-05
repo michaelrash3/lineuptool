@@ -2,11 +2,18 @@
 // Pitch-count rule sets (daily max + required rest by age / league), same-day
 // eligibility, pitching plans, and arm-care workload analysis. Pure.
 import type { Game, Player } from "../types";
+import { dateToIsoLocal } from "../utils/dates";
 
 // ---------- Pitch count eligibility ----------
 
 // Little League / Pitch Smart daily max by age — the default rule set. Also the
 // `limits` of the littleLeague preset below.
+//
+// "15U to 18U" is ONE team-age option covering two published tiers: 95 for
+// 15-16 (Pitch Smart; Little League caps 13-16 at 95) and 105 for 17-18 only.
+// The bucket can't tell a 15-year-old from an 18-year-old, so it takes the
+// lower number — a 17U/18U team that wants 105 sets a custom limit, rather
+// than every 15U team being silently allowed 10 pitches over.
 export const PITCH_LIMITS: Record<string, number> = {
   "6U": 50,
   "7U": 50,
@@ -15,7 +22,7 @@ export const PITCH_LIMITS: Record<string, number> = {
   "10U": 75,
   "11U to 12U": 85,
   "13U to 14U": 95,
-  "15U to 18U": 105,
+  "15U to 18U": 95,
 };
 
 // A league's pitch-count rules: daily max by age + the rest-days tiers (most
@@ -81,11 +88,38 @@ export function resolvePitchRuleSet(
   return (id ? PITCH_RULE_SETS[id] : undefined) || DEFAULT_PITCH_RULE_SET;
 }
 
+// The age span a limits key covers: "9U" -> [9, 9], "11U to 12U" -> [11, 12].
+const ageSpanOf = (key: string): [number, number] | null => {
+  const nums = (key.match(/\d+/g) || []).map((n) => parseInt(n, 10));
+  if (!nums.length) return null;
+  return [Math.min(...nums), Math.max(...nums)];
+};
+
 export function maxPitchesForAge(
   age: string,
   ruleSet: PitchRuleSet = DEFAULT_PITCH_RULE_SET,
 ): number {
-  return ruleSet.limits[age] ?? ruleSet.fallbackLimit;
+  const exact = ruleSet.limits[age];
+  if (exact !== undefined) return exact;
+  // Not one of the keyed option strings ("12U", "14U", an imported label):
+  // resolve by the NUMERIC age against the table's own spans instead of
+  // dropping straight to the fallback, which is the oldest tier's number and
+  // would hand a 12U arm 105. The leading number is used — for a range label
+  // that is the youngest age, i.e. the stricter limit. An age below every
+  // span takes the youngest tier; no number, an age past every span, or a
+  // rule set with no table (custom: one team-wide limit) keeps the fallback.
+  const lead = String(age || "").match(/\d+/);
+  if (!lead) return ruleSet.fallbackLimit;
+  const n = parseInt(lead[0], 10);
+  let youngest: { lo: number; limit: number } | null = null;
+  for (const [key, limit] of Object.entries(ruleSet.limits)) {
+    const span = ageSpanOf(key);
+    if (!span) continue;
+    if (n >= span[0] && n <= span[1]) return limit;
+    if (!youngest || span[0] < youngest.lo) youngest = { lo: span[0], limit };
+  }
+  if (youngest && n < youngest.lo) return youngest.limit;
+  return ruleSet.fallbackLimit;
 }
 export function requiredRestDays(
   p: number,
@@ -171,6 +205,13 @@ export function pitchesOnDate(
 const DAY_MS = 86_400_000;
 const dayNumber = (iso: string): number =>
   Math.floor(Date.parse(`${iso}T00:00:00Z`) / DAY_MS);
+// The calendar date `days` after an ISO date, or null when that date can't be
+// parsed (an undated / "TBD" game) — callers skip the probe rather than throw.
+const addDaysIso = (iso: string, days: number): string | null => {
+  const n = dayNumber(iso);
+  if (!Number.isFinite(n)) return null;
+  return new Date((n + days) * DAY_MS).toISOString().slice(0, 10);
+};
 
 export interface PitchBudget {
   // The rule set's daily max for this age group.
@@ -181,11 +222,16 @@ export interface PitchBudget {
   // What is left of the day's max. Both games of a doubleheader draw from
   // this one bucket.
   remaining: number;
-  // The most recent throwing day STRICTLY BEFORE the target date, that day's
-  // summed total, and the rest it demands.
+  // The BINDING earlier throwing day (strictly before the target date), that
+  // day's summed total, and the rest it demands. While any earlier day's rest
+  // is still unserved this is the one that keeps the arm out LONGEST — not
+  // necessarily the latest outing (70 on Friday still binds Sunday after a
+  // 5-pitch Saturday). Once every debt is served it is simply the most recent
+  // throwing day.
   priorDate: string | null;
   priorPitches: number;
   restRequired: number;
+  // True only when EVERY earlier throwing day's rest has been served.
   restSatisfied: boolean;
   // Cleared to take the mound on the target date: budget left AND the rest
   // owed to earlier days served.
@@ -200,7 +246,12 @@ export interface PitchBudget {
 // both. Rest is owed only to EARLIER days and is sized by that day's summed
 // total (a 30 + 30 doubleheader rests like 60, not like 30), so an outing
 // earlier today never by itself blocks the nightcap — only a spent budget or
-// an unpaid debt from a previous day does. Pure.
+// an unpaid debt from a previous day does.
+//
+// EVERY earlier day is checked, not just the latest one: rest is a debt each
+// outing creates, and a later light outing does not cancel it. (Measuring
+// only the most recent day let a 5-pitch appearance the day after a 70-pitch
+// start "launder" the four days the start required.) Pure.
 export function pitchBudgetFor(
   pitching: PitchingRecord | null | undefined,
   targetDateStr: string,
@@ -213,27 +264,40 @@ export function pitchBudgetFor(
   const thrownToday = (targetDateStr && totals.get(targetDateStr)) || 0;
   const remaining = Math.max(0, dailyMax - thrownToday);
 
-  let priorDate: string | null = null;
+  // A missing or unparseable target date can't be measured against, so every
+  // outing that demands rest stays an unpaid debt rather than waving a pitcher
+  // through (an undated game keeps the conservative answer).
+  const targetDay = targetDateStr ? dayNumber(targetDateStr) : Number.NaN;
+  let latest: string | null = null;
+  // The unserved day that clears LAST (its date + its rest), if any.
+  let binding: { date: string; clearsAfter: number } | null = null;
   for (const [d, p] of totals) {
     if (p <= 0) continue;
     if (targetDateStr && d >= targetDateStr) continue;
-    if (!priorDate || d > priorDate) priorDate = d;
+    if (!latest || d > latest) latest = d;
+    const rest = requiredRestDays(p, ruleSet);
+    if (rest === 0) continue;
+    const gapDays = targetDay - dayNumber(d);
+    if (Number.isFinite(gapDays) && gapDays > rest) continue;
+    // Last calendar day this outing still keeps the arm out. A day whose own
+    // date can't be parsed sorts last, so it is the one reported.
+    const clearsAfter = dayNumber(d) + rest;
+    const key = Number.isFinite(clearsAfter)
+      ? clearsAfter
+      : Number.POSITIVE_INFINITY;
+    if (
+      !binding ||
+      key > binding.clearsAfter ||
+      (key === binding.clearsAfter && d > binding.date)
+    )
+      binding = { date: d, clearsAfter: key };
   }
+  const restSatisfied = binding === null;
+  const priorDate = binding ? binding.date : latest;
   const priorPitches = priorDate ? totals.get(priorDate) || 0 : 0;
   const restRequired = priorPitches
     ? requiredRestDays(priorPitches, ruleSet)
     : 0;
-  // Calendar days between that outing and the target date. Nothing to rest
-  // from -> no debt; a missing or unparseable target date can't be measured
-  // against, so an existing outing's debt stays unpaid rather than waving a
-  // pitcher through (an undated game keeps the conservative answer).
-  const gapDays = !priorDate
-    ? Number.POSITIVE_INFINITY
-    : targetDateStr
-      ? dayNumber(targetDateStr) - dayNumber(priorDate)
-      : Number.NaN;
-  const restSatisfied =
-    restRequired === 0 || (Number.isFinite(gapDays) && gapDays > restRequired);
 
   return {
     dailyMax,
@@ -248,15 +312,91 @@ export function pitchBudgetFor(
 }
 
 // Cleared to take the mound on `targetDateStr`. Thin wrapper over the day
-// budget — see pitchBudgetFor for the doubleheader semantics.
+// budget — see pitchBudgetFor for the doubleheader semantics. `excludeGameId`
+// drops that game's own logged outing: a lineup being (re)built FOR a game
+// asks what the arm carries INTO it, so a box score already imported for the
+// same game must not count against its own starter.
 export function checkPitchEligibility(
   player: Player,
   targetDateStr: string,
   ageGroup: string,
   ruleSet: PitchRuleSet = DEFAULT_PITCH_RULE_SET,
+  opts?: { excludeGameId?: string },
 ): boolean {
-  return pitchBudgetFor(player?.pitching, targetDateStr, ageGroup, ruleSet)
-    .eligible;
+  return pitchBudgetFor(
+    player?.pitching,
+    targetDateStr,
+    ageGroup,
+    ruleSet,
+    opts,
+  ).eligible;
+}
+
+// How "used" an arm is going into a game, for choosing between arms that are
+// all allowed to pitch. Date-aware on purpose: the raw recentPitches field is
+// just the size of the last outing, whenever that was — sorting on it called
+// an arm that threw 30 yesterday "fresher" than one that threw 40 nine days
+// ago.
+export interface ArmFreshness {
+  // Cleared by the pitch-count rules (budget left, every rest debt served).
+  eligible: boolean;
+  // What is left of today's max (smaller after game 1 of a doubleheader).
+  remaining: number;
+  // Pitches thrown in the 7 days before the game date. An outing older than
+  // that no longer marks an arm as recently used.
+  last7: number;
+  // Size of the latest outing day on the books, whenever it was — the legacy
+  // "recent pitches" number, kept only as a late tiebreak so staffs idle for
+  // weeks still spread starts the way they always have.
+  lastDayPitches: number;
+}
+
+export function armFreshnessFor(
+  pitching: PitchingRecord | null | undefined,
+  targetDateStr: string,
+  ageGroup: string,
+  ruleSet: PitchRuleSet = DEFAULT_PITCH_RULE_SET,
+  opts?: { excludeGameId?: string },
+): ArmFreshness {
+  const budget = pitchBudgetFor(
+    pitching,
+    targetDateStr,
+    ageGroup,
+    ruleSet,
+    opts,
+  );
+  const targetDay = targetDateStr ? dayNumber(targetDateStr) : Number.NaN;
+  let last7 = 0;
+  let lastDate: string | null = null;
+  let lastDayPitches = 0;
+  for (const [d, p] of pitchDayTotals(pitching, opts?.excludeGameId)) {
+    if (p <= 0) continue;
+    if (!lastDate || d > lastDate) {
+      lastDate = d;
+      lastDayPitches = p;
+    }
+    const gap = targetDay - dayNumber(d);
+    // Today's own pitches are already in `remaining`. An unmeasurable gap
+    // (undated game) counts the outing — the conservative reading.
+    if (!Number.isFinite(gap) || (gap > 0 && gap <= 7)) last7 += p;
+  }
+  return {
+    eligible: budget.eligible,
+    remaining: budget.remaining,
+    last7,
+    lastDayPitches,
+  };
+}
+
+// Sort comparator, freshest arm first: cleared arms ahead of resting/maxed
+// ones, then the fullest budget today, then the lightest trailing week, then
+// the lighter last outing. 0 leaves the caller's own tiebreak (pitcher score,
+// id) to decide.
+export function compareArmFreshness(a: ArmFreshness, b: ArmFreshness): number {
+  if (a.eligible !== b.eligible) return a.eligible ? -1 : 1;
+  if (a.remaining !== b.remaining) return b.remaining - a.remaining;
+  if (a.last7 !== b.last7) return a.last7 - b.last7;
+  return a.lastDayPitches - b.lastDayPitches;
 }
 
 export interface PitcherAvailability {
@@ -298,6 +438,9 @@ export function buildPitchingPlan(
   gameDateStr: string,
   ageGroup: string,
   ruleSet: PitchRuleSet = DEFAULT_PITCH_RULE_SET,
+  // excludeGameId: see checkPitchEligibility — the plan FOR a game ignores
+  // that game's own already-logged outing.
+  opts?: { excludeGameId?: string },
 ): PitcherAvailability[] {
   const maxP = maxPitchesForAge(ageGroup, ruleSet);
   const pool = (players || []).filter(
@@ -305,9 +448,14 @@ export function buildPitchingPlan(
       Array.isArray(p.comfortablePositions) &&
       p.comfortablePositions.includes("P"),
   );
-  const base = new Date(gameDateStr).getTime();
   const out: PitcherAvailability[] = pool.map((p) => {
-    const budget = pitchBudgetFor(p.pitching, gameDateStr, ageGroup, ruleSet);
+    const budget = pitchBudgetFor(
+      p.pitching,
+      gameDateStr,
+      ageGroup,
+      ruleSet,
+      opts,
+    );
     // Most recent throwing day (doubleheaders summed) — what the roster and
     // arm-care surfaces display as "recent pitches".
     const { pitches: recent, date: last } = mostRecentDayPitches(p.pitching);
@@ -319,10 +467,12 @@ export function buildPitchingPlan(
     let daysUntilReady: number | null = null;
     if (status !== "ready") {
       for (let d = 1; d <= 14; d++) {
-        const probeStr = new Date(base + d * 86_400_000)
-          .toISOString()
-          .slice(0, 10);
-        if (checkPitchEligibility(p, probeStr, ageGroup, ruleSet)) {
+        // An undated / unparseable game date has no "N days later" to probe
+        // (building the probe used to throw "Invalid time value" and take the
+        // whole lineup build with it) — the arm just reports no ready date.
+        const probeStr = addDaysIso(gameDateStr, d);
+        if (!probeStr) break;
+        if (checkPitchEligibility(p, probeStr, ageGroup, ruleSet, opts)) {
           daysUntilReady = d;
           break;
         }
@@ -377,9 +527,16 @@ export interface PitchingWorkloadAnalysis {
   alerts: WorkloadAlert[];
 }
 
+// How long after an arm's last outing its overuse flags stay up — the same
+// trailing week `last7` reports. Past that the outing is history, not a
+// "right now" warning.
+const ALERT_WINDOW_DAYS = 7;
+
 // Summarize a pitcher's logged workload and flag overuse, all rule-set aware.
 // Doubleheaders are summed per day. Alerts focus on "right now": a 3+ day run,
-// and coming back before the rest the most recent outing required. Pure.
+// and coming back before the rest the most recent outing required — both only
+// while that last outing is within ALERT_WINDOW_DAYS of `asOfDate`, so a
+// three-day run from March isn't still flagged in June. Pure.
 export function analyzePitchingWorkload(
   pitching:
     | { log?: Array<{ date?: string; pitches?: number }> }
@@ -411,7 +568,9 @@ export function analyzePitchingWorkload(
   const days = [...dayMap.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   const toDays = (d: string) =>
     Math.floor(Date.parse(`${d}T00:00:00Z`) / 86_400_000);
-  const asOfN = toDays(asOfDate || new Date().toISOString().slice(0, 10));
+  // Default "today" is the LOCAL calendar date: the UTC date is already
+  // tomorrow for a US evening, which slid the 7-day window a day early.
+  const asOfN = toDays(asOfDate || dateToIsoLocal(new Date()));
 
   const totalPitches = days.reduce((s, [, p]) => s + p, 0);
   const maxDay = Math.max(...days.map(([, p]) => p));
@@ -427,10 +586,17 @@ export function analyzePitchingWorkload(
     const diff = asOfN - toDays(o.date);
     if (diff >= 0 && diff < 7) last7Outings++;
   }
-  let consecutiveDays = 1;
-  for (let i = days.length - 1; i > 0; i--) {
-    if (toDays(days[i][0]) - toDays(days[i - 1][0]) === 1) consecutiveDays++;
-    else break;
+  // The run is "current" only while its last day is recent. A stale run
+  // reports 0 — the field is the CURRENT streak, and the months-old one used
+  // to keep its alert up forever.
+  const sinceLast = asOfN - toDays(lastDate);
+  const isCurrent = !(sinceLast >= ALERT_WINDOW_DAYS);
+  let consecutiveDays = isCurrent ? 1 : 0;
+  if (isCurrent) {
+    for (let i = days.length - 1; i > 0; i--) {
+      if (toDays(days[i][0]) - toDays(days[i - 1][0]) === 1) consecutiveDays++;
+      else break;
+    }
   }
 
   const alerts: WorkloadAlert[] = [];
@@ -439,7 +605,7 @@ export function analyzePitchingWorkload(
       kind: "consecutive",
       message: `Pitched ${consecutiveDays} days in a row`,
     });
-  if (days.length >= 2) {
+  if (isCurrent && days.length >= 2) {
     const [prevDate, prevP] = days[days.length - 2];
     const gap = toDays(lastDate) - toDays(prevDate);
     const needed = requiredRestDays(prevP, ruleSet);

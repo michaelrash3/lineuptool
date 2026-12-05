@@ -2,6 +2,7 @@ import React, { memo } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useTeam, useToast } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
+import { ScreenLoader } from "../../components/LoadingScreens";
 import { PlayerNameLink } from "../../components/PlayerNameLink";
 import { useBackOrFallback } from "../../hooks/usePageNav";
 import { Icons } from "../../icons";
@@ -39,12 +40,17 @@ const POSITION_ORDER = [
 // finished lineup.
 export const GameLineupViewPage = memo(() => {
   const { gameId } = useParams();
-  const { team, currentRole } = useTeam();
+  const { team, currentRole, gamesReady } = useTeam();
   const toast = useToast();
   const back = useBackOrFallback("/schedule");
   const game: Game | undefined = (team.games || []).find(
     (g: Game) => g.id === gameId,
   );
+
+  // Games arrive on their own listener after the app's loading gate clears:
+  // on the first frames of a deep link or refresh "not in the list" means
+  // "not delivered yet", so wait for the list to settle before deciding.
+  if (!game && gamesReady === false) return <ScreenLoader />;
 
   // No game, or a game nobody has planned yet: there is nothing to view, so
   // don't strand the coach on an empty page.

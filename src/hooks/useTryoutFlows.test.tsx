@@ -889,6 +889,116 @@ describe("useTryoutFlows", () => {
     expect(batch.commit).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a timed block out of the whole-day absence list when a submission is applied", () => {
+    const { result, teamData, updateTeamArrays } = setup({
+      players: [{ id: "p1", name: "Ava" }],
+      availabilitySubmissions: [
+        {
+          id: "sub1",
+          firstName: "Ava",
+          dates: ["2026-07-04", "2026-07-11", "2026-07-18"],
+          blocks: [
+            // Dentist in the morning — the 5 pm game is fine.
+            {
+              date: "2026-07-04",
+              startTime: "08:00",
+              endTime: "10:00",
+              reason: "Dentist",
+            },
+            // Away all day.
+            { date: "2026-07-11", reason: "Vacation" },
+            // Only one end of a window: can't be compared, so it's the day.
+            { date: "2026-07-18", startTime: "08:00" },
+          ],
+        },
+      ],
+    });
+    act(() => result.current.applyAvailabilityToPlayer("sub1", "p1"));
+    const next = applyTeamOps(teamData, [updateTeamArrays.mock.calls[0][0]]);
+    expect(next.players[0].absences).toEqual(["2026-07-11", "2026-07-18"]);
+    expect(next.players[0].availabilityBlocks).toEqual([
+      {
+        date: "2026-07-04",
+        startTime: "08:00",
+        endTime: "10:00",
+        reason: "Dentist",
+      },
+      { date: "2026-07-11", reason: "Vacation" },
+      { date: "2026-07-18", startTime: "08:00" },
+    ]);
+  });
+
+  it("drops malformed dates and blocks instead of merging them onto the player", () => {
+    const { result, teamData, updateTeamArrays } = setup({
+      players: [{ id: "p1", name: "Ava" }],
+      availabilitySubmissions: [
+        {
+          id: "sub1",
+          firstName: "Ava",
+          dates: ["2026-07-04", { evil: true }, 42, "not a date"],
+          blocks: [
+            { date: "2026-07-04", reason: { toString: "x" }, startTime: 9 },
+            "2026-07-05",
+            null,
+            { date: { nested: true } },
+          ],
+        },
+      ],
+    });
+    act(() => result.current.applyAvailabilityToPlayer("sub1", "p1"));
+    const next = applyTeamOps(teamData, [updateTeamArrays.mock.calls[0][0]]);
+    expect(next.players[0].absences).toEqual(["2026-07-04"]);
+    expect(next.players[0].availabilityBlocks).toEqual([
+      { date: "2026-07-04" },
+    ]);
+  });
+
+  it("autoApplyAvailability never applies on a name match alone", () => {
+    const { result, updateTeamArrays } = setup({
+      players: [
+        // Unique name match, birthdate on file: the form's must agree.
+        { id: "p1", name: "Ava Rivera", dob: "2017-04-01" },
+        // Unique name match, no birthdate on file: nothing to check against.
+        { id: "p2", name: "Mia Stone" },
+      ],
+      availabilitySubmissions: [
+        {
+          id: "noDob",
+          firstName: "Ava",
+          lastName: "Rivera",
+          dates: ["2026-07-10"],
+        },
+        {
+          id: "wrongDob",
+          firstName: "Ava",
+          lastName: "Rivera",
+          dob: "2016-01-01",
+          dates: ["2026-07-10"],
+        },
+        {
+          id: "noDobOnPlayer",
+          firstName: "Mia",
+          lastName: "Stone",
+          dob: "2017-05-05",
+          dates: ["2026-07-10"],
+        },
+        {
+          id: "nameOnly",
+          firstName: "Mia",
+          lastName: "Stone",
+          dates: ["2026-07-10"],
+        },
+      ],
+    });
+    let applied = -1;
+    act(() => {
+      applied = result.current.autoApplyAvailability();
+    });
+    expect(applied).toBe(0);
+    expect(updateTeamArrays).not.toHaveBeenCalled();
+    expect(mockWriteBatch).not.toHaveBeenCalled();
+  });
+
   it("applyPlayerInfoToPlayer fills gaps against the LATEST roster record and stamps the subdoc", () => {
     const { result, updateTeamArrays } = setup({
       players: [{ id: "p1", name: "Ava" }], // no dob in the snapshot

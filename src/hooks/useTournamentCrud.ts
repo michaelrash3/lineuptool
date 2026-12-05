@@ -149,14 +149,20 @@ export const useTournamentCrud = ({
         duration: 10000,
         action: {
           label: "Undo",
-          // Undo deliberately restores the captured snapshot wholesale —
-          // reverting to the pre-delete state IS its semantics.
-          onClick: () =>
+          // Undo re-adds THIS tournament (an append — arrayUnion on the
+          // server) if it is still gone. It used to write the whole
+          // pre-delete list back, which deleted a tournament another coach
+          // had created while the toast was up and reverted any pitch plan
+          // saved since.
+          onClick: () => {
+            const now: Tournament[] = teamDataRef.current.tournaments || [];
+            if (!removed || now.some((t) => t.id === tournamentId)) return;
             updateTeamArrays({
-              op: "mapEntries",
+              op: "append",
               key: "tournaments",
-              map: () => prev,
-            }),
+              entries: [removed],
+            });
+          },
         },
       } as any);
       return true;

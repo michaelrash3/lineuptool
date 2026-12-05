@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import React from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { HomeTab } from "./HomeTab";
 import { renderWithProviders } from "../test-utils";
@@ -458,6 +458,90 @@ describe("HomeTab", () => {
     expect(await screen.findByText("PLAYING TIME PAGE")).toBeInTheDocument();
   });
 
+  describe("feature switches hide the tiles that lead into them", () => {
+    // One finalized game with fielding innings, so the Bench Equity tile and
+    // the season-report / awards shortcuts all have something to show.
+    const mountDashboard = (disabledFeatures?: string[]) =>
+      renderWithProviders(
+        <MemoryRouter>
+          <HomeTab />
+        </MemoryRouter>,
+        {
+          team: {
+            team: {
+              ...emptyTeam,
+              ...(disabledFeatures ? { disabledFeatures } : {}),
+              players: [
+                { id: "a1", name: "Ava", stats: {} },
+                { id: "a2", name: "Mia", stats: {} },
+              ],
+              games: [
+                {
+                  id: "g1",
+                  date: "2026-06-10",
+                  status: "final",
+                  opponent: "Bears",
+                  teamScore: 5,
+                  opponentScore: 3,
+                  playerStats: {
+                    a1: { fInnTotal: 4 },
+                    a2: { fInnTotal: 0 },
+                  },
+                },
+              ],
+            },
+            teams: [{ id: "t1", name: "Hawks" }],
+            activeTeamId: "t1",
+            record: { wins: 1, losses: 0, ties: 0 },
+            user: { uid: "u1" },
+            currentRole: "head",
+          },
+          ui: {
+            setIsAddingGame: jest.fn(),
+            openAddPlayer: jest.fn(),
+          },
+        },
+      );
+
+    it("shows the playing-time tile and the stats shortcuts by default", () => {
+      mountDashboard();
+      expect(
+        screen.getByRole("button", { name: /Playing time/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Season Report/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Awards/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("drops the playing-time tile when Playing Time Tracking is off", () => {
+      // /playing-time bounces home with the switch off, so the tile would be
+      // a link to nowhere. Stats stays on: its shortcuts are untouched.
+      mountDashboard(["playingTime"]);
+      expect(
+        screen.queryByRole("button", { name: /Playing time/i }),
+      ).toBeNull();
+      expect(screen.queryByText(/Bench Equity/i)).toBeNull();
+      expect(
+        screen.getByRole("button", { name: /Season Report/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("drops the Season Report and Awards shortcuts when Stats is off", () => {
+      mountDashboard(["stats"]);
+      expect(
+        screen.queryByRole("button", { name: /Season Report/i }),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: /Awards/i })).toBeNull();
+      // Playing time has its own switch.
+      expect(
+        screen.getByRole("button", { name: /Playing time/i }),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("offers to resume a game already under way at the inning it's on", () => {
     const today = {
       id: "g-today",
@@ -494,5 +578,56 @@ describe("HomeTab", () => {
     expect(
       screen.getByRole("button", { name: /resume · inning 4/i }),
     ).toBeInTheDocument();
+  });
+});
+
+// The dashboard is left open on a phone overnight. "Today" used to be read
+// once at mount, so the next morning last night's "Tomorrow" game was still
+// tomorrow.
+describe("HomeTab — today keeps up with the calendar", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("moves the next game from Tomorrow to Today when the app is reopened the next day", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-18T12:00:00Z"));
+    renderWithProviders(
+      <MemoryRouter>
+        <HomeTab />
+      </MemoryRouter>,
+      {
+        team: {
+          team: {
+            ...emptyTeam,
+            players: [{ id: "p1", name: "Ava Rivera", stats: {} }],
+            games: [
+              {
+                id: "g1",
+                date: "2026-06-19",
+                opponent: "Tigers",
+                status: "scheduled",
+              },
+            ],
+          },
+          teams: [{ id: "t1", name: "Hawks" }],
+          activeTeamId: "t1",
+          record: { wins: 0, losses: 0, ties: 0 },
+          user: { uid: "u1" },
+          currentRole: "head",
+        },
+        ui: { setIsAddingGame: jest.fn(), openAddPlayer: jest.fn() },
+      },
+    );
+    expect(screen.getByText("Tomorrow")).toBeInTheDocument();
+    expect(screen.queryByText("Today")).not.toBeInTheDocument();
+
+    // Next morning: same mounted screen, brought back to the foreground.
+    vi.setSystemTime(new Date("2026-06-19T12:00:00Z"));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.queryByText("Tomorrow")).not.toBeInTheDocument();
   });
 });

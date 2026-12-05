@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useState } from "react";
+import { useToday } from "../../hooks/useToday";
 import { Link } from "react-router-dom";
 import { useTeam } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
@@ -13,7 +14,6 @@ import {
   type WeekGroup,
 } from "../../utils/weekPlanning";
 import {
-  dateToIsoLocal,
   effectiveGameType,
   formatGameDateDisplay,
   gameTypeLabel,
@@ -63,7 +63,7 @@ export const WeekPlannerPage = memo(() => {
   // Past weeks fold away by default — the coach plans forward. The toggle
   // keeps the whole season reachable.
   const [showPast, setShowPast] = useState(false);
-  const todayIso = dateToIsoLocal(new Date());
+  const todayIso = useToday();
   const pastWeeks = weeks.filter((w) => w.weekEnd < todayIso);
   const visibleWeeks =
     showPast || pastWeeks.length === weeks.length

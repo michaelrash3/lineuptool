@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   gameHasLoggedWork,
+  gcGameIdForUid,
   gcEventGames,
   gcEventKind,
   gcPracticesVsFeed,
@@ -45,6 +46,79 @@ describe("mergeGcEventsIntoGames", () => {
     expect(games[0].status).toBe("scheduled");
     expect(games[0].defenseSize).toBe("10");
     expect(typeof games[0].id).toBe("string");
+  });
+
+  // Two coaches open the Schedule tab the morning a game appears in the feed.
+  // Both auto-sync from a schedule that doesn't have it yet. A random id gave
+  // each device its own doc — the same game twice. A derived id makes both
+  // writes land on one doc.
+  it("two devices syncing the same new event mint the SAME game id", () => {
+    const uid = "5f1c2e9a-77aa-4b1e-9c55-0123456789ab@gc.com";
+    const deviceA = mergeGcEventsIntoGames([], [ev({ uid })], defaults);
+    const deviceB = mergeGcEventsIntoGames([], [ev({ uid })], defaults);
+    expect(deviceA.games[0].id).toBe(deviceB.games[0].id);
+    expect(deviceA.games[0].id).toBe(gcGameIdForUid(uid));
+  });
+
+  it("derives an id that is safe as a Firestore doc id, a URL segment and a field-path key", () => {
+    for (const uid of [
+      "5f1c2e9a-77aa-4b1e-9c55-0123456789ab@gc.com",
+      "a/b/c",
+      "..",
+      "__name__",
+      "evt.2026 06 06#1",
+      "x".repeat(400),
+      "\u00e9v\u00e9nement",
+    ]) {
+      const id = gcGameIdForUid(uid);
+      expect(id).toMatch(/^g-gc-[A-Za-z0-9-]+$/);
+      expect(id.length).toBeLessThanOrEqual(64);
+    }
+  });
+
+  it("keeps two feed UIDs that reduce to the same letters on different ids", () => {
+    // "a/b" and "a.b" both slug to "a-b"; sharing an id would make one feed
+    // game overwrite the other.
+    expect(gcGameIdForUid("a/b")).not.toBe(gcGameIdForUid("a.b"));
+    const { games, added } = mergeGcEventsIntoGames(
+      [],
+      [ev({ uid: "a/b" }), ev({ uid: "a.b", startDate: "2026-06-13" })],
+      defaults,
+    );
+    expect(added).toBe(2);
+    expect(new Set(games.map((g) => g.id)).size).toBe(2);
+  });
+
+  it("never re-ids a game that is already on the schedule", () => {
+    // Games imported before ids were derived carry a random id, and lineups,
+    // tournaments and deep links point at it. Matching stays by gcUid.
+    const existing = [{ id: "g_old_random", gcUid: "a", opponent: "Old" }];
+    const { games, added, updated } = mergeGcEventsIntoGames(
+      existing,
+      [ev({ uid: "a", opponent: "New Opp" }), ev({ uid: "b" })],
+      defaults,
+    );
+    expect(added).toBe(1);
+    expect(updated).toBe(1);
+    expect(games[0].id).toBe("g_old_random");
+    expect(games[0].opponent).toBe("New Opp");
+    expect(games[1].id).toBe(gcGameIdForUid("b"));
+  });
+
+  it("never hands a new game an id another game already holds", () => {
+    // A new game is written as a whole doc, so landing on an id that belongs
+    // to a different game would replace that game.
+    const squatter = { id: gcGameIdForUid("a"), opponent: "Hand-made" };
+    const { games, added } = mergeGcEventsIntoGames(
+      [squatter],
+      [ev({ uid: "a" })],
+      defaults,
+    );
+    expect(added).toBe(1);
+    expect(games).toHaveLength(2);
+    expect(games[0]).toBe(squatter);
+    expect(games[1].id).not.toBe(squatter.id);
+    expect(games[1].gcUid).toBe("a");
   });
 
   it("stamps classification on new games: pool for USSSA teams, league otherwise", () => {
@@ -613,5 +687,105 @@ describe("practiceHasLoggedWork", () => {
       true,
     );
     expect(practiceHasLoggedWork({ planNotes: "Infield" })).toBe(true);
+  });
+});
+
+// GameChanger keeps a cancelled game or practice in the feed, marked
+// STATUS:CANCELLED. The sync reads that mark instead of treating the entry as
+// either "still on" or "gone".
+describe("events cancelled in GameChanger", () => {
+  const practice = (over: Partial<GcEvent> & { uid: string }): GcEvent =>
+    ev({
+      summary: "Trash Pandas 8u Practice",
+      opponent: undefined,
+      isHome: null,
+      ...over,
+    });
+
+  it("never adds a cancelled game", () => {
+    const res = mergeGcEventsIntoGames(
+      [],
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(res.added).toBe(0);
+    expect(res.games).toHaveLength(0);
+  });
+
+  it("marks a synced game postponed, and a second sync changes nothing", () => {
+    const first = mergeGcEventsIntoGames([], [ev({ uid: "a" })], defaults);
+    const off = mergeGcEventsIntoGames(
+      first.games,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(off.updated).toBe(1);
+    expect(off.games[0].status).toBe("postponed");
+    const again = mergeGcEventsIntoGames(
+      off.games,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(again.updated).toBe(0);
+    expect(again.games).toBe(off.games);
+  });
+
+  it("leaves a game the coach has logged work on alone", () => {
+    const first = mergeGcEventsIntoGames([], [ev({ uid: "a" })], defaults);
+    const played = [{ ...first.games[0], status: "final", teamScore: 4 }];
+    const res = mergeGcEventsIntoGames(
+      played,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    expect(res.updated).toBe(0);
+    expect(res.games).toBe(played);
+  });
+
+  it("puts a game back on when GameChanger does, but not one the coach postponed", () => {
+    const first = mergeGcEventsIntoGames([], [ev({ uid: "a" })], defaults);
+    const off = mergeGcEventsIntoGames(
+      first.games,
+      [ev({ uid: "a", cancelled: true })],
+      defaults,
+    );
+    const backOn = mergeGcEventsIntoGames(
+      off.games,
+      [ev({ uid: "a" })],
+      defaults,
+    );
+    expect(backOn.games[0].status).toBe("scheduled");
+    expect(backOn.games[0].gcCancelled).toBeUndefined();
+
+    const byHand = [{ ...first.games[0], status: "postponed" }];
+    const res = mergeGcEventsIntoGames(byHand, [ev({ uid: "a" })], defaults);
+    expect(res.games[0].status).toBe("postponed");
+  });
+
+  it("marks a cancelled practice cancelled instead of deleting it", () => {
+    const first = mergeGcEventsIntoPractices([], [practice({ uid: "p" })]);
+    const withWork = [{ ...first.practices[0], attendance: { k1: "present" } }];
+    const feed = [
+      practice({ uid: "p", cancelled: true }),
+      ev({ uid: "g1", startDate: "2026-06-01" }),
+      ev({ uid: "g2", startDate: "2026-06-30" }),
+    ];
+    expect(gcPracticesVsFeed(withWork, feed).prune).toHaveLength(0);
+    const res = mergeGcEventsIntoPractices(withWork, feed);
+    expect(res.removed).toBe(0);
+    expect(res.practices[0].status).toBe("cancelled");
+    expect(res.practices[0].attendance).toEqual({ k1: "present" });
+    // …and a repeat sync is a no-op.
+    expect(mergeGcEventsIntoPractices(res.practices, feed).practices).toBe(
+      res.practices,
+    );
+  });
+
+  it("never adds a cancelled practice", () => {
+    const res = mergeGcEventsIntoPractices(
+      [],
+      [practice({ uid: "p", cancelled: true })],
+    );
+    expect(res.added).toBe(0);
   });
 });

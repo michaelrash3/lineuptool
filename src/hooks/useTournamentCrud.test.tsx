@@ -12,15 +12,19 @@ const setup = (teamOver: any = {}) => {
     players: [],
     ...teamOver,
   };
+  // ONE ref for the hook's lifetime, like the provider's: a test moves
+  // `teamDataRef.current` forward to play "the team as it is by the time the
+  // coach taps Undo".
+  const teamDataRef: { current: any } = { current: teamData };
   const { result } = renderHook(() =>
     useTournamentCrud({
-      teamDataRef: { current: teamData },
+      teamDataRef,
       updateTeamArrays,
       toast,
       confirm,
     }),
   );
-  return { result, teamData, updateTeamArrays, toast, confirm };
+  return { result, teamData, teamDataRef, updateTeamArrays, toast, confirm };
 };
 
 describe("useTournamentCrud", () => {
@@ -122,9 +126,17 @@ describe("useTournamentCrud", () => {
     expect(next.tournaments[0].pitchPlan).toBeUndefined();
   });
 
-  it("removeTournament confirms, removes by id, and Undo restores the snapshot", async () => {
-    const tournaments = [{ id: "t1", name: "Bash", gameIds: ["g1"] }];
-    const { result, updateTeamArrays, toast } = setup({ tournaments });
+  it("removeTournament confirms, removes by id, and Undo re-adds exactly that tournament", async () => {
+    // (Was "…and Undo restores the snapshot": Undo wrote the whole
+    // pre-delete list back, deleting a tournament created since and
+    // reverting any pitch plan saved since.)
+    const tournaments = [
+      { id: "t1", name: "Bash", gameIds: ["g1"] },
+      { id: "t2", name: "Classic", gameIds: ["g2"] },
+    ];
+    const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
+      tournaments,
+    });
     await act(async () => {
       await expect(result.current.removeTournament("t1")).resolves.toBe(true);
     });
@@ -133,15 +145,46 @@ describe("useTournamentCrud", () => {
       key: "tournaments",
       id: "t1",
     });
+    const afterDelete = applyTeamOps(
+      teamData,
+      updateTeamArrays.mock.calls[0][0],
+    );
+    const since = {
+      ...afterDelete,
+      tournaments: [
+        // A pitch plan saved on the other tournament since...
+        {
+          ...afterDelete.tournaments[0],
+          pitchPlan: { g2: [{ playerId: "p1", role: "start" }] },
+        },
+        // ...and a tournament created since.
+        { id: "t3", name: "Shootout", gameIds: [] },
+      ],
+    };
+    teamDataRef.current = since;
     const toastArg = (toast.push as jest.Mock).mock.calls[0][0];
     expect(toastArg.action.label).toBe("Undo");
     updateTeamArrays.mockClear();
     toastArg.action.onClick();
-    const restored = applyTeamOps(
-      { tournaments: [] },
-      updateTeamArrays.mock.calls[0][0],
-    );
-    expect(restored.tournaments).toEqual(tournaments);
+    expect(updateTeamArrays.mock.calls[0][0]).toEqual({
+      op: "append",
+      key: "tournaments",
+      entries: [tournaments[0]],
+    });
+    const restored = applyTeamOps(since, updateTeamArrays.mock.calls[0][0]);
+    expect(restored.tournaments.map((t: any) => t.id).sort()).toEqual([
+      "t1",
+      "t2",
+      "t3",
+    ]);
+    expect(
+      restored.tournaments.find((t: any) => t.id === "t2").pitchPlan,
+    ).toEqual({ g2: [{ playerId: "p1", role: "start" }] });
+
+    // Already back: nothing more is written.
+    teamDataRef.current = restored;
+    toastArg.action.onClick();
+    expect(updateTeamArrays).toHaveBeenCalledTimes(1);
   });
 
   it("removeTournament does nothing when the confirm is declined", async () => {

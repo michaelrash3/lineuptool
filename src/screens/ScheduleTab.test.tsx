@@ -1088,3 +1088,261 @@ describe("ScheduleTab GameChanger auto-sync and events", () => {
     );
   });
 });
+
+// A parent's "out 8–10 am, dentist" used to mark the kid out for the whole
+// day, and the coach never saw the window or the reason.
+describe("ScheduleTab — a timed absence only counts when it reaches game time", () => {
+  const eveningGame = {
+    // 5:00 pm local on the game's date.
+    startUtc: new Date(2026, 4, 1, 17, 0).toISOString(),
+  };
+  const withBlock = (block: Record<string, string>) => [
+    { ...players[0], availabilityBlocks: [{ date: "2026-05-01", ...block }] },
+    ...players.slice(1),
+  ];
+  const pitcherRow = () =>
+    screen
+      .getAllByRole("button")
+      .find(
+        (b) =>
+          /Pitcher/.test(b.textContent || "") && b.querySelector(".truncate"),
+      )!;
+
+  it("shows a morning block as clear of an evening game, with its window and reason", () => {
+    renderGameEditor("USSSA", {
+      game: eveningGame,
+      players: withBlock({
+        startTime: "08:00",
+        endTime: "10:00",
+        reason: "Dentist",
+      }),
+    });
+    const row = pitcherRow();
+    expect(row).not.toHaveTextContent(/Scheduled out/);
+    expect(row).toHaveTextContent(
+      "Away 8:00 AM–10:00 AM · Dentist — clear of game time",
+    );
+  });
+
+  it("flags a block that overlaps first pitch, with its window and reason", () => {
+    renderGameEditor("USSSA", {
+      game: eveningGame,
+      players: withBlock({
+        startTime: "16:00",
+        endTime: "18:00",
+        reason: "Recital",
+      }),
+    });
+    expect(pitcherRow()).toHaveTextContent(
+      "Scheduled out this date — 4:00 PM–6:00 PM · Recital",
+    );
+  });
+
+  it("treats a game with no start time as overlapping any block that day", () => {
+    renderGameEditor("USSSA", {
+      players: withBlock({ startTime: "08:00", endTime: "10:00" }),
+    });
+    expect(pitcherRow()).toHaveTextContent(/Scheduled out this date/);
+  });
+});
+
+// Season stats are derived from the box scores of the games that count.
+// Flipping a game to a scrimmage doesn't touch its lines, so the roster's
+// totals have to move with it — in the same write.
+describe("ScheduleTab — season stats follow a game in and out of the season", () => {
+  const boxScore = { p1: { ab: 3, h: 2, hr: 1 } };
+  const roster = [
+    { ...players[0], stats: { ab: 3, h: 2, hr: 1, avg: 2 / 3, velo: 52 } },
+    ...players.slice(1),
+  ];
+  const finalGame = {
+    status: "final",
+    teamScore: 5,
+    opponentScore: 3,
+    playerStats: boxScore,
+  };
+
+  it("turning Scrimmage on drops that game's lines from season totals (one write)", async () => {
+    const { teamValue: team } = renderGameEditor("USSSA", {
+      players: roster,
+      game: finalGame,
+    });
+    await openGameDetails();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Toggle scrimmage" }),
+    );
+    expect(team.updateGame).not.toHaveBeenCalled();
+    const ops = (team.updateTeamArrays as jest.Mock).mock.calls[0][0];
+    expect(ops.map((o: any) => o.key)).toEqual(["games", "players"]);
+    const next = applyTeamOps(team.team, ops);
+    expect(next.games[0].isScrimmage).toBe(true);
+    // The line stays on the game…
+    expect(next.games[0].playerStats).toEqual(boxScore);
+    // …the derived totals go; what no game line produced (velo) stays.
+    expect(next.players[0].stats.ab).toBeUndefined();
+    expect(next.players[0].stats.hr).toBeUndefined();
+    expect(next.players[0].stats.velo).toBe(52);
+  });
+
+  it("turning Scrimmage off brings them back", async () => {
+    const { teamValue: team } = renderGameEditor("USSSA", {
+      players: [{ ...players[0], stats: {} }, ...players.slice(1)],
+      game: { ...finalGame, isScrimmage: true },
+    });
+    await openGameDetails();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Toggle scrimmage" }),
+    );
+    const next = applyTeamOps(
+      team.team,
+      (team.updateTeamArrays as jest.Mock).mock.calls[0][0],
+    );
+    expect(next.games[0].isScrimmage).toBe(false);
+    expect(next.players[0].stats).toMatchObject({ ab: 3, h: 2, hr: 1 });
+  });
+
+  it("a game with no box score is a plain game edit — the roster isn't written", async () => {
+    const { teamValue: team } = renderGameEditor("USSSA", { players: roster });
+    await openGameDetails();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Toggle scrimmage" }),
+    );
+    expect(team.updateGame).toHaveBeenCalledWith("g1", { isScrimmage: true });
+    expect(team.updateTeamArrays).not.toHaveBeenCalled();
+  });
+});
+
+// Travel teams coach pool play and a bracket game differently, so a game can
+// depart from the team's Tournament playing-time setting.
+describe("ScheduleTab — per-game Playing time (Tournament games)", () => {
+  it("defaults to the team's setting, named in the first option, and stores nothing", async () => {
+    renderGameEditor("USSSA", { team: { tournamentPlayingTime: "min2" } });
+    await openGameDetails();
+    const select = screen.getByLabelText("Playing time") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "Team default (Bench plays 2+ innings)",
+      "Balanced",
+      "Bench plays 2+ innings",
+      "Bench plays 1+ inning",
+      "Starters play all game",
+    ]);
+    // The line under it describes what this game will actually use.
+    expect(select).toHaveAccessibleDescription(
+      /each bench player gets at least 2 innings in the field/,
+    );
+  });
+
+  it("stores an override on the game", async () => {
+    const { teamValue } = renderGameEditor("USSSA");
+    await openGameDetails();
+    await userEvent.selectOptions(
+      screen.getByLabelText("Playing time"),
+      "starters",
+    );
+    expect(teamValue.updateGame).toHaveBeenCalledWith("g1", {
+      playingTime: "starters",
+    });
+  });
+
+  it("shows a stored override and clears it back to the team default", async () => {
+    const { teamValue } = renderGameEditor("USSSA", {
+      game: { playingTime: "min1" },
+    });
+    await openGameDetails();
+    const select = screen.getByLabelText("Playing time") as HTMLSelectElement;
+    expect(select.value).toBe("min1");
+    expect(select).toHaveAccessibleDescription(
+      /each bench player gets at least 1 inning in the field/,
+    );
+    // The fold names it too: it changes who plays how much.
+    expect(screen.getAllByText("Bench plays 1+ inning").length).toBeGreaterThan(
+      1,
+    );
+    await userEvent.selectOptions(select, "");
+    // undefined removes the field (the data layer turns a vanished key into a
+    // delete), so the game follows Settings again.
+    expect(teamValue.updateGame).toHaveBeenCalledWith("g1", {
+      playingTime: undefined,
+    });
+  });
+
+  it("is not offered on a Rec game, which always rotates fairly", async () => {
+    renderGameEditor("NKB", { game: { playingTime: "starters" } });
+    await openGameDetails();
+    expect(screen.queryByLabelText("Playing time")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Starters play all game"),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("ScheduleTab — game location saves once, not per keystroke", () => {
+  it("writes on blur with the finished text", async () => {
+    const { teamValue: team } = renderGameEditor("USSSA");
+    await openGameDetails();
+    const input = screen.getByPlaceholderText("Field / Location");
+    await userEvent.type(input, "Miller Field");
+    expect(team.updateGame).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(team.updateGame).toHaveBeenCalledTimes(1);
+    expect(team.updateGame).toHaveBeenCalledWith("g1", {
+      location: "Miller Field",
+    });
+  });
+});
+
+describe("ScheduleTab — per-game Import Stats", () => {
+  const renderList = (game: Record<string, any>) =>
+    renderWithProviders(
+      <MemoryRouter>
+        <ScheduleTab />
+      </MemoryRouter>,
+      {
+        team: {
+          team: {
+            ...baseTeam,
+            games: [
+              {
+                id: "g1",
+                date: "2026-05-01",
+                opponent: "Rays",
+                status: "final",
+                teamScore: 5,
+                opponentScore: 3,
+                ...game,
+              },
+            ],
+          },
+          record: { wins: 1, losses: 0, ties: 0 },
+          currentRole: "head",
+          uploadGameStatsCsv: jest.fn(),
+        },
+      },
+    );
+
+  // display:none took the input out of the tab order, so the import could
+  // not be reached from the keyboard. Every other import uses sr-only.
+  it("keeps the file input focusable (sr-only, not hidden) with a visible focus ring on its label", () => {
+    renderList({});
+    const label = screen.getByText("Import Stats").closest("label")!;
+    const input = label.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input).toHaveClass("sr-only");
+    expect(input).not.toHaveClass("hidden");
+    expect(label.className).toMatch(/focus-within:ring-2/);
+    input.focus();
+    expect(input).toHaveFocus();
+  });
+
+  it("tells a coach a scrimmage's stats stay on the game", () => {
+    renderList({ isScrimmage: true });
+    expect(screen.getByText("Import Stats").closest("label")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/never count toward season totals/),
+    );
+  });
+});

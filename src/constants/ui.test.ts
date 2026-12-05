@@ -14,6 +14,10 @@ import {
   EVAL_GROUPS_UNIVERSAL,
   EVAL_GROUPS_KID_PITCH_ADDONS,
   TRYOUT_GRADE_CATEGORIES,
+  PLAYING_TIME_MODES,
+  playingTimeModeOf,
+  playingTimeModeInfo,
+  effectivePlayingTimeMode,
 } from "./ui";
 import { PITCH_WEIGHT_SUM } from "../utils/evalScoring";
 
@@ -283,5 +287,63 @@ describe("allowedPitchingFormats — 9U+ is always kid pitch", () => {
     // Callers heal a disallowed stored value to allowed[0].
     expect(allowedPitchingFormats("USSSA", "9U")[0]).toBe("Kid Pitch");
     expect(allowedPitchingFormats("NKB", "7U")[0]).toBe("Machine Pitch");
+  });
+});
+
+describe("Tournament playing-time modes", () => {
+  // One table feeds the Settings select, the per-game select, the game
+  // summary line and the Help article; this pins the owner's wording.
+  it("lists the four modes, most rotation first, with the agreed wording", () => {
+    expect(PLAYING_TIME_MODES).toEqual([
+      {
+        value: "balanced",
+        label: "Balanced",
+        description: "Nobody sits more than a third of the game",
+      },
+      {
+        value: "min2",
+        label: "Bench plays 2+ innings",
+        description:
+          "Starters stay in; each bench player gets at least 2 innings in the field",
+      },
+      {
+        value: "min1",
+        label: "Bench plays 1+ inning",
+        description:
+          "Starters stay in; each bench player gets at least 1 inning in the field",
+      },
+      {
+        value: "starters",
+        label: "Starters play all game",
+        description:
+          "The starting lineup plays every inning; you sub in bench players yourself",
+      },
+    ]);
+  });
+
+  it("reads anything that isn't one of the four as balanced", () => {
+    expect(playingTimeModeOf("min1")).toBe("min1");
+    expect(playingTimeModeOf(undefined)).toBe("balanced");
+    expect(playingTimeModeOf("")).toBe("balanced");
+    expect(playingTimeModeOf("everyone")).toBe("balanced");
+    expect(playingTimeModeInfo(null).label).toBe("Balanced");
+    expect(playingTimeModeInfo("starters").label).toBe(
+      "Starters play all game",
+    );
+  });
+
+  it("resolves a game's mode: its own, else the team's, else balanced", () => {
+    // The same precedence useLineupActions hands the engine.
+    expect(
+      effectivePlayingTimeMode(
+        { playingTime: "starters" },
+        { tournamentPlayingTime: "min2" },
+      ),
+    ).toBe("starters");
+    expect(
+      effectivePlayingTimeMode({}, { tournamentPlayingTime: "min2" }),
+    ).toBe("min2");
+    expect(effectivePlayingTimeMode({ playingTime: "" }, {})).toBe("balanced");
+    expect(effectivePlayingTimeMode(null, null)).toBe("balanced");
   });
 });

@@ -10,7 +10,11 @@ import type {
   SlimPlayer,
 } from "../types";
 import { canonicalizeOutfield, evalRoundRecency } from "../utils/helpers";
-import { checkPitchEligibility } from "./pitchRules";
+import {
+  checkPitchEligibility,
+  armFreshnessFor,
+  compareArmFreshness,
+} from "./pitchRules";
 import type { PitchRuleSet } from "./pitchRules";
 import { buildProfiledPlayers, resolveGameContext } from "./engineContext";
 import { calcPitcherScore, calcCatcherScore } from "./evaluation";
@@ -146,12 +150,25 @@ export function generateLineup(input: EngineInput): EngineResult {
     pitchingFormat,
   });
 
+  // Pitch-count checks ask what an arm carries INTO this game, so the game's
+  // own logged outing (a box score imported before a re-roll or a mid-game
+  // rebuild) is left out — the same exclusion the Starting Pitcher picker
+  // applies. Without it, regenerating after the import dropped the coach's
+  // own starter as "maxed".
+  const pitchOpts = currentGameId
+    ? { excludeGameId: currentGameId }
+    : undefined;
+  // The pitch-count gate follows the FORMAT, not the league: Kid Pitch is a
+  // real mound in Rec (NKB) and Tournament (USSSA) alike. NKB keeps its
+  // historical gate even with no format string (teams saved before it).
+  const pitchGated = isKidPitchFormat || leagueRuleSet === "NKB";
+
   // D4 — pitcher pool. For 9U+ Kid Pitch we rank the staff by
   // `calcPitcherScore` (eval-driven), filter to those eligible to pitch
   // on the target date, and slice down to the top-N where N is set by
   // `gameType` (Pool 5, Bracket 3, League 3). The engine's P-slot
-  // picker draws exclusively from this pool, preferring the lowest
-  // `recentPitches` count within it (fairness across the staff).
+  // picker draws exclusively from this pool, preferring the freshest arm
+  // within it (fairness across the staff).
   const teamAgeNumForPool = (() => {
     const m = String(teamAge || "").match(/(\d+)/g);
     if (!m) return 99;
@@ -170,7 +187,13 @@ export function generateLineup(input: EngineInput): EngineResult {
       }))
       .filter((row) => row.score > 0)
       .filter((row) =>
-        checkPitchEligibility(row.p, targetDateStr, teamAge, pitchRules),
+        checkPitchEligibility(
+          row.p,
+          targetDateStr,
+          teamAge,
+          pitchRules,
+          pitchOpts,
+        ),
       )
       .sort((a, b) => b.score - a.score);
     const n = getPitcherPoolSize(gameType);
@@ -355,9 +378,11 @@ export function generateLineup(input: EngineInput): EngineResult {
   //      mound in the last already-played inning) stays in.
   //   3. Otherwise the engine picks the best available starter from the same
   //      ranking the per-inning pool logic used — pool arms first, freshest
-  //      arm (lowest recentPitches) before the stronger pitcher score —
-  //      falling back to every P-cleared kid when there is no pool (8U Kid
-  //      Pitch has none).
+  //      arm (date-aware, see ArmFreshness) before the stronger pitcher score
+  //      — falling back to every P-cleared kid when there is no pool (8U Kid
+  //      Pitch has none). Arms the defense can't spare (a sole cover, or a
+  //      catcher the catcher cap needs) are passed over when anyone else can
+  //      pitch.
   //
   // Dead-arm rule: an arm that pitched replayed innings and was then relieved
   // can never return — choices 2–3 exclude such arms, and the pin itself keeps
@@ -375,12 +400,17 @@ export function generateLineup(input: EngineInput): EngineResult {
     // Arms/gloves used in the replayed innings of a mid-game rebuild.
     const replayedArms = new Set<string>();
     const replayedCatchers = new Set<string>();
+    // Innings each kid has already caught — what the catcher cap has left.
+    const replayedCaught = new Map<string, number>();
     let incumbentId: string | null = null;
     for (let i = 0; i < mgFrom; i++) {
       const pid = (currentLineup![i]?.P as SlimPlayer | undefined)?.id;
       if (pid) replayedArms.add(pid);
       const cid = (currentLineup![i]?.C as SlimPlayer | undefined)?.id;
-      if (cid) replayedCatchers.add(cid);
+      if (cid) {
+        replayedCatchers.add(cid);
+        replayedCaught.set(cid, (replayedCaught.get(cid) || 0) + 1);
+      }
     }
     if (mgFrom > 0) {
       incumbentId =
@@ -429,6 +459,30 @@ export function generateLineup(input: EngineInput): EngineResult {
         }
         if (n === 1 && only) soleCover.add(only);
       }
+      // CATCHER SUPPLY: the game-long pitcher can never catch (he is on the
+      // mound every inning, and Kid Pitch bans pitch + catch in one game), so
+      // pinning a catcher-eligible arm takes a glove out of the rotation. With
+      // exactly two catchers and a 3-inning cap that left one kid to catch six
+      // innings and every attempt died at "No eligible player for C in inning
+      // 4". An arm is "needed behind the plate" when the OTHER catchers'
+      // remaining cap can't cover the innings still to play.
+      const inningsLeft = totalInnings - mgFrom;
+      const neededAtCatcher = (arm: (typeof profiled)[number]): boolean => {
+        if (!positionsToFill.includes("C") || !isCatcherEligible(arm))
+          return false;
+        let capacity = 0;
+        for (const c of profiled) {
+          if (c.id === arm.id || !isCatcherEligible(c)) continue;
+          // Already pitched this game / earlier today: can't catch either.
+          if (replayedArms.has(c.id) || sameDay.pitched?.has(c.id)) continue;
+          capacity += Math.max(
+            0,
+            catcherPolicy.cap - (replayedCaught.get(c.id) || 0),
+          );
+          if (capacity >= inningsLeft) return false;
+        }
+        return true;
+      };
       const candidates = profiled.filter(
         (p) =>
           isStarter.has(p.id) &&
@@ -442,8 +496,14 @@ export function generateLineup(input: EngineInput): EngineResult {
           !pinnedElsewhere.has(p.id) &&
           // Same pitch-count gate the per-inning generic picker applies.
           !(
-            leagueRuleSet === "NKB" &&
-            !checkPitchEligibility(p, targetDateStr, teamAge, pitchRules)
+            pitchGated &&
+            !checkPitchEligibility(
+              p,
+              targetDateStr,
+              teamAge,
+              pitchRules,
+              pitchOpts,
+            )
           ),
       );
       // The pool (9U+ Kid Pitch, already eligibility-filtered) owns P when it
@@ -453,8 +513,19 @@ export function generateLineup(input: EngineInput): EngineResult {
         const pooled = candidates.filter((p) => pitcherPoolIds.has(p.id));
         if (pooled.length > 0) armPool = pooled;
       }
-      const preferred = armPool.filter((p) => !soleCover.has(p.id));
-      const pickFrom = preferred.length > 0 ? preferred : armPool;
+      // Arms the defense can spare, pool first; then any spare cleared arm
+      // (a non-pool arm on the mound beats a lineup that can't be built);
+      // only then an arm the defense needs.
+      const spare = (p: (typeof profiled)[number]) =>
+        !soleCover.has(p.id) && !neededAtCatcher(p);
+      const sparePool = armPool.filter(spare);
+      const spareAny = candidates.filter(spare);
+      const pickFrom =
+        sparePool.length > 0
+          ? sparePool
+          : spareAny.length > 0
+            ? spareAny
+            : armPool;
       if (pickFrom.length > 0) {
         const scoreOf = new Map(
           pickFrom.map((p) => [
@@ -465,11 +536,28 @@ export function generateLineup(input: EngineInput): EngineResult {
             }),
           ]),
         );
+        // Freshness is date-aware (see ArmFreshness): the raw recentPitches
+        // number ranked an arm that threw 30 yesterday ahead of one that threw
+        // 40 nine days ago.
+        const freshOf = new Map(
+          pickFrom.map((p) => [
+            p.id,
+            armFreshnessFor(
+              p.pitching,
+              targetDateStr,
+              teamAge,
+              pitchRules,
+              pitchOpts,
+            ),
+          ]),
+        );
         const bestArm = [...pickFrom].sort((a, b) => {
           // Freshest arm first — mirrors the per-inning pool preference.
-          const ra = a.pitching?.recentPitches || 0;
-          const rb = b.pitching?.recentPitches || 0;
-          if (ra !== rb) return ra - rb;
+          const byFresh = compareArmFreshness(
+            freshOf.get(a.id)!,
+            freshOf.get(b.id)!,
+          );
+          if (byFresh !== 0) return byFresh;
           const sa = scoreOf.get(a.id) || 0;
           const sb = scoreOf.get(b.id) || 0;
           if (sa !== sb) return sb - sa;
@@ -521,6 +609,7 @@ export function generateLineup(input: EngineInput): EngineResult {
         isKidPitch: isKidPitchFormat,
         pitchRules,
         sameDayRoles: sameDay,
+        currentGameId,
         catcherPolicy,
         fixedPitcherId,
         rand,
@@ -583,7 +672,27 @@ export function generateLineup(input: EngineInput): EngineResult {
     if (!topKey) return { msg: "Couldn't build a lineup.", type: null };
     const top = JSON.parse(topKey);
     let msg = "Couldn't build a lineup.";
-    if (top.type === "no-candidate-for-position") {
+    const clearedForP = activePlayers.filter((p) => !isPositionBlocked(p, "P"));
+    if (
+      top.type === "no-candidate-for-position" &&
+      top.position === "P" &&
+      pitchGated &&
+      clearedForP.length > 0 &&
+      clearedForP.every(
+        (p) =>
+          !checkPitchEligibility(
+            p,
+            targetDateStr,
+            teamAge,
+            pitchRules,
+            pitchOpts,
+          ),
+      )
+    ) {
+      // Nobody is "restricted" here — the arms exist, the pitch-count rules
+      // have them all sitting. Say that, not "check player restrictions".
+      msg = `No pitcher available for inning ${top.inning}: every player cleared for P is on required rest or out of pitches for ${targetDateStr} under the pitch-count rules. Clear another player for P, or check the pitch log.`;
+    } else if (top.type === "no-candidate-for-position") {
       const candidates = activePlayers.filter(
         (p) => !isPositionBlocked(p, top.position),
       );
@@ -604,8 +713,30 @@ export function generateLineup(input: EngineInput): EngineResult {
     } else if (top.type === "first-inning-override-benched") {
       msg = `${top.playerName} is set to play ${top.position} in inning 1 but the bench schedule has them benched. Adjust first inning setup.`;
     } else if (top.type === "bench-schedule-impossible") {
-      msg =
-        "Bench schedule couldn't satisfy attendance + catcher continuity rules. Check who's marked present.";
+      // The pre-schedule reports what it ran out of; name the most common
+      // blocker instead of one sentence that blamed attendance for all of
+      // them.
+      const reasons = new Map<string, { n: number; inning?: number }>();
+      for (const f of failures || []) {
+        if (f.type !== top.type || !f.benchReason) continue;
+        const r = reasons.get(f.benchReason) || { n: 0, inning: f.benchInning };
+        r.n++;
+        reasons.set(f.benchReason, r);
+      }
+      const [reason, at] = [...reasons.entries()].sort(
+        (a, b) => b[1].n - a[1].n,
+      )[0] || [undefined, undefined];
+      const inn = at?.inning ? ` in inning ${at.inning}` : "";
+      if (reason === "bench-rotation") {
+        msg = `Couldn't work out who sits${inn}: with ${activePlayers.length} players for ${positionsToFill.length} field spots, ${numToBench} sit every inning, and resting that many would leave a position with nobody cleared to play it. Give more players those Comfortable Positions, or check who's marked present.`;
+      } else if (reason === "coverage") {
+        msg = `The players left on the field${inn} can't cover every position between them once the bench is set. Add Comfortable Positions for the scarce spots.`;
+      } else if (reason === "catcher-supply") {
+        msg = `Not enough catchers to cover every inning${inn}. Check “Catcher” on more players, or raise the catcher innings limit in Settings.`;
+      } else {
+        msg =
+          "Bench schedule couldn't satisfy attendance + catcher continuity rules. Check who's marked present.";
+      }
     } else if (top.type === "bench-schedule-mismatch") {
       msg = `Bench math doesn't add up in inning ${top.inning}. This usually means too many position locks or first inning overrides.`;
     }

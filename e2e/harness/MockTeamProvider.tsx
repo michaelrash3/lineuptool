@@ -119,6 +119,9 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       resyncPublicMirror: async () => {},
       signupsReady: true,
       signupsDenied: false,
+      // The harness hands every screen a complete fixture team up front.
+      gamesReady: true,
+      playersReady: true,
       gamesServerConfirmed: true,
       teamDocServerConfirmed: true,
     }),

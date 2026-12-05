@@ -80,6 +80,7 @@ import {
   assemblePlayers,
   diffEntityArrays,
   entityFieldPatch,
+  stableStringify,
   type EntityDiff,
 } from "../utils/teamEntityDocs";
 import {
@@ -120,6 +121,14 @@ import {
   resolveTeamArrayUpdate,
   type TeamArrayUpdate,
 } from "../utils/teamArrayUpdates";
+import {
+  BACKUP_SIGNUP_LANES,
+  backupLanePlanIsEmpty,
+  describeBackupLaneRestore,
+  planBackupLaneRestore,
+  runBackupLaneRestore,
+  type BackupLaneCurrent,
+} from "../utils/teamBackup";
 import { useTeamMembership } from "../hooks/useTeamMembership";
 import { useViewAsRole } from "../hooks/useViewAsRole";
 import { useTeamLifecycle } from "../hooks/useTeamLifecycle";
@@ -173,6 +182,17 @@ const SIGNUP_BACKFILL_MAX_ATTEMPTS = 3;
 // transient blips the retry exists for.
 const SIGNUP_BACKFILL_RETRY_MS = 5000;
 
+// Per-entry fields that are maps keyed by player id, per routed lane. An
+// edit to one of these is written one ENTRY at a time (entityFieldPatch's
+// keyedMapFields) so two coaches marking different kids at the same game
+// don't overwrite each other's taps. Only fields whose every writer treats
+// the map as "one value per player" belong here.
+const KEYED_MAP_FIELDS: Partial<
+  Record<SignupCollectionKey, readonly string[]>
+> = {
+  games: ["attendance", "pitchCounts"],
+};
+
 export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   const toast = useToast();
   const { confirm, promptText } = useConfirm();
@@ -183,8 +203,28 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
   const [activeTeamId, setActiveTeamId] = useState<string | null>(null);
   const [teamData, setTeamData] = useState<any>(DEFAULT_TEAM_DATA);
-  const [loadingTeams, setLoadingTeams] = useState(true);
-  const [loadingActive, setLoadingActive] = useState(false);
+  // The uid whose team list has actually been DELIVERED (a snapshot, or a
+  // surfaced error). `loadingTeams` is DERIVED from it during render rather
+  // than held as its own state, because a state flag can only flip in an
+  // effect — one commit AFTER `user` lands. In that commit the flag still read
+  // "not loading" with an empty `teams` list, so needsWelcomeChooser was true
+  // and the shell's <Navigate to="/welcome" replace> fired on every cold load
+  // of a deep link, throwing the URL away before the list had even been asked
+  // for. Comparing against the signed-in uid closes that window: the very
+  // render that first sees the user already reads "loading".
+  const [teamsLoadedForUid, setTeamsLoadedForUid] = useState<string | null>(
+    null,
+  );
+  const loadingTeams = !!user && teamsLoadedForUid !== user.uid;
+  // The team id whose doc subscription has DELIVERED (a snapshot or a
+  // surfaced error). `loadingActive` is derived from it for the same reason
+  // loadingTeams is: as a state flag it was set in the subscription effect, so
+  // the first commit after `activeTeamId` landed (cold load) or changed (team
+  // switch) still read "not loading" while teamData was the placeholder or the
+  // PREVIOUS team's data — and every write-effect gated only on this flag ran
+  // once against that data, aimed at the new team's doc.
+  const [activeSettledFor, setActiveSettledFor] = useState<string | null>(null);
+  const loadingActive = !!activeTeamId && activeSettledFor !== activeTeamId;
   const [syncStatus, setSyncStatus] = useState("");
   // Writes in flight. The "Saving / Synced" label used to be ONE shared value
   // that every finished write cleared 1.5 s later — even with other writes
@@ -255,7 +295,11 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   const persistTeamRef = useRef<
     | ((
         updates: Partial<Team>,
-        opts?: { silent?: boolean; allowEmptyPlayers?: boolean },
+        opts?: {
+          silent?: boolean;
+          allowEmptyPlayers?: boolean;
+          duringLoad?: boolean;
+        },
       ) => Promise<boolean>)
     | null
   >(null);
@@ -405,6 +449,9 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     games: false,
     players: false,
   });
+  // Which team the lanes above are currently subscribed for (null between
+  // teams). The landed/denied flags only mean something for that team.
+  const lanesTeamIdRef = useRef<string | null>(null);
   // Bumped when a signup subscription reaches a milestone the migration
   // effects gate on — first snapshot landed, then first server-confirmed
   // snapshot — so they re-evaluate at exactly those moments.
@@ -442,6 +489,29 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   const signupsDenied =
     signupSubsDeniedRef.current.tryoutSignups ||
     signupSubsDeniedRef.current.interestSignups;
+  // "Has the games / players lane delivered for THIS team yet?" — published so
+  // a screen that looks an entry up by id (a deep-linked game, a player
+  // profile) can tell "not delivered yet" from "really not there" instead of
+  // flashing Not Found — or redirecting away — on every cold load.
+  //
+  // Three details the plain landed flag gets wrong:
+  //   - the flags are reset in the lanes effect's CLEANUP, which runs after
+  //     the render that first sees a new team id. During that one render they
+  //     still describe the PREVIOUS team, so the answer is also keyed on which
+  //     team the lanes are subscribed for (lanesTeamIdRef);
+  //   - the published list is a UNION with the team doc's legacy array (a
+  //     team not drained yet keeps its entries there), so it is only complete
+  //     once the doc has delivered too;
+  //   - a lane the server refused never lands. Its entries then come from the
+  //     legacy array alone, so it is as ready as it will ever get — waiting on
+  //     it would be waiting forever.
+  const laneReady = (key: SignupCollectionKey): boolean =>
+    !!activeTeamId &&
+    !loadingActive &&
+    lanesTeamIdRef.current === activeTeamId &&
+    (signupSubsLandedRef.current[key] || signupSubsDeniedRef.current[key]);
+  const gamesReady = laneReady("games");
+  const playersReady = laneReady("players");
   // Whether the games lane has delivered a SERVER-confirmed snapshot — a
   // strictly stronger bar than `landed`, which the first (cache-served)
   // snapshot satisfies even when it is EMPTY on a device that never cached
@@ -516,6 +586,13 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // JSON of the last public-mirror projection we wrote, so we only re-upsert
   // the sanitized teamPublic doc when a mirrored field actually changes.
   const lastMirrorRef = useRef<string>("");
+  // The one-per-session read of what is already published for a team (see
+  // writePublicMirror).
+  const mirrorPrecheckRef = useRef<{
+    teamId: string;
+    read: Promise<Record<string, unknown> | null>;
+    spent: boolean;
+  } | null>(null);
   // One-shot guard so the "public page may be stale" warning fires once per
   // failure streak rather than on every team change while the mirror is down.
   // Keyed by team id for the same reason as docSizeWarnedRef above.
@@ -642,9 +719,11 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // Load user's team list
   useEffect(() => {
     if (!authReady || !user) {
-      // No user yet: nothing to load. Mark teams loading as done so the
-      // spinner resolves and the login screen can render.
-      setLoadingTeams(false);
+      // No user yet: nothing to load (loadingTeams derives to false without
+      // a user, so the login screen can render). Forget who the list was
+      // loaded for, so signing back in waits for a fresh delivery instead of
+      // trusting the list left over from before sign-out.
+      setTeamsLoadedForUid(null);
       return;
     }
     const ref = doc(
@@ -701,7 +780,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
               );
               setTeams(recovered);
               setActiveTeamId(recovered[0].id);
-              setLoadingTeams(false);
+              setTeamsLoadedForUid(user.uid);
               toast.push({
                 kind: "success",
                 title: "Team restored",
@@ -719,14 +798,14 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
         if (cancelled) return;
         setTeams([]);
         setActiveTeamId(null);
-        setLoadingTeams(false);
+        setTeamsLoadedForUid(user.uid);
         return;
       }
       bootstrapAttemptedRef.current = false;
       setTeams(data.teams);
       if (data.activeTeamId) setActiveTeamId(data.activeTeamId);
       else if (data.teams[0]) setActiveTeamId(data.teams[0].id);
-      setLoadingTeams(false);
+      setTeamsLoadedForUid(user.uid);
     };
 
     // A fresh sign-in can race rules propagation and get a transient
@@ -749,7 +828,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
         title: "Connection error",
         message: err.message,
       });
-      setLoadingTeams(false);
+      setTeamsLoadedForUid(user.uid);
     };
 
     const subscribe = () => {
@@ -768,12 +847,11 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => {
     if (!activeTeamId) {
       // When auth changes (or a user has no teams yet), there is no active
-      // team doc to subscribe to. Ensure the global loading gate is cleared
-      // so the login screen/app shell can render instead of spinning forever.
-      setLoadingActive(false);
+      // team doc to subscribe to. loadingActive derives to false without an
+      // active team, so the login screen/app shell renders instead of
+      // spinning forever.
       return;
     }
-    setLoadingActive(true);
     const ref = doc(
       db,
       "artifacts",
@@ -1145,26 +1223,32 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
               migratedTryoutSessions = folded.tryoutSessions;
             }
           }
-          persistTeamRef.current?.({
-            // Once the legacy array has been DROPPED from the doc (finding-3.1
-            // phase 3b), the ladder must not resurrect it as an empty field —
-            // only write the key while the doc still carries it.
-            ...(raw.evaluationEvents !== undefined
-              ? { evaluationEvents: migratedEvents }
-              : {}),
-            // Only carry players when there was something to migrate: an
-            // empty/absent roster migrates to an empty array, and writing that
-            // back is at best a no-op and at worst (raced against another
-            // device's real roster) a wipe vector — the ladder must never be
-            // the thing that owns emptying a roster. Gated on the UNION's
-            // length now, so a team whose legacy array is dropped but whose
-            // subdocs hold a real roster still migrates (Phase 3b).
-            ...(migratedPlayers.length > 0 ? { players: migratedPlayers } : {}),
-            ...(migratedTryoutSessions !== undefined
-              ? { tryoutSessions: migratedTryoutSessions }
-              : {}),
-            evalSchemaVersion: EVAL_SCHEMA_VERSION,
-          });
+          persistTeamRef.current?.(
+            {
+              // Once the legacy array has been DROPPED from the doc (finding-3.1
+              // phase 3b), the ladder must not resurrect it as an empty field —
+              // only write the key while the doc still carries it.
+              ...(raw.evaluationEvents !== undefined
+                ? { evaluationEvents: migratedEvents }
+                : {}),
+              // Only carry players when there was something to migrate: an
+              // empty/absent roster migrates to an empty array, and writing that
+              // back is at best a no-op and at worst (raced against another
+              // device's real roster) a wipe vector — the ladder must never be
+              // the thing that owns emptying a roster. Gated on the UNION's
+              // length now, so a team whose legacy array is dropped but whose
+              // subdocs hold a real roster still migrates (Phase 3b).
+              ...(migratedPlayers.length > 0
+                ? { players: migratedPlayers }
+                : {}),
+              ...(migratedTryoutSessions !== undefined
+                ? { tryoutSessions: migratedTryoutSessions }
+                : {}),
+              evalSchemaVersion: EVAL_SCHEMA_VERSION,
+            },
+            // The one pre-load writer: it holds the doc it is migrating.
+            { duringLoad: true },
+          );
           rawEvalEventsRef.current = migratedEvents;
           setTeamData((prev: any) => ({
             ...DEFAULT_TEAM_DATA,
@@ -1223,7 +1307,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
         // real data never arrived.
         loadedTeamIdRef.current = activeTeamId;
       }
-      setLoadingActive(false);
+      setActiveSettledFor(activeTeamId);
     };
 
     // Immediately after a join/invite write, the server may still reject
@@ -1246,7 +1330,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
         title: "Failed to load team",
         message: err.message,
       });
-      setLoadingActive(false);
+      setActiveSettledFor(activeTeamId);
     };
 
     const subscribe = () => {
@@ -1268,6 +1352,9 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       cancelled = true;
       if (retryTimeout) clearTimeout(retryTimeout);
       unsub();
+      // A re-subscribe is a fresh load: back to "loading" until it delivers
+      // (what the old setLoadingActive(true) at the top of this effect did).
+      setActiveSettledFor(null);
       // The next team must re-prove server confirmation from scratch.
       teamDocServerConfirmedRef.current = null;
       // Drop every piece of TEAM-SCOPED state this subscription captured. It
@@ -1337,9 +1424,35 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   const persistTeam = useCallback(
     async (
       updates: Partial<Team>,
-      opts?: { silent?: boolean; allowEmptyPlayers?: boolean },
+      opts?: {
+        silent?: boolean;
+        allowEmptyPlayers?: boolean;
+        /** The schema ladder only: it runs INSIDE the doc snapshot handler,
+         *  with the real doc in hand, a few lines before the handler marks the
+         *  team loaded. Nothing else may write before load. */
+        duringLoad?: boolean;
+      },
     ): Promise<boolean> => {
       if (!activeTeamId) return false;
+      // SHARED "team ready" guard. Until this team's doc has been applied,
+      // teamData is the placeholder (cold load) or the PREVIOUS team's data
+      // (a switch) — and this is a merge write, so anything derived from it
+      // lands on the new team's doc: another team's name on the public tryout
+      // page, a placeholder owner, a doc re-created after it was deleted.
+      // Each derived-write effect carries its own gate; this is the backstop
+      // for the next one that forgets. No legitimate caller writes pre-load:
+      // create/join/bootstrap write the doc directly, and every coach action
+      // sits behind the loading spinner.
+      if (!opts?.duringLoad && loadedTeamIdRef.current !== activeTeamId) {
+        const message =
+          "This team hasn't finished loading on this device, so nothing was saved. Try again in a moment.";
+        lastPersistErrorRef.current = { code: "team-not-loaded", message };
+        console.error("[persistTeam] blocked before load");
+        if (!opts?.silent) {
+          toast.push({ kind: "error", title: "Save blocked", message });
+        }
+        return false;
+      }
       // HARD GUARD against roster wipes: refuse to save an empty players
       // array unless the team's doc has loaded on this device AND its roster
       // is already empty. Placeholder/default state leaking into a write is
@@ -1587,13 +1700,15 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // rule. Reads the freshest team via teamDataRef so the callback stays stable.
   // Returns whether the write succeeded (or was a no-op). `force` bypasses the
   // unchanged-projection guard for a manual resync.
+  //
+  // Never projects anything but THIS team's loaded doc: before the doc lands,
+  // teamDataRef is the placeholder (cold load) or the previous team's data (a
+  // switch), and publishing that put "My Team" — or another team's name,
+  // colors and coach email — on this team's public tryout page.
   const writePublicMirror = useCallback(
     async (opts?: { force?: boolean }): Promise<boolean> => {
-      const team = teamDataRef.current;
-      if (!activeTeamId || !team) return false;
-      const mirror = buildPublicMirror(team);
-      const key = activeTeamId + ":" + JSON.stringify(mirror);
-      if (!opts?.force && key === lastMirrorRef.current) return true;
+      if (!activeTeamId || !teamDataRef.current) return false;
+      if (loadedTeamIdRef.current !== activeTeamId) return false;
       const ref = doc(
         db,
         "artifacts",
@@ -1603,13 +1718,65 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
         "teamPublic",
         activeTeamId,
       );
+      // The no-op guard below (lastMirrorRef) lives in memory, so it used to
+      // reset on every reload and each cold load re-wrote an identical mirror
+      // — one of several writes a coach paid just for opening the app, on a
+      // free-tier daily quota. So the FIRST sync for a team in a session
+      // reads what is published (one cheap read, and reads have 2.5x the
+      // quota) and skips the write when it already matches. One shared read
+      // per team: a second sync that starts while it is in flight waits on
+      // the same promise instead of issuing its own.
+      let published: Record<string, unknown> | null = null;
+      if (!opts?.force) {
+        if (mirrorPrecheckRef.current?.teamId !== activeTeamId) {
+          mirrorPrecheckRef.current = {
+            teamId: activeTeamId,
+            spent: false,
+            read: getDoc(ref).then(
+              (snap) => (snap.exists() ? (snap.data() ?? null) : null),
+              // Unreadable (offline, denied): fall through to the write,
+              // which is what this did before the pre-read existed.
+              () => null,
+            ),
+          };
+        }
+        const precheck = mirrorPrecheckRef.current;
+        const stored = await precheck.read;
+        // The team may have changed while the read was in flight.
+        if (loadedTeamIdRef.current !== activeTeamId) return true;
+        // Only the session's first decision may trust the pre-read: once this
+        // device has written (or another edit has moved the projection on),
+        // what was read at startup no longer says what is published.
+        if (!precheck.spent) published = stored;
+        precheck.spent = true;
+      }
+      // Projected AFTER the await, from the freshest state — two syncs that
+      // both waited on the pre-read must not write in an order that leaves
+      // the older projection on top.
+      const mirror = buildPublicMirror(teamDataRef.current);
+      const key = activeTeamId + ":" + JSON.stringify(mirror);
+      if (!opts?.force && key === lastMirrorRef.current) return true;
+      if (
+        published &&
+        Object.entries(mirror).every(
+          ([k, v]) =>
+            v === undefined ||
+            stableStringify(published?.[k]) === stableStringify(v),
+        )
+      ) {
+        lastMirrorRef.current = key;
+        setMirrorStale(false);
+        return true;
+      }
+      // Claimed before the await so a sync racing this one with the same
+      // projection is a no-op rather than a duplicate write.
+      lastMirrorRef.current = key;
       try {
         await setDoc(
           ref,
           { ...mirror, updatedAt: Date.now() },
           { merge: true },
         );
-        lastMirrorRef.current = key;
         setMirrorStale(false);
         return true;
       } catch (err) {
@@ -1649,6 +1816,9 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // action so coaches know their public page may be out of date.
   useEffect(() => {
     if (!activeTeamId || !teamData) return;
+    // Not this team's data yet (see writePublicMirror). The effect re-runs
+    // when the doc lands, because that replaces teamData.
+    if (loadedTeamIdRef.current !== activeTeamId) return;
     void writePublicMirror().then((ok) => {
       if (ok || !activeTeamId || mirrorWarnedRef.current.has(activeTeamId))
         return;
@@ -1670,9 +1840,18 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // team read is no longer permitted). The active coach is a member, so this
   // idempotent write satisfies the teamInvites create rule and lets joins work
   // for legacy teams. Guarded so it fires once per (team, code).
+  //
+  // Gated on the team's doc being LOADED: during a team switch teamData is
+  // still the previous team's, and this used to write the previous team's
+  // join code pointing at the NEW team's id (rejected by the rules for a code
+  // the new team doesn't hold, but an update to the old team's own invite doc
+  // is one the rules cannot tell from a rename). And it reads before it
+  // writes: the once-per-(team, code) guard is in memory, so every cold load
+  // re-wrote an invite that was already correct.
   const lastInviteBackfillRef = useRef("");
   useEffect(() => {
     if (!activeTeamId || !user) return;
+    if (loadedTeamIdRef.current !== activeTeamId) return;
     const code = String(teamData?.joinCode || "")
       .trim()
       .toUpperCase();
@@ -1689,15 +1868,39 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       "teamInvites",
       code,
     );
-    setDoc(ref, {
-      teamId: activeTeamId,
-      teamName: teamData?.name || "",
-      updatedAt: Date.now(),
-    }).catch(() => {
-      // Retry on next change; a missing invite doc only blocks NEW joiners.
-      lastInviteBackfillRef.current = "";
-    });
-  }, [activeTeamId, user, teamData?.joinCode, teamData?.name]);
+    const teamName = teamData?.name || "";
+    void (async () => {
+      try {
+        const snap = await getDoc(ref);
+        const stored = snap.exists() ? snap.data() : null;
+        if (
+          stored &&
+          stored.teamId === activeTeamId &&
+          (stored.teamName || "") === teamName
+        ) {
+          return; // already correct — nothing to write
+        }
+      } catch {
+        // Unreadable: fall through to the write, as before the pre-read.
+      }
+      // The team may have changed while the read was in flight.
+      if (loadedTeamIdRef.current !== activeTeamId) return;
+      try {
+        await setDoc(ref, {
+          teamId: activeTeamId,
+          teamName,
+          updatedAt: Date.now(),
+        });
+      } catch {
+        // Retry on next change; a missing invite doc only blocks NEW joiners.
+        if (lastInviteBackfillRef.current === key)
+          lastInviteBackfillRef.current = "";
+      }
+    })();
+    // loadingActive: re-run when the doc lands even if this team's code and
+    // name happen to equal what teamData held before (the gate above reads a
+    // ref, which is not a dependency).
+  }, [activeTeamId, user, teamData?.joinCode, teamData?.name, loadingActive]);
 
   // Make sure the owned parent-form link doc (portalLinks/{shareId} →
   // teamId) exists for the active team. It is the ONLY way the forms find a
@@ -1780,8 +1983,18 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     teamData?.practices,
   ]);
 
+  // Resolves to whether the patch was PERSISTED (false = rejected and
+  // reverted). Nearly every caller ignores it — the revert + toast below is
+  // the whole failure UX for an ordinary edit. It exists for the flows whose
+  // NEXT step destroys data on the strength of this write having landed
+  // (Advance Season's sweeps, backup restore): those must not carry on after
+  // a rejection. `quietFailure` drops the generic toast for a caller that
+  // reports the failure in its own words.
   const updateTeam = useCallback(
-    (updates: Partial<Team>, opts?: { allowEmptyPlayers?: boolean }) => {
+    (
+      updates: Partial<Team>,
+      opts?: { allowEmptyPlayers?: boolean; quietFailure?: boolean },
+    ): Promise<boolean> => {
       // Snapshot the prior value of every key we're about to optimistically
       // overwrite so a failed save can be rolled back. teamDataRef holds the
       // freshest committed state without widening this callback's deps.
@@ -1790,11 +2003,11 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       for (const k of Object.keys(updates)) prevValues[k] = prev[k];
 
       setTeamData((p: any) => ({ ...p, ...updates })); // optimistic
-      void persistTeam(updates, {
+      return persistTeam(updates, {
         silent: true,
         allowEmptyPlayers: opts?.allowEmptyPlayers,
       }).then((ok) => {
-        if (ok) return;
+        if (ok) return true;
         // Persistence failed: revert the optimistic patch (but only for keys
         // the user hasn't since changed — see revertOptimisticUpdate) so the UI
         // never silently retains state Firestore rejected, and offer a retry.
@@ -1805,6 +2018,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
         // without a console: the code distinguishes a rules rejection
         // (permission-denied) from the size cap (resource-exhausted /
         // invalid-argument) from a network drop (unavailable).
+        if (opts?.quietFailure) return false;
         const err = lastPersistErrorRef.current;
         const detail = err
           ? ` (${err.code || "error"}${err.message ? ": " + err.message : ""})`
@@ -1816,9 +2030,10 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
           duration: 0,
           action: {
             label: "Retry",
-            onClick: () => updateTeam(updates, opts),
+            onClick: () => void updateTeam(updates, opts),
           },
         });
+        return false;
       });
     },
     [persistTeam, toast],
@@ -2023,6 +2238,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
                 scrubUndefined(before) as Record<string, unknown>,
                 scrubUndefined(entry) as Record<string, unknown>,
                 deleteField,
+                KEYED_MAP_FIELDS[laneKey],
               );
               if (fields) entitySets.push({ key: laneKey, entry, fields });
             } else {
@@ -2476,6 +2692,80 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     confirm,
   });
 
+  // The second half of a backup restore: the lanes that live in their own
+  // subcollections (family submissions, evaluation rounds), which the team-doc
+  // write cannot carry. See src/utils/teamBackup.ts for the missing-only
+  // policy; this closure supplies the one thing that module cannot know —
+  // what the team has RIGHT NOW, and whether that picture can be trusted.
+  const restoreBackupLanes = useCallback(
+    async (
+      backup: Record<string, unknown>,
+    ): Promise<{ message: string; ok: boolean } | null> => {
+      if (!activeTeamId || !user) return null;
+      if (loadedTeamIdRef.current !== activeTeamId) return null;
+      const team = teamDataRef.current || {};
+      const lanesLive = lanesTeamIdRef.current === activeTeamId;
+      const signups = {} as BackupLaneCurrent["signups"];
+      for (const lane of BACKUP_SIGNUP_LANES) {
+        // SERVER-confirmed, not merely landed: a lane painted from this
+        // device's cache can under-report, and every id it misses would be
+        // "restored" on top of a live entry.
+        signups[lane] =
+          lanesLive && signupSubsServerConfirmedRef.current[lane]
+            ? team[lane] || []
+            : null;
+      }
+      // Evaluation rounds are read fresh rather than taken from the live
+      // subscription, which (unlike the lanes above) has no server-confirmed
+      // signal. Asked only when the file has rounds at all.
+      let evalRounds: BackupLaneCurrent["evalRounds"] = null;
+      if (
+        Array.isArray(backup.evaluationEvents) &&
+        backup.evaluationEvents.length > 0
+      ) {
+        // A head reads every round; anyone else may only list their own
+        // (the rules refuse an unfiltered list), which is also all they
+        // could restore.
+        const isHead =
+          team.ownerId === user.uid || team.coachRoles?.[user.uid] === "head";
+        try {
+          const snap = await getDocs(
+            buildEvalRoundsQuery(
+              db,
+              appId,
+              activeTeamId,
+              isHead ? "head" : "assistant",
+              user.uid,
+            ),
+          );
+          if (snap.metadata?.fromCache === false) {
+            evalRounds = [
+              ...snap.docs.map((d) => ({ id: d.id })),
+              // A team not drained yet still keeps rounds in the legacy
+              // array; those exist too.
+              ...rawEvalEventsRef.current,
+            ];
+          }
+        } catch {
+          // Unreadable: stays unknown, and the lane is reported as skipped.
+        }
+        // The team may have changed while the read was in flight.
+        if (loadedTeamIdRef.current !== activeTeamId) return null;
+      }
+      const plan = planBackupLaneRestore(
+        backup,
+        { signups, evalRounds },
+        user.uid,
+      );
+      if (backupLanePlanIsEmpty(plan)) return null;
+      beginWrite();
+      const result = await runBackupLaneRestore(db, appId, activeTeamId, plan);
+      endWrite(result.failed === 0);
+      return describeBackupLaneRestore(plan, result);
+    },
+    [activeTeamId, user, beginWrite, endWrite],
+  );
+
   const {
     uploadScheduleCsv,
     uploadStatsCsv,
@@ -2493,6 +2783,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     activeTeamId,
     toast,
     confirm,
+    restoreBackupLanes,
   });
 
   // ----- Evaluation CRUD ----- (extracted to src/hooks/useEvaluationCrud.ts)
@@ -2596,10 +2887,84 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     teamId: activeTeamId,
   });
 
+  // Take ONE coach off the team: arrayRemove on `members` plus a delete of
+  // just their coachRoles key. This used to go through updateTeam as
+  // `{ members: <this device's list minus them>, coachRoles: <this device's
+  // map minus them> }` — a whole-list write, so a coach who joined with the
+  // code in the seconds since this device last heard from the server was
+  // silently dropped along with the one being removed (and any role the
+  // owner had just changed on another device was reverted).
+  const removeTeamMember = useCallback(
+    (uid: string) => {
+      if (!activeTeamId || !uid) return;
+      if (loadedTeamIdRef.current !== activeTeamId) return;
+      const prev = teamDataRef.current || {};
+      const prevRoles: Record<string, string> = prev.coachRoles || {};
+      const hadRole = Object.prototype.hasOwnProperty.call(prevRoles, uid);
+      const { [uid]: _dropped, ...nextRoles } = prevRoles;
+      const patch = {
+        members: (Array.isArray(prev.members) ? prev.members : []).filter(
+          (m: string) => m !== uid,
+        ),
+        coachRoles: nextRoles,
+      };
+      const prevValues = {
+        members: prev.members,
+        coachRoles: prev.coachRoles,
+      };
+      setTeamData((p: any) => ({ ...p, ...patch })); // optimistic
+      const ref = doc(
+        db,
+        "artifacts",
+        appId,
+        "public",
+        "data",
+        "teams",
+        activeTeamId,
+      );
+      beginWrite();
+      // FieldPath, not "coachRoles.<uid>": a uid is opaque, and a dotted
+      // string path would split on any "." inside it.
+      const write = hadRole
+        ? updateDoc(
+            ref,
+            "members",
+            arrayRemove(uid),
+            new FieldPath("coachRoles", uid),
+            deleteField(),
+          )
+        : updateDoc(ref, "members", arrayRemove(uid));
+      write.then(
+        () => {
+          endWrite(true);
+          lastPersistErrorRef.current = null;
+        },
+        (e) => {
+          endWrite(false);
+          const code = errCode(e);
+          const message = errMessage(e);
+          lastPersistErrorRef.current = { code, message };
+          console.error("[removeTeamMember] write failed", code, message);
+          setTeamData((cur: any) =>
+            revertOptimisticUpdate(cur, patch, prevValues),
+          );
+          toast.push({
+            kind: "error",
+            title: "Couldn't remove that coach",
+            message: `They are still on the team. Check your connection and try again. (${code || "error"}${message ? ": " + message : ""})`,
+            duration: 0,
+          });
+        },
+      );
+    },
+    [activeTeamId, toast, beginWrite, endWrite],
+  );
+
   const { setCoachRole, removeMember, addCoach, removeCoach } =
     useTeamMembership({
       teamDataRef,
       updateTeam,
+      removeTeamMember,
       user,
     });
   const { regenerateJoinCode, joinTeamByCode } = useInviteFlows({
@@ -2770,6 +3135,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // write-effects that gate on server confirmation.
   useEffect(() => {
     if (!activeTeamId || !user) return;
+    lanesTeamIdRef.current = activeTeamId;
     // The refs' OBJECTS are stable (only their fields mutate) — hoisted so the
     // cleanup mutates the same objects the callbacks armed.
     const landed = signupSubsLandedRef.current;
@@ -2822,6 +3188,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     );
     return () => {
       unsubs.forEach((u) => u());
+      lanesTeamIdRef.current = null;
       // Reset so the next team re-proves itself from scratch: its doc snapshot
       // paints its own legacy arrays until ITS subscriptions land, and the
       // backfill/drop guards below can never read another team's docs or id
@@ -3161,12 +3528,36 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   // against re-firing during the brief window between the write and the
   // next snapshot — the user shouldn't see a toast about it on every page
   // reload.
+  //
+  // It must reason from the team's REAL, SERVER-CONFIRMED doc and nothing
+  // else. It used to gate on loadingActive alone, which was still false in
+  // the first commit after the team id landed — so on every cold load it
+  // judged the placeholder (no ownerId, no members: "unowned, nobody else
+  // here") and wrote `{ ownerId: me, members: [me] }` before the doc had been
+  // read. For a head coach that write replaced `members` wholesale and threw
+  // every assistant off the team; for an assistant it was rejected by the
+  // rules and surfaced as "Save failed"; for a deleted team it re-created the
+  // doc. Hence three bars, all of which the placeholder fails:
+  //   - loadedTeamIdRef: an existing doc for THIS team has been applied to
+  //     teamData (it is set only in the snapshot's exists() branch);
+  //   - teamDocServerConfirmed: that picture came from the server, not a
+  //     cache that may predate the real owner's claim;
+  //   - the write is an updateDoc, which cannot create a missing doc, and it
+  //     sends `ownerId` only — never `members` (see below).
   useEffect(() => {
     if (!authReady || !user || !activeTeamId) return;
     if (loadingActive) return;
+    if (loadedTeamIdRef.current !== activeTeamId) return;
+    if (!teamDocServerConfirmed) return;
     if (teamData.ownerId) return;
     if (migrationAttemptedRef.current.has(activeTeamId)) return;
     const members = Array.isArray(teamData.members) ? teamData.members : [];
+    // Only a coach who is already ON the team may claim it. The rules require
+    // membership to write (or even read) the doc, so a loaded team that does
+    // not list this user is a picture that cannot be trusted — and the claim
+    // then touches `ownerId` and nothing else: this effect never adds anyone
+    // to `members`.
+    if (!members.includes(user.uid)) return;
     const otherMembers = members.filter(
       (uid: string) => uid && uid !== user?.uid,
     );
@@ -3179,13 +3570,28 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       return;
     }
     migrationAttemptedRef.current.add(activeTeamId);
-    const nextMembers = members.includes(user.uid)
-      ? members
-      : [...members, user.uid];
-    persistTeamRef.current?.({
-      ownerId: user.uid,
-      members: nextMembers,
-    });
+    const ref = doc(
+      db,
+      "artifacts",
+      appId,
+      "public",
+      "data",
+      "teams",
+      activeTeamId,
+    );
+    // `members` is not written at all: a list is this device's copy, and
+    // sending it back drops any coach who joined since that copy was read.
+    beginWrite();
+    updateDoc(ref, { ownerId: user.uid }).then(
+      () => endWrite(true),
+      (e) => {
+        // Background housekeeping the coach never asked for: no toast. A
+        // rejection means the rules saw an owner or other members this
+        // device did not, which is exactly when the claim must not land.
+        console.warn("Legacy owner auto-claim rejected", errCode(e));
+        endWrite(false);
+      },
+    );
   }, [
     authReady,
     user,
@@ -3194,6 +3600,9 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
     teamData.members,
     teamData.coachRoles,
     loadingActive,
+    teamDocServerConfirmed,
+    beginWrite,
+    endWrite,
   ]);
 
   // PR K — Email eval prompts (client-only). When the HC opens the app
@@ -3208,6 +3617,10 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => {
     if (!authReady || !user || !activeTeamId) return;
     if (loadingActive) return;
+    // The cadence must be judged on THIS team's loaded doc — never on the
+    // placeholder or (mid-switch) the previous team's data, whose "eval due"
+    // would stamp a cool-off on the wrong team and mail the wrong coaches.
+    if (loadedTeamIdRef.current !== activeTeamId) return;
     if (realRole !== "head") return; // only the head fires the batch
     if (emailPromptAttemptedRef.current.has(activeTeamId)) return;
     const status = emailPromptStatus(teamData);
@@ -3531,6 +3944,10 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       // deep link bounces the coach out of the page they opened.
       signupsReady,
       signupsDenied,
+      // Same question for the two entity lanes: has this team's games /
+      // players list actually been delivered? (See laneReady.)
+      gamesReady,
+      playersReady,
       gamesServerConfirmed,
       teamDocServerConfirmed,
     }),
@@ -3555,6 +3972,8 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       resyncPublicMirror,
       signupsReady,
       signupsDenied,
+      gamesReady,
+      playersReady,
       gamesServerConfirmed,
       teamDocServerConfirmed,
       dismissLineupUndoToast,

@@ -18,7 +18,7 @@ const player = {
   ],
 };
 
-const renderPage = (path: string) =>
+const renderPage = (path: string, ctxOver: any = {}) =>
   renderWithProviders(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -38,6 +38,7 @@ const renderPage = (path: string) =>
           pitchingFormat: "Kid Pitch",
           primaryColor: "#1d4ed8",
         },
+        ...ctxOver,
       },
     },
   );
@@ -62,6 +63,17 @@ describe("StatTrendPage", () => {
   it("redirects an unknown player to the roster", () => {
     renderPage("/roster/nope/trend/avg");
     expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();
+  });
+
+  // The roster arrives on its own listener after the app's loading gate
+  // clears, so a missing id on the first frames isn't an unknown player yet.
+  it("holds a loader instead of bouncing while the roster is still arriving", () => {
+    renderPage("/roster/p1/trend/avg", {
+      team: { players: [] },
+      playersReady: false,
+    });
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("ROSTER LIST")).not.toBeInTheDocument();
   });
 
   it("Back falls back to the player's profile on a deep link", () => {

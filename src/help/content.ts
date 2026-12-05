@@ -7,6 +7,7 @@
 
 import { fuzzyScore } from "../utils/fuzzy";
 import { featureEnabled, TeamFeatureId } from "../constants/features";
+import { PLAYING_TIME_MODES } from "../constants/ui";
 
 export type HelpCategoryId =
   | "getting-started"
@@ -307,6 +308,10 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "Add unavailable dates on a player's profile and the generator benches them for those games automatically. Parents can also submit dates through the Availability portal; their submissions merge onto the player's absence list.",
       },
       {
+        heading: "Out for part of a day",
+        body: "An absence can cover only part of a day — a dentist appointment from 9 to noon. The player's profile lists those under Part of the day with the hours and the reason, and the player is only held out of a game being played during those hours — a morning appointment doesn't cost them an evening game. A game with no start time counts the player out, to be safe.",
+      },
+      {
         heading: "Departed players",
         body: "When a player leaves mid-season, mark them departed instead of deleting them. They drop out of lineups and rotations, but their stats and evaluation history stay on the books.",
       },
@@ -377,6 +382,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       {
         body: "Already keeping the schedule in GameChanger? Paste the team's calendar feed URL to sync games in — re-syncing updates dates and opponents in place and never touches scores or lineups on games already played.",
       },
+      {
+        heading: "From a spreadsheet",
+        body: "Schedule tab → Import Schedule → Upload CSV takes a spreadsheet with a date and an opponent per row, plus optional time, location and home/away columns. Uploading the same file again adds only the games that aren't on the schedule yet, and tells you how many it left alone.",
+      },
     ],
     related: ["game-types-and-flags", "scores-postponements", "calendar-link"],
     cta: { label: "Add a game", tab: "schedule", uiAction: "addGame" },
@@ -395,7 +404,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "A link that stays current",
-        body: "The head coach can create a calendar link. A calendar that subscribes to it follows the schedule on its own: move or add a game and it shows up there, usually within a few hours (each calendar app decides how often it checks). Any coach can copy the link to send to families.",
+        body: "The head coach can create a calendar link. A calendar that subscribes to it follows the schedule on its own: move or add a game and it shows up there, usually within a few hours (each calendar app decides how often it checks). Any coach can copy the link to send to families. A game you postpone or cancel stays on subscribed calendars marked as cancelled, so families see it was called off instead of it silently vanishing.",
       },
       {
         heading: "Who can see it",
@@ -512,7 +521,47 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "Every build, re-roll, swap, batting-order move and attendance tap saves on its own a moment later — switching games or closing the app won't lose it. If another coach changes the same game while you're editing, autosave pauses and you choose: Save Game Data keeps yours, reopening the game loads theirs.",
       },
     ],
-    related: ["lineup-locks-editing", "batting-order", "game-types-and-flags"],
+    related: [
+      "lineup-locks-editing",
+      "batting-order",
+      "game-types-and-flags",
+      "tournament-playing-time",
+    ],
+    cta: { label: "Open Schedule", tab: "schedule" },
+  },
+  {
+    id: "tournament-playing-time",
+    category: "lineups",
+    title: "Tournament playing time",
+    summary:
+      "How much the bench plays in Tournament games: balanced, a guaranteed minimum, or starters all game.",
+    keywords:
+      "tournament playing time travel starters bench minimum innings balanced usssa sub sit mode",
+    sections: [
+      {
+        body: "Rec games always rotate fairly — that never changes. For Tournament (USSSA) games you choose how the bench is used, under Settings → Tournament playing time:",
+        // The same labels and one-line descriptions the Settings and
+        // per-game selects show (constants/ui.ts), so the article can't
+        // drift from the control.
+        list: PLAYING_TIME_MODES.map(
+          (m) =>
+            `${m.label} — ${m.description}.${m.value === "balanced" ? " This is the default." : ""}`,
+        ),
+      },
+      {
+        heading: "One game at a time",
+        body: "A single game can run differently from the rest — a bracket final, say. Open the game, expand Game details and set Playing time. Team default follows the team setting; anything else applies to that game only, and the choice shows in the Game details summary line. Build or re-roll the lineup after changing it.",
+      },
+      {
+        body: "The setting only shapes how lineups are built. It has nothing to do with the Playing Time Tracking switch under Settings → Features, which only shows or hides the playing-time report.",
+      },
+    ],
+    related: [
+      "lineup-generator",
+      "tournament-weekends",
+      "bench-equity-variety",
+      "feature-toggles",
+    ],
     cta: { label: "Open Schedule", tab: "schedule" },
   },
   {
@@ -584,6 +633,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
     ],
     related: ["lineup-generator", "gamechanger-import"],
+    // The page and its Home tile go with the Playing Time Tracking switch.
+    featureId: "playingTime",
     cta: { label: "Open Home", tab: "home" },
   },
 
@@ -807,6 +858,10 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "The Stats tab shows every player's season line — batting, fielding, and pitching — sortable by any column, plus leaderboards for the headline stats. It's performance only: innings, bench time and rotation live on the Playing Time page instead.",
       },
       {
+        heading: "Who counts as a leader",
+        body: "Team Leaders, the season report and the awards only name a player who has earned it: a counting stat (HR, RBI, steals) needs at least one, a hitting rate needs a plate appearance per team game played (and never fewer than 5), a fielding rate needs 5 chances, and a pitching rate needs innings on the mound. Players who tie are all listed. Before any stats are in, the panels say so instead of crowning someone at .000.",
+      },
+      {
         heading: "Recent form",
         body: "With per-game imports, recent form compares a player's last 3 games against the games before them, so you can see who's heating up before the season averages catch up. It goes by on-base percentage, so walks count. A player is Hot or Cold only when the change is bigger than the usual swing from luck for that many trips to the plate; a 2-for-3 day isn't a streak. Hover a Form cell to see the numbers behind it.",
       },
@@ -960,10 +1015,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       "availability parent portal absence submit vacation dates merge game practice days calendar",
     sections: [
       {
-        body: "Share the availability link and parents mark the dates their kid is out — no account needed. Submissions that clearly match a roster player merge onto that player's absences; ambiguous ones wait in a match queue for you to resolve.",
+        body: "Share the availability link and parents mark the dates their kid is out — no account needed. A submission whose birthdate matches one roster player merges onto that player's absences on its own; anything else — a name with no birthdate, or a birthdate two players share — waits in a match queue for you to resolve.",
       },
       {
-        body: "Once merged, the lineup generator benches the player for those dates automatically.",
+        body: "For each date a parent can add a start and end time and a reason. A date with times only keeps the player out of a game played during those hours; a date without them counts for the whole day. Once merged, the lineup generator benches the player for the games those dates cover automatically.",
       },
       {
         body: "Turn on “Show game and practice days on the form” in the Availability tab and the form's calendar marks the days you play or practice, so families know which dates matter. It shares dates only — no times, places or opponents — with anyone who has the link. Off until you turn it on.",
@@ -1025,10 +1080,14 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "League rules & pitching format",
-        body: "Pick your league rule set and pitching format here. These drive pitch-eligibility math, the catcher cap, and lineup recommendations — get them right before you generate lineups, not after.",
+        body: "Pick your league rule set and pitching format here. These drive pitch-eligibility math, the catcher cap, and lineup recommendations — get them right before you generate lineups, not after. Tournament playing time, next to them, sets how much the bench plays in Tournament games.",
+      },
+      {
+        heading: "Home location",
+        body: "Your town and state, or a ZIP. The game-day forecast on Home uses it when a game's location is only a field name it can't place on a map.",
       },
     ],
-    related: ["lineup-generator", "feature-toggles"],
+    related: ["lineup-generator", "tournament-playing-time", "feature-toggles"],
     headOnly: true,
     cta: { label: "Open Settings", tab: "settings" },
   },
@@ -1041,7 +1100,11 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: "toggle feature hide tab disable module enable switch off",
     sections: [
       {
-        body: "Settings lets you switch off optional modules: Practices, Stats, Depth Chart, Tryouts, Player Interest, Player Info, Availability, and Finances. A toggle hides the tab and its routes for every coach; the core surfaces (Home, Roster, Schedule, Evaluation, Settings) can never be turned off.",
+        body: "Settings lets you switch off optional modules: Practices, Stats, Playing Time Tracking, Depth Chart, Tryouts, Player Interest, Player Info, Availability, and Finances. A toggle hides the tab and its routes for every coach; the core surfaces (Home, Roster, Schedule, Evaluation, Settings) can never be turned off.",
+      },
+      {
+        heading: "Stats and Playing Time Tracking",
+        body: "Stats off also hides the Season Report, the Awards and the per-stat trend pages, which are built on it. Playing Time Tracking is separate: off, the Bench Equity tile leaves Home and the Playing Time page closes — for a team that doesn't balance innings. It is a reporting switch only; lineups are built exactly the same either way.",
       },
       {
         body: "Public portal links keep working when a feature is hidden — closing intake is a separate control. Flip a feature back on anytime; nothing is deleted.",
@@ -1113,7 +1176,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "What gets cleared",
-        body: "Games, current-season stats, and evaluation rounds reset for the new season. Released players leave the active roster; accepted tryout signups you promote come onto it. Archiving also frees storage space in the team document.",
+        body: "Games, current-season stats, and evaluation rounds reset for the new season, along with injury statuses, the catching log, manual award picks, the tryout phase and each player's Returning answer. Released players leave the active roster — and the depth chart and fee-exemption list with it; accepted tryout signups you promote come onto it. Archiving also frees storage space in the team document.",
       },
     ],
     related: ["tryout-grading", "development-view"],

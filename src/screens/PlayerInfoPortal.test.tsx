@@ -4,9 +4,16 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { getDoc } from "firebase/firestore";
 import { answerGetDoc, portalDocs } from "./portalTestDocs";
 import { newSignupId, upsertSignupDoc } from "../utils/tryoutSignupDocs";
+import { signInAnonymously } from "firebase/auth";
+import { auth } from "../firebase";
 
 // Stub Firebase so the public portal renders without a real backend.
-vi.mock("../firebase", () => ({ auth: {}, appId: "app", db: {} }));
+vi.mock("../firebase", () => ({
+  // A visitor with no session, unless a test signs a coach in.
+  auth: { currentUser: null, authStateReady: () => Promise.resolve() },
+  appId: "app",
+  db: {},
+}));
 vi.mock("firebase/auth", () => ({
   signInAnonymously: vi.fn(() => Promise.resolve()),
 }));
@@ -161,5 +168,29 @@ describe("PlayerInfoPortal — offline vs. a dead link", () => {
       await screen.findByText(/not found or has been deactivated/i),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
+  });
+});
+
+// Opening your own link in the browser you coach from used to replace the
+// coach session with an anonymous one — signing every tab out of the app.
+describe("PlayerInfoPortal — whose session opens the form", () => {
+  const mockSignIn = signInAnonymously as unknown as ReturnType<typeof vi.fn>;
+  beforeEach(() => mockSignIn.mockClear());
+
+  it("does not sign a signed-in coach out", async () => {
+    (auth as any).currentUser = { uid: "coach-1", isAnonymous: false };
+    try {
+      renderPortal();
+      await screen.findByText("Submit Player Info");
+      expect(mockSignIn).not.toHaveBeenCalled();
+    } finally {
+      (auth as any).currentUser = null;
+    }
+  });
+
+  it("gives a visitor with no session an anonymous one", async () => {
+    renderPortal();
+    await screen.findByText("Submit Player Info");
+    expect(mockSignIn).toHaveBeenCalledTimes(1);
   });
 });

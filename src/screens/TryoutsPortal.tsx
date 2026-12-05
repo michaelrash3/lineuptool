@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { signInAnonymously } from "firebase/auth";
 import { auth, appId, db } from "../firebase";
 import { APP_NAME } from "../constants/ui";
 import {
@@ -14,6 +13,7 @@ import { newSignupId, upsertSignupDoc } from "../utils/tryoutSignupDocs";
 import { formatTryoutSignupLabel, tryoutSignupLabels } from "../utils/tryouts";
 import { applyTeamInkVars } from "../utils/contrast";
 import { reportError } from "../utils/errorReporter";
+import { ensurePortalSession } from "../utils/portalAuth";
 import { resolvePortalTeam } from "../utils/portalLinks";
 import { dateToIsoLocal, formatLongDate } from "../utils/dates";
 import { Button, Eyebrow } from "../components/shared";
@@ -173,7 +173,10 @@ export const TryoutsPortal = () => {
     };
     const init = async () => {
       try {
-        await signInAnonymously(auth);
+        // Not signInAnonymously() outright: that would replace a signed-in
+        // coach's session and sign them out of the app (see
+        // ensurePortalSession).
+        await ensurePortalSession(auth);
       } catch (err) {
         // Non-fatal: the public mirror is world-readable, so the page can still
         // load. Log for diagnostics in case auth is consistently failing.

@@ -2,6 +2,7 @@ import React, { memo, useState, useId } from "react";
 import { Icons } from "../icons";
 import { useTeam, useToast } from "../contexts";
 import { ShareLinkBlock } from "./PortalShareCard";
+import { useToday } from "../hooks/useToday";
 import {
   formatTryoutSignupLabel,
   resolveTryoutTarget,
@@ -20,7 +21,9 @@ import {
 const TryoutDatesPanel = memo(({ team, updateTeam, toast }: any) => {
   const fieldId = useId();
   const [date, setDate] = useState("");
-  const today = new Date().toISOString().slice(0, 10);
+  // The LOCAL date: the UTC one rolls over at 6–8 pm in US time zones, which
+  // dropped tonight's tryout out of the upcoming list while it was running.
+  const today = useToday();
   const dates: string[] = Array.isArray(team.tryoutDates)
     ? Array.from(
         new Set<string>(
@@ -194,6 +197,7 @@ const TryoutTargetPicker = memo(({ team, updateTeam }: any) => {
 });
 
 export const TryoutControlsPanel = memo(() => {
+  const today = useToday();
   const {
     team,
     updateTeam,
@@ -243,8 +247,7 @@ export const TryoutControlsPanel = memo(() => {
             {" · "}
             {
               (team.tryoutDates || []).filter(
-                (d: any) =>
-                  String(d || "") >= new Date().toISOString().slice(0, 10),
+                (d: any) => String(d || "") >= today,
               ).length
             }{" "}
             upcoming date(s)

@@ -13,16 +13,28 @@ const setup = (teamOver: any = {}) => {
     players: [],
     ...teamOver,
   };
+  // ONE ref for the hook's lifetime, like the provider's: a test moves
+  // `teamDataRef.current` forward to play "the team as it is by the time the
+  // coach taps Undo".
+  const teamDataRef: { current: any } = { current: teamData };
   const { result } = renderHook(() =>
     usePracticeCrud({
-      teamDataRef: { current: teamData },
+      teamDataRef,
       updateTeam,
       updateTeamArrays,
       toast,
       confirm,
     }),
   );
-  return { result, teamData, updateTeam, updateTeamArrays, toast, confirm };
+  return {
+    result,
+    teamData,
+    teamDataRef,
+    updateTeam,
+    updateTeamArrays,
+    toast,
+    confirm,
+  };
 };
 
 describe("usePracticeCrud — practices", () => {
@@ -83,6 +95,56 @@ describe("usePracticeCrud — practices", () => {
       key: "practices",
       id: "p1",
     });
+  });
+
+  it("Undo re-adds the deleted practice — and nothing it writes can remove or revert another", async () => {
+    // Undo used to write the pre-delete practices list back whole: a
+    // practice another coach added while the toast was up was deleted, and
+    // attendance saved since on any other practice was reverted.
+    const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
+      practices: [
+        { id: "p1", date: "2026-05-01", attendance: { a: true } },
+        { id: "p2", date: "2026-05-03", attendance: {} },
+      ],
+    });
+    await act(async () => result.current.removePractice("p1"));
+    const afterDelete = applyTeamOps(
+      teamData,
+      updateTeamArrays.mock.calls[0][0],
+    );
+    const since = {
+      ...afterDelete,
+      practices: [
+        // Attendance taken at the other practice since...
+        { ...afterDelete.practices[0], attendance: { a: true, b: false } },
+        // ...and a new practice scheduled.
+        { id: "p3", date: "2026-05-08" },
+      ],
+    };
+    teamDataRef.current = since;
+    const undo = (toast.push as jest.Mock).mock.calls[0][0].action;
+    expect(undo.label).toBe("Undo");
+    act(() => undo.onClick());
+    // One append of exactly the practice that was deleted.
+    expect(updateTeamArrays.mock.calls[1][0]).toEqual({
+      op: "append",
+      key: "practices",
+      entries: [{ id: "p1", date: "2026-05-01", attendance: { a: true } }],
+    });
+    const restored = applyTeamOps(since, updateTeamArrays.mock.calls[1][0]);
+    expect(restored.practices.map((p: any) => p.id).sort()).toEqual([
+      "p1",
+      "p2",
+      "p3",
+    ]);
+    expect(
+      restored.practices.find((p: any) => p.id === "p2").attendance,
+    ).toEqual({ a: true, b: false });
+
+    // Already back (tapped twice, or the delete never landed): no write.
+    teamDataRef.current = restored;
+    act(() => undo.onClick());
+    expect(updateTeamArrays).toHaveBeenCalledTimes(2);
   });
 });
 

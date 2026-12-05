@@ -15,6 +15,12 @@ import {
   type StatDisplayKind,
 } from "../../utils/stats";
 import { rosterOnly } from "../../utils/subPlayers";
+import {
+  leaderNames,
+  statLeader,
+  teamGamesPlayed,
+  type LeaderQualifier,
+} from "../../utils/statLeaders";
 
 // /awards — auto season awards / superlatives. Each award nominates a winner
 // straight from the team's data; the coach can override per award (persisted
@@ -151,27 +157,29 @@ export const AwardsPage = memo(() => {
   interface Award {
     id: string;
     label: string;
-    auto: { playerId: string; value: string } | null;
+    // `tiedWith`: the other players level on the winning number, so the coach
+    // can see the auto pick was a tie-break and choose between them.
+    auto: { playerId: string; value: string; tiedWith?: string } | null;
   }
 
+  // The shared leader rule (utils/statLeaders.ts): a winner has to have a
+  // real sample behind the number, so a roster with no stats yet has no
+  // winners — and no certificates to print.
+  const gamesPlayed = useMemo(() => teamGamesPlayed(games), [games]);
   const leaderBy = (
     get: (s: any) => number | undefined,
     hi: boolean,
     kind: StatDisplayKind,
-    needsIp?: boolean,
-  ) => {
-    let best: any = null;
-    let bestVal: number | undefined;
-    for (const p of players) {
-      const v = get(p.stats);
-      if (v === undefined) continue;
-      if (needsIp && !(read(p.stats, "pIp", "ip") || 0)) continue;
-      if (bestVal === undefined || (hi ? v > bestVal : v < bestVal)) {
-        bestVal = v;
-        best = p;
-      }
-    }
-    return best ? { playerId: best.id, value: fmt(bestVal, kind) } : null;
+    qualifier: LeaderQualifier,
+  ): Award["auto"] => {
+    const lead = statLeader(players, { get, hi, qualifier }, gamesPlayed);
+    if (!lead) return null;
+    const [first, ...rest] = lead.players;
+    return {
+      playerId: first.id,
+      value: fmt(lead.value, kind),
+      ...(rest.length ? { tiedWith: leaderNames(rest) } : {}),
+    };
   };
 
   const awards: Award[] = useMemo(() => {
@@ -179,27 +187,32 @@ export const AwardsPage = memo(() => {
       {
         id: "topHitter",
         label: "Top Hitter (OPS)",
-        auto: leaderBy((s) => read(s, "ops"), true, "dec3"),
+        auto: leaderBy((s) => read(s, "ops"), true, "dec3", "pa"),
       },
       {
         id: "rbiLeader",
         label: "RBI Leader",
-        auto: leaderBy((s) => read(s, "rbi"), true, "int"),
+        auto: leaderBy((s) => read(s, "rbi"), true, "int", "count"),
       },
       {
         id: "speedster",
         label: "Speedster (SB)",
-        auto: leaderBy((s) => read(s, "sb"), true, "int"),
+        auto: leaderBy((s) => read(s, "sb"), true, "int", "count"),
       },
       {
         id: "hustle",
         label: "Hustle (QAB%)",
-        auto: leaderBy((s) => read(s, "qab"), true, "pct"),
+        auto: leaderBy((s) => read(s, "qab"), true, "pct", "pa"),
       },
       {
         id: "ironGlove",
         label: "Golden Glove (FPCT)",
-        auto: leaderBy((s) => read(s, "fFpct", "fpct"), true, "dec3"),
+        auto: leaderBy(
+          (s) => read(s, "fFpct", "fpct"),
+          true,
+          "dec3",
+          "chances",
+        ),
       },
       { id: "mostImproved", label: "Most Improved", auto: improver },
       { id: "ironman", label: "Iron Man (Attendance)", auto: ironman },
@@ -208,12 +221,12 @@ export const AwardsPage = memo(() => {
       list.splice(5, 0, {
         id: "ace",
         label: "Ace (ERA)",
-        auto: leaderBy((s) => read(s, "pEra", "era"), false, "dec2", true),
+        auto: leaderBy((s) => read(s, "pEra", "era"), false, "dec2", "ip"),
       });
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [players, improver, ironman, isKidPitch]);
+  }, [players, improver, ironman, isKidPitch, gamesPlayed]);
 
   // Resolve each award's winner: coach override wins, else the auto nominee.
   const resolved = awards.map((a) => {
@@ -333,6 +346,11 @@ export const AwardsPage = memo(() => {
                       </span>
                     )}
                   </div>
+                  {!a.isOverridden && a.auto?.tiedWith && (
+                    <div className="text-[11px] font-medium text-ink-3">
+                      Tied with {a.auto.tiedWith} — pick one to settle it.
+                    </div>
+                  )}
                 </div>
                 <select
                   value={overrides[a.id] ?? ""}

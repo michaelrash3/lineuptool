@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { Icons } from "../../icons";
 import { PageShell } from "../../components/PageShell";
+import { ScreenLoader } from "../../components/LoadingScreens";
 import { useBackOrFallback } from "../../hooks/usePageNav";
 import { findPlayerByParam } from "../../utils/playerSlug";
 import { useTeam } from "../../contexts";
@@ -318,10 +319,16 @@ export const EvalTrendView = memo(
 // back on the evaluation tab.
 export const EvalTrendPage = memo(() => {
   const { playerId } = useParams();
-  const { team, user, currentRole } = useTeam();
+  const { team, user, currentRole, playersReady } = useTeam();
   const back = useBackOrFallback("/evaluation");
   const player = findPlayerByParam(playerId, (team.players || []) as Player[]);
-  if (currentRole === "assistant" || !player) {
+  if (currentRole === "assistant") {
+    return <Navigate to="/evaluation" replace />;
+  }
+  if (!player) {
+    // The roster arrives on its own listener after the app's loading gate
+    // clears — an id missing from a list that hasn't landed isn't unknown yet.
+    if (playersReady === false) return <ScreenLoader />;
     return <Navigate to="/evaluation" replace />;
   }
   return (

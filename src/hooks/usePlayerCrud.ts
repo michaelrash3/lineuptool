@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import type { Firestore } from "firebase/firestore";
-import { blankStats, genId } from "../utils/helpers";
+import { blankStats, genId, slimGame } from "../utils/helpers";
 import { saveEvalRound } from "../utils/evalRounds";
+import { stableStringify } from "../utils/teamEntityDocs";
 import type {
   ConfirmContextValue,
   EvaluationEvent,
@@ -33,6 +34,12 @@ interface UsePlayerCrudArgs {
 }
 
 // The record a brand-new roster player starts as (addPlayer / addPlayers).
+// Structural equality for the undo below ("is this field still exactly what
+// the removal left?"). Key order is ignored: one side may be a Firestore
+// snapshot and the other a locally spread object.
+const sameValue = (a: unknown, b: unknown): boolean =>
+  stableStringify(a) === stableStringify(b);
+
 const newPlayerRecord = (form: any) => ({
   id: form.id || genId("p"),
   name: String(form.name || "").trim(),
@@ -181,10 +188,12 @@ export const usePlayerCrud = ({
       });
       if (!ok) return;
 
-      // Snapshot the pre-delete shapes for Undo. A mistap here cascades
+      // Remember the pre-delete shapes for Undo. A mistap here cascades
       // through games / batting orders / attendance / pitch counts / eval
       // grades — a partial restore (just the roster row) would still leave
-      // the player absent from the rest, so Undo has to revert all of them.
+      // the player absent from the rest, so Undo has to put all of them back.
+      // They are a REFERENCE for what this removal took out, never something
+      // Undo writes back whole (see the Undo handler).
       const prevPlayers = teamDataRef.current.players;
       const prevGames = teamDataRef.current.games || [];
       const prevEvents = teamDataRef.current.evaluationEvents || [];
@@ -255,16 +264,8 @@ export const usePlayerCrud = ({
         // (game.pitchPlan) — strip the removed player there too, mirroring the
         // tournament pitchPlan strip below, or their plan entry lingers
         // invisibly and keeps folding into cross-game rest math. null (not
-        // absent) is the "plan cleared" write shape. The wholesale prevGames
-        // snapshot above already carries the pre-strip plan, so Undo restores
-        // it with the rest of the game.
-        // Standalone week-planner plans live on the game itself
-        // (game.pitchPlan) — strip the removed player there too, mirroring the
-        // tournament pitchPlan strip below, or their plan entry lingers
-        // invisibly and keeps folding into cross-game rest math. null (not
-        // absent) is the "plan cleared" write shape. The wholesale prevGames
-        // snapshot above already carries the pre-strip plan, so Undo restores
-        // it with the rest of the game.
+        // absent) is the "plan cleared" write shape. prevGames above carries
+        // the pre-strip plan, which is what Undo puts back.
         if (Array.isArray(g.pitchPlan)) {
           const kept = g.pitchPlan.filter((e: any) => e?.playerId !== id);
           if (kept.length !== g.pitchPlan.length)
@@ -325,38 +326,131 @@ export const usePlayerCrud = ({
         duration: 10000,
         action: {
           label: "Undo",
-          // Undo deliberately restores the captured snapshots wholesale —
-          // reverting to the pre-delete state IS its semantics, so the
-          // residual last-write-wins here is the intended outcome.
+          // Undo puts back WHAT THIS REMOVAL TOOK OUT, onto the team as it is
+          // when the coach taps it — never the pre-delete arrays. It used to
+          // write those back whole, and the toast stays up for ten seconds:
+          // a player another coach added in that window was deleted (absent
+          // from the snapshot reads as "removed"), a score entered since was
+          // reverted, a game added since was dropped. So, per entity:
+          //   - the roster row is re-added if it is still gone;
+          //   - in each game that still exists, a field the removal changed
+          //     goes back to its pre-delete value ONLY while it still holds
+          //     exactly what the removal left (nobody has edited it since),
+          //     and the player's own attendance / pitch-count entry is
+          //     re-added on its own — never the whole map;
+          //   - tournament pitch plans and eval grades the same way.
+          // Anything created, deleted or edited since is left alone.
           onClick: () => {
-            updateTeamArrays([
-              {
-                op: "mapEntries",
+            const now = teamDataRef.current || {};
+            const nowGames: Game[] = now.games || [];
+            const ops: TeamArrayUpdate[] = [];
+
+            if (
+              removedPlayer &&
+              !(now.players || []).some((p: Player) => p.id === id)
+            ) {
+              ops.push({
+                op: "append",
                 key: "players",
-                map: () => prevPlayers as Player[],
-              },
-              {
+                entries: [removedPlayer as Player],
+              });
+            }
+
+            const gameBefore = new Map<string, any>(
+              (prevGames as Game[]).map((g) => [g.id, g]),
+            );
+            const restoreInGame = (g: any) => {
+              const before = gameBefore.get(g.id);
+              if (!before) return g; // added since: never touched
+              const stripped = stripFromGame(before);
+              // "Still what the removal left" is judged in the STORED shape:
+              // games are slimmed on their way to Firestore, so the copy on
+              // screen now may spell a lineup slot differently from the
+              // pre-delete object this closure captured.
+              const left = slimGame(stripped) as Record<string, unknown>;
+              const held = slimGame(g) as Record<string, unknown>;
+              let next = g;
+              for (const field of [
+                "lineup",
+                "originalLineup",
+                "battingLineup",
+                "pitchPlan",
+              ]) {
+                // Not changed by the removal, or changed again since.
+                if (sameValue(stripped[field], before[field])) continue;
+                if (!sameValue(held[field], left[field])) continue;
+                next = { ...next, [field]: before[field] };
+              }
+              for (const field of ["attendance", "pitchCounts"]) {
+                const had = before[field];
+                if (!had || !(id in had)) continue;
+                const current = g[field] || {};
+                if (id in current) continue;
+                next = { ...next, [field]: { ...current, [id]: had[id] } };
+              }
+              return next;
+            };
+            if (nowGames.some((g) => restoreInGame(g) !== g)) {
+              ops.push({
                 op: "mapEntries",
                 key: "games",
-                map: () => prevGames as Game[],
-              },
-              ...(touchesTournaments
-                ? [
-                    {
-                      op: "mapEntries",
-                      key: "tournaments",
-                      map: () => prevTournaments,
-                    } as const,
-                  ]
-                : []),
-            ]);
-            if (db && appId && teamId) {
-              // Restore the pre-delete grades per-doc (same permission scope
-              // as the strip above — best-effort for non-authored rounds).
-              for (const ev of prevEvents as EvaluationEvent[]) {
-                if (ev?.grades && id in ev.grades) {
-                  void saveEvalRound(db, appId, teamId, ev).catch(() => {});
+                map: (items: Game[]) => items.map(restoreInGame),
+              });
+            }
+
+            if (touchesTournaments) {
+              const tournamentBefore = new Map(
+                prevTournaments.map((t) => [t.id, t]),
+              );
+              const liveGameIds = new Set(nowGames.map((g) => g.id));
+              const restoreInTournament = (t: Tournament): Tournament => {
+                const before = tournamentBefore.get(t.id);
+                if (!before?.pitchPlan) return t;
+                const pitchPlan = { ...(t.pitchPlan || {}) };
+                let changed = false;
+                for (const [gameId, entries] of Object.entries(
+                  before.pitchPlan,
+                )) {
+                  const all = entries || [];
+                  const without = all.filter((e) => e.playerId !== id);
+                  if (without.length === all.length) continue;
+                  // The game was deleted since, or its plan re-made.
+                  if (!liveGameIds.has(gameId)) continue;
+                  if (!sameValue(t.pitchPlan?.[gameId] || [], without))
+                    continue;
+                  pitchPlan[gameId] = all;
+                  changed = true;
                 }
+                return changed ? { ...t, pitchPlan } : t;
+              };
+              const nowTournaments: Tournament[] = now.tournaments || [];
+              if (nowTournaments.some((t) => restoreInTournament(t) !== t)) {
+                ops.push({
+                  op: "mapEntries",
+                  key: "tournaments",
+                  map: (items: Tournament[]) => items.map(restoreInTournament),
+                });
+              }
+            }
+
+            if (ops.length > 0) updateTeamArrays(ops);
+
+            if (db && appId && teamId) {
+              // Put the player's grades back per-doc (same permission scope
+              // as the strip above — best-effort for non-authored rounds):
+              // onto the round AS IT IS NOW, so grades entered for other
+              // players since the removal are kept. A round deleted since
+              // stays deleted.
+              const nowEvents: EvaluationEvent[] = now.evaluationEvents || [];
+              for (const ev of prevEvents as EvaluationEvent[]) {
+                if (!ev?.grades || !(id in ev.grades)) continue;
+                const current = nowEvents.find((e) => e.id === ev.id);
+                if (!current) continue;
+                if (current.grades && id in current.grades) continue;
+                void saveEvalRound(db, appId, teamId, {
+                  ...current,
+                  grades: { ...(current.grades || {}), [id]: ev.grades[id] },
+                }).catch(() => {});
               }
             }
           },

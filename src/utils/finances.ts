@@ -4,6 +4,7 @@
 // All amounts are dollars; display formatting handles cents. Malformed/missing
 // values read as 0 so a partial doc never crashes the tab.
 
+import { csvCell } from "./csv";
 import type {
   BudgetItem,
   ExternalOrgFee,
@@ -1505,10 +1506,9 @@ export const ledgerCsv = (
   finances: TeamFinances | null | undefined,
   players?: Array<{ id: string; name?: string }> | null,
 ): string => {
-  const esc = (val: unknown): string => {
-    const str = String(val ?? "");
-    return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-  };
+  // The shared cell writer — entry labels are free text, and this file is
+  // the one that gets forwarded to a treasurer.
+  const esc = csvCell;
   // Voided rows are omitted from the treasurer handoff — the CSV is a
   // money-of-record view, and the running balance already skips them.
   const rows = transactionLedger(finances, players)

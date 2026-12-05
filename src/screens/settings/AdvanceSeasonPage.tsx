@@ -278,11 +278,14 @@ export const AdvanceSeasonPage = memo(() => {
             season history). Use <strong>Offer</strong> on a returning player to
             copy their offer letter (next season&apos;s dues + deposit).
             Accepted tryouts are pre-checked below and ride into the new roster.
-            The schedule, tournament pitch plans, and injury statuses reset with
-            the season; achieved goals are archived to each player&apos;s
-            history, focus areas plus any still-active goals carry forward, and
-            this season&apos;s results are archived per opponent for
-            head-to-head history.
+            The schedule, tournament pitch plans, injury statuses, the catching
+            log, manual award picks and the tryout phase reset with the season,
+            and the Returning answers you give here are cleared once they have
+            been applied. Players who leave also come off the depth chart and
+            the fee-exemption list. Achieved goals are archived to each
+            player&apos;s history, focus areas plus any still-active goals carry
+            forward, and this season&apos;s results are archived per opponent
+            for head-to-head history.
           </p>
         </div>
 

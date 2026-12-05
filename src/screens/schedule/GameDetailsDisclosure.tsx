@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { Icons } from "../../icons";
 import { formatGameDateDisplay } from "../../utils/helpers";
 import { isoInstantToLocalTime } from "../../utils/icsParse";
-import { leagueRuleSetLabel } from "../../constants/ui";
+import { leagueRuleSetLabel, playingTimeModeInfo } from "../../constants/ui";
+import type { PlayingTimeMode } from "../../types";
 
 // What the folded "Game details" row says about the game, so a coach can
 // check the setup without opening it. `flags` are the settings that change
@@ -23,6 +24,7 @@ export const gameDetailsSummary = ({
   isBigGame,
   applySeasonalFairness,
   isTournamentGame,
+  playingTime,
 }: {
   date?: string | null;
   startUtc?: string | null;
@@ -38,6 +40,9 @@ export const gameDetailsSummary = ({
   isBigGame?: boolean;
   applySeasonalFairness?: boolean;
   isTournamentGame?: boolean;
+  // The EFFECTIVE Tournament playing-time mode (the game's own, else the
+  // team's). Named in the fold only when it isn't the default rotation.
+  playingTime?: PlayingTimeMode | null;
 }): { when: string[]; setup: string[]; flags: string[] } => {
   const when = [
     formatGameDateDisplay(date),
@@ -82,6 +87,9 @@ export const gameDetailsSummary = ({
     if (isBigGame) flags.push("Big Game");
     else if (applySeasonalFairness === false)
       flags.push("Even out playing time: off");
+  } else if (playingTime && playingTime !== "balanced") {
+    // Changes who plays how much, so it can't hide in the fold either.
+    flags.push(playingTimeModeInfo(playingTime).label);
   }
   return { when, setup, flags };
 };

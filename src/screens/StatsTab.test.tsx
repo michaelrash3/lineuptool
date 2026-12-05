@@ -4,6 +4,7 @@ import { screen, fireEvent, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { StatsTab } from "./StatsTab";
 import { renderWithProviders } from "../test-utils";
+import { dateToIsoLocal } from "../utils/dates";
 
 // The PDF export lazy-loads jspdf and does real canvas work; mock the whole
 // renderer so the screen test only asserts the button wires through to it. The
@@ -317,6 +318,11 @@ describe("StatsTab", () => {
   });
 
   it("surfaces an arm-care banner for an overused Kid-Pitch pitcher", () => {
+    const daysAgo = (n: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() - n);
+      return dateToIsoLocal(d);
+    };
     const kidPitch = {
       ...team,
       pitchingFormat: "Kid Pitch",
@@ -327,11 +333,13 @@ describe("StatsTab", () => {
           number: "1",
           stats: {},
           pitching: {
-            log: [
-              { date: "2026-05-01", pitches: 20 },
-              { date: "2026-05-02", pitches: 20 },
-              { date: "2026-05-03", pitches: 20 },
-            ],
+            // The last three days, relative to the run date: overuse flags
+            // are about "right now" and lapse a week after the last outing,
+            // so fixed calendar dates stop raising one as soon as they age.
+            log: [daysAgo(2), daysAgo(1), daysAgo(0)].map((date) => ({
+              date,
+              pitches: 20,
+            })),
           },
         },
       ],
@@ -611,5 +619,61 @@ describe("StatsTab — view URLs", () => {
       "href",
       "/stats",
     );
+  });
+});
+
+// The format filter rebuilds each player's line from game box scores. It has
+// to read the same games the season totals do — final, not a scrimmage — or
+// "Kid Pitch" shows numbers "All Formats" doesn't have.
+describe("StatsTab — format view counts only games that count", () => {
+  it("leaves scrimmage and not-yet-final box scores out of the Kid Pitch view", () => {
+    const line = (hr: number) => ({ a: { ab: 4, h: 2, hr } });
+    const scoped = {
+      ...team,
+      // Under 9U the format filter is offered (older teams are all Kid Pitch).
+      teamAge: "8U",
+      pitchingFormat: "Kid Pitch",
+      games: [
+        {
+          id: "g1",
+          date: "2026-05-01",
+          status: "final",
+          teamScore: 5,
+          opponentScore: 3,
+          playerStats: line(1),
+        },
+        {
+          id: "g2",
+          date: "2026-05-02",
+          status: "final",
+          teamScore: 2,
+          opponentScore: 1,
+          isScrimmage: true,
+          playerStats: line(7),
+        },
+        { id: "g3", date: "2026-05-03", playerStats: line(20) },
+      ],
+    };
+    renderWithProviders(
+      <MemoryRouter>
+        <StatsTab />
+      </MemoryRouter>,
+      { team: { team: scoped, currentRole: "head" } },
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: "Pitching format filter" }),
+      ).getByRole("button", { name: "Kid Pitch" }),
+    );
+    const row = screen.getAllByText("Apex")[0].closest("tr") as HTMLElement;
+    const cells = within(row)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    // One counted game: 4 AB, 1 HR — not 12 AB / 28 HR.
+    expect(cells).toContain("4");
+    expect(cells).toContain("1");
+    expect(cells).not.toContain("12");
+    expect(cells).not.toContain("28");
+    expect(cells).not.toContain("8");
   });
 });

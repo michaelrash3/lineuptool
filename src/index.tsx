@@ -44,7 +44,12 @@ const root = ReactDOM.createRoot(rootElement);
 
 root.render(
   <React.StrictMode>
-    <BrowserRouter>
+    {/* useTransitions={false}: navigations update the URL in the same render
+        pass they were asked for, as they did before React Router 7. The
+        shell's URL-and-state mirroring (useMainShellRouting) depends on that
+        ordering; with the v7 default a redirect lands a render late and the
+        shell pushes an extra history entry. */}
+    <BrowserRouter useTransitions={false}>
       <App />
     </BrowserRouter>
   </React.StrictMode>,

@@ -21,11 +21,11 @@ describe("csvEscape", () => {
   });
 });
 
-const setupScheduleImport = () => {
+const setupScheduleImport = (games: any[] = []) => {
   const updateTeamArrays = jest.fn();
   const toast = makeToast();
   const teamData = {
-    games: [],
+    games,
     leagueRuleSet: "USSSA",
     pitchingFormat: "Kid Pitch",
     defenseSize: 9,
@@ -99,6 +99,71 @@ describe("uploadScheduleCsv", () => {
     );
   });
 
+  // The common export layout: the old column matcher took the first header
+  // containing "opponent" OR "home/away" and imported every opponent as
+  // "Home" / "Away", with no time and no home/away.
+  it("reads Date,Time,Home/Away,Opponent — the opponent, the start time and the side", async () => {
+    const { run, teamData, updateTeamArrays } = setupScheduleImport();
+    run(
+      "Date,Time,Home/Away,Opponent\n" +
+        "2026-05-01,6:00 PM,Home,Rays\n" +
+        "2026-05-08,10:30 AM,Away,Cubs\n",
+    );
+    await waitFor(() => expect(updateTeamArrays).toHaveBeenCalled());
+    const games = applyTeamOps(
+      teamData,
+      updateTeamArrays.mock.calls[0][0],
+    ).games;
+    expect(games.map((g: any) => [g.opponent, g.isHome])).toEqual([
+      ["Rays", true],
+      ["Cubs", false],
+    ]);
+    // The same UTC instant the Add Game form stores for that local time.
+    expect(games[0].startUtc).toBe(new Date(2026, 4, 1, 18, 0).toISOString());
+    expect(games[1].startUtc).toBe(new Date(2026, 4, 8, 10, 30).toISOString());
+    // USSSA team → pool play, like a game added by hand.
+    expect(games[0].gameType).toBe("pool");
+    expect(games[0].isScrimmage).toBe(false);
+  });
+
+  it("re-uploading the same file adds nothing; an updated copy adds only the new game", async () => {
+    const existing = [
+      {
+        id: "g1",
+        date: "2026-05-01",
+        opponent: "Rays",
+        startUtc: new Date(2026, 4, 1, 18, 0).toISOString(),
+      },
+      { id: "g2", date: "2026-05-08", opponent: "Cubs" },
+    ];
+    const csv =
+      "Date,Time,Home/Away,Opponent\n" +
+      "2026-05-01,6:00 PM,Home,Rays\n" +
+      "2026-05-08,10:30 AM,Away,cubs \n";
+    const first = setupScheduleImport(existing);
+    first.run(csv);
+    await waitFor(() => expect(first.toast.push).toHaveBeenCalled());
+    expect(first.updateTeamArrays).not.toHaveBeenCalled();
+    expect(first.toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("already on the schedule"),
+      }),
+    );
+
+    const second = setupScheduleImport(existing);
+    second.run(csv + "2026-05-15,6:00 PM,Home,Sharks\n");
+    await waitFor(() => expect(second.updateTeamArrays).toHaveBeenCalled());
+    const games = applyTeamOps(
+      second.teamData,
+      second.updateTeamArrays.mock.calls[0][0],
+    ).games;
+    expect(games.map((g: any) => g.opponent)).toEqual([
+      "Rays",
+      "Cubs",
+      "Sharks",
+    ]);
+  });
+
   it("errors when no date column is present", async () => {
     const { run, updateTeamArrays, toast } = setupScheduleImport();
     run("Team,Opponent\nUs,Them\n");
@@ -120,7 +185,15 @@ describe("uploadGameStatsCsv (per-game import)", () => {
     const toast = makeToast();
     const teamData = {
       games: [
-        { id: "g1", date: "2026-05-01", opponent: "Hawks", ...gameOverrides },
+        {
+          id: "g1",
+          date: "2026-05-01",
+          opponent: "Hawks",
+          // Season totals read FINAL games only, so the default fixture is a
+          // played game; the not-counted cases override this.
+          status: "final",
+          ...gameOverrides,
+        },
       ],
       players: [
         { id: "p1", name: "Sammy Sosa", stats: {} },
@@ -173,6 +246,53 @@ describe("uploadGameStatsCsv (per-game import)", () => {
     expect(p1.stats.avg).toBeCloseTo(2 / 3);
     // Unmatched CSV row is ignored; p2 untouched.
     expect(g1.playerStats.p2).toBeUndefined();
+  });
+
+  // A scrimmage's box score stays on the game: hittingForm / development
+  // already ignore scrimmages, and the Stats tab has to agree with them.
+  it("keeps a scrimmage's lines on the game without moving season stats — but still logs the outing", async () => {
+    const { run, updateTeamArrays, applied, toast } = setup(
+      { isScrimmage: true },
+      {
+        players: [
+          { id: "p1", name: "Sammy Sosa", stats: { ab: 10, h: 4, avg: 0.4 } },
+          { id: "p2", name: "Frank Thomas", stats: {} },
+        ],
+      },
+    );
+    run(
+      "Batting,,,,,Pitching,\n" +
+        "First,Last,AB,H,AVG,#P,IP\n" +
+        "Sammy,Sosa,3,2,.667,42,2\n",
+    );
+    await waitFor(() => expect(updateTeamArrays).toHaveBeenCalled());
+    const patch = applied();
+    const g1 = patch.games.find((g: any) => g.id === "g1");
+    expect(g1.playerStats.p1).toMatchObject({ ab: 3, h: 2 });
+    const p1 = patch.players.find((p: any) => p.id === "p1");
+    expect(p1.stats).toEqual({ ab: 10, h: 4, avg: 0.4 });
+    expect(p1.statsHistory || []).toEqual([]);
+    // A pitch thrown in a scrimmage is still a pitch thrown.
+    expect(p1.pitching.log).toEqual([
+      { date: "2026-05-01", pitches: 42, gameId: "g1" },
+    ]);
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "success",
+        message: expect.stringContaining("doesn't count toward season totals"),
+      }),
+    );
+  });
+
+  it("doesn't count a game with no final score yet", async () => {
+    const { run, updateTeamArrays, applied } = setup({ status: "scheduled" });
+    run(csv);
+    await waitFor(() => expect(updateTeamArrays).toHaveBeenCalled());
+    const patch = applied();
+    expect(
+      patch.games.find((g: any) => g.id === "g1").playerStats.p1,
+    ).toMatchObject({ ab: 3, h: 2 });
+    expect(patch.players.find((p: any) => p.id === "p1").stats.ab).toBeFalsy();
   });
 
   it("strips pitching for a Machine Pitch game", async () => {

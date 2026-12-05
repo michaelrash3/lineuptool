@@ -39,6 +39,20 @@ export interface GcEvent {
   isHome: boolean | null;
   /** Venue (unescaped), or null when absent. */
   location: string | null;
+  /**
+   * STATUS:CANCELLED in the feed. Only ever present (true) when the caller
+   * asked for cancelled events — by default they are left out entirely.
+   */
+  cancelled?: boolean;
+}
+
+export interface ParseIcsOptions {
+  /**
+   * Return STATUS:CANCELLED events too, flagged `cancelled: true`, instead of
+   * dropping them — for a caller that needs to know WHICH games were called
+   * off (to take them back off the schedule) rather than just not add them.
+   */
+  includeCancelled?: boolean;
 }
 
 // RFC 5545 line folding: a CRLF (or LF) followed by a space or tab continues
@@ -58,21 +72,66 @@ const unfoldLines = (text: string): string[] => {
 };
 
 // Unescape ICS TEXT values: \n -> newline, \, -> comma, \; -> semicolon,
-// \\ -> backslash.
+// \\ -> backslash. ONE pass, left to right: chained replaces read the tail of
+// an escaped backslash as the start of the next escape, so "C:\\new" (a
+// literal backslash followed by "new") came out with a line break in it.
 const unescapeText = (value: string): string =>
-  value
-    .replace(/\\n/gi, "\n")
-    .replace(/\\,/g, ",")
-    .replace(/\\;/g, ";")
-    .replace(/\\\\/g, "\\");
+  value.replace(/\\([\\;,nN])/g, (_m, ch: string) =>
+    ch === "n" || ch === "N" ? "\n" : ch,
+  );
+
+// The UTC instant at which the wall clock in `timeZone` reads the given
+// date/time. Intl can only go the other way (instant → wall clock), so start
+// from the wall time read as if it were UTC, measure how far the zone's clock
+// is from that, and correct; a second round settles the hour either side of a
+// daylight-saving change. Returns null when the runtime doesn't know the zone
+// (Outlook's "Eastern Standard Time", a custom VTIMEZONE id).
+const zonedWallTimeToUtcMs = (
+  timeZone: string,
+  wallAsUtcMs: number,
+): number | null => {
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return null;
+  }
+  const wallAt = (ms: number): number => {
+    const p: Record<string, number> = {};
+    for (const part of fmt.formatToParts(new Date(ms))) {
+      if (part.type !== "literal") p[part.type] = Number(part.value);
+    }
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  };
+  let guess = wallAsUtcMs;
+  for (let i = 0; i < 2; i++) {
+    const shown = wallAt(guess);
+    if (!Number.isFinite(shown)) return null;
+    guess += wallAsUtcMs - shown;
+  }
+  return guess;
+};
 
 // Parse an ICS datetime ("20260331T220000Z" or "20260331T220000") into an
 // ISO instant. A trailing Z (or a feed that only emits UTC, as GameChanger
-// does) is treated as UTC; a bare local datetime is built from local
-// components. Date-only values are NOT handled here — they're floating
-// calendar dates, not instants (see the all-day branch in
-// parseGameChangerIcs).
-const parseIcsDate = (value: string): string | null => {
+// does) is treated as UTC. A bare datetime with a TZID parameter
+// (DTSTART;TZID=America/Chicago:20260331T180000 — what Google, Apple and
+// TeamSnap feeds emit) is that zone's wall clock, NOT the device's: a coach
+// travelling, or a feed for a team one zone over, would otherwise be off by
+// the difference. Without a TZID, or with one the runtime can't resolve, it
+// is built from local components as before. Date-only values are NOT handled
+// here — they're floating calendar dates, not instants (see the all-day
+// branch in parseGameChangerIcs).
+const parseIcsDate = (value: string, tzid?: string): string | null => {
   const m = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/);
   if (!m) return null;
   const [, y, mo, d, hh, mi, ss, z] = m;
@@ -82,9 +141,13 @@ const parseIcsDate = (value: string): string | null => {
   const hour = Number(hh);
   const min = Number(mi);
   const sec = Number(ss);
+  const asUtcMs = Date.UTC(year, month, day, hour, min, sec);
+  const zonedMs = !z && tzid ? zonedWallTimeToUtcMs(tzid, asUtcMs) : null;
   const date = z
-    ? new Date(Date.UTC(year, month, day, hour, min, sec))
-    : new Date(year, month, day, hour, min, sec);
+    ? new Date(asUtcMs)
+    : zonedMs != null
+      ? new Date(zonedMs)
+      : new Date(year, month, day, hour, min, sec);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
@@ -113,29 +176,59 @@ const parseMatchup = (
   return { opponent: summary.trim(), isHome: null };
 };
 
-// Split "DTSTART;TZID=...:20260331T220000Z" into the property name ("DTSTART")
-// and its raw value, ignoring any parameters between the name and the colon.
-const splitProp = (line: string): { name: string; value: string } | null => {
+// Split "DTSTART;TZID=America/Chicago:20260331T180000" into the property name
+// ("DTSTART"), its raw value, and the TZID parameter when there is one; other
+// parameters between the name and the colon are ignored.
+const splitProp = (
+  line: string,
+): { name: string; value: string; tzid?: string } | null => {
   const colon = line.indexOf(":");
   if (colon === -1) return null;
   const left = line.slice(0, colon);
   const value = line.slice(colon + 1);
-  const name = left.split(";")[0].toUpperCase();
-  return { name, value };
+  const [rawName, ...params] = left.split(";");
+  const tzParam = params.find((p) => /^TZID=/i.test(p));
+  const tzid = tzParam?.slice(5).replace(/^"|"$/g, "") || undefined;
+  return { name: rawName.toUpperCase(), value, tzid };
 };
 
-export const parseGameChangerIcs = (icsText: string): GcEvent[] => {
+// Recurring events (RRULE / RDATE) are NOT expanded: a repeating VEVENT yields
+// its first occurrence only. GameChanger writes every game as its own VEVENT,
+// so this only matters for a hand-built practice series in another calendar.
+export const parseGameChangerIcs = (
+  icsText: string,
+  { includeCancelled = false }: ParseIcsOptions = {},
+): GcEvent[] => {
   if (!icsText || icsText.indexOf("BEGIN:VEVENT") === -1) return [];
   const lines = unfoldLines(icsText);
   const events: GcEvent[] = [];
   let cur: Record<string, string> | null = null;
+  // Components nested inside the open VEVENT (a VALARM reminder, mostly).
+  // They carry their own SUMMARY/DESCRIPTION — "Reminder" — which must not
+  // overwrite the event's, so properties are only read at depth 0.
+  let nested = 0;
 
   for (const line of lines) {
     if (line === "BEGIN:VEVENT") {
       cur = {};
+      nested = 0;
+      continue;
+    }
+    if (cur && /^BEGIN:/i.test(line)) {
+      nested++;
+      continue;
+    }
+    if (cur && nested > 0) {
+      if (/^END:/i.test(line)) nested--;
       continue;
     }
     if (line === "END:VEVENT") {
+      const cancelled =
+        (cur?.STATUS || "").trim().toUpperCase() === "CANCELLED";
+      // A cancelled game is still in the feed, marked STATUS:CANCELLED. Read
+      // as a normal event it would be put (back) on the schedule as a game to
+      // play, so it is dropped unless the caller asked to see it.
+      if (cur && cancelled && !includeCancelled) cur = null;
       if (cur) {
         const summary = cur.SUMMARY ? unescapeText(cur.SUMMARY) : "";
         const rawStart = cur.DTSTART || "";
@@ -145,7 +238,9 @@ export const parseGameChangerIcs = (icsText: string): GcEvent[] => {
         // an all-day event is the EXCLUSIVE next day (RFC 5545), not a real
         // end instant, so it's dropped too.
         const allDay = /^\d{8}$/.test(rawStart);
-        const startUtc = allDay ? null : parseIcsDate(rawStart);
+        const startUtc = allDay
+          ? null
+          : parseIcsDate(rawStart, cur["DTSTART;TZID"]);
         const startDate = allDay
           ? `${rawStart.slice(0, 4)}-${rawStart.slice(4, 6)}-${rawStart.slice(6, 8)}`
           : startUtc
@@ -157,13 +252,17 @@ export const parseGameChangerIcs = (icsText: string): GcEvent[] => {
           events.push({
             uid: cur.UID || "",
             startUtc,
-            endUtc: allDay || !cur.DTEND ? null : parseIcsDate(cur.DTEND),
+            endUtc:
+              allDay || !cur.DTEND
+                ? null
+                : parseIcsDate(cur.DTEND, cur["DTEND;TZID"]),
             allDay,
             startDate,
             summary,
             opponent,
             isHome,
             location: cur.LOCATION ? unescapeText(cur.LOCATION) : null,
+            ...(cancelled ? { cancelled: true } : {}),
           });
         }
       }
@@ -172,7 +271,9 @@ export const parseGameChangerIcs = (icsText: string): GcEvent[] => {
     }
     if (!cur) continue;
     const prop = splitProp(line);
-    if (prop) cur[prop.name] = prop.value;
+    if (!prop) continue;
+    cur[prop.name] = prop.value;
+    if (prop.tzid) cur[`${prop.name};TZID`] = prop.tzid;
   }
   return events;
 };

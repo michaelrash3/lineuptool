@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { blockOutsideRequests } from "./support";
 
 // A few journeys clicked through the real app — the things a per-screen
@@ -8,6 +8,23 @@ import { blockOutsideRequests } from "./support";
 test.beforeEach(async ({ page }) => {
   await blockOutsideRequests(page);
 });
+
+// Go somewhere the way an in-app link does — without reloading. The sample
+// team lives in memory, so page.goto would bring back the team as it started
+// and undo whatever the test just changed in Settings.
+const routeTo = (page: Page, path: string) =>
+  page.evaluate((to) => {
+    window.history.pushState({}, "", to);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+
+const switchFeatureOff = async (page: Page, label: string) => {
+  await routeTo(page, "/settings/features");
+  const box = page.getByRole("checkbox", { name: `${label} feature` });
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await expect(box).not.toBeChecked();
+};
 
 test("a This Week game card opens that game", async ({ page }) => {
   await page.goto("/");
@@ -43,4 +60,64 @@ test("the week planner shows who is out instead of offering them as arms", async
   await expect(main.getByText(/Caleb Garcia · away/)).toHaveCount(1);
   // Jack is only "limited" — still an arm, with the caution attached.
   await expect(main.getByText(/· limited/).first()).toBeVisible();
+});
+
+test("turning off Playing Time Tracking takes its tile and its page away", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const main = page.locator("#main-content");
+  const tile = main.getByRole("button", { name: /Playing time/i });
+  await expect(tile).toBeVisible();
+
+  await switchFeatureOff(page, "Playing Time Tracking");
+
+  await routeTo(page, "/");
+  await expect(main.getByRole("heading", { name: "This Week" })).toBeVisible();
+  await expect(tile).toHaveCount(0);
+
+  // A bookmark or typed URL bounces home, like any other feature-off page.
+  await routeTo(page, "/playing-time");
+  await expect(page).toHaveURL(/localhost:\d+\/$/);
+  await expect(main.getByRole("heading", { name: "This Week" })).toBeVisible();
+
+  // It is its own switch: the Stats pages are still there.
+  await routeTo(page, "/season-report");
+  await expect(page).toHaveURL(/\/season-report$/);
+});
+
+test("turning off Stats closes the pages built on it, not Playing Time", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const main = page.locator("#main-content");
+  await expect(
+    main.getByRole("button", { name: /Season Report/i }),
+  ).toBeVisible();
+
+  await switchFeatureOff(page, "Stats");
+
+  await routeTo(page, "/");
+  await expect(main.getByRole("heading", { name: "This Week" })).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: /Season Report/i }),
+  ).toHaveCount(0);
+  await expect(main.getByRole("button", { name: /Awards/i })).toHaveCount(0);
+
+  for (const path of [
+    "/season-report",
+    "/awards",
+    "/roster/mason-alvarez/trend/avg",
+  ]) {
+    await routeTo(page, path);
+    await expect(page, `${path} should bounce home`).toHaveURL(
+      /localhost:\d+\/$/,
+    );
+  }
+
+  await routeTo(page, "/playing-time");
+  await expect(page).toHaveURL(/\/playing-time$/);
+  await expect(
+    main.getByRole("heading", { name: "Playing Time" }),
+  ).toBeVisible();
 });

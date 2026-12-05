@@ -2,6 +2,8 @@ import React, { memo } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useTeam } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
+import { ScreenLoader } from "../../components/LoadingScreens";
+import { useSeasonStatsSync } from "../../hooks/useSeasonStatsSync";
 import { useBackOrFallback } from "../../hooks/usePageNav";
 import { ScoreEditor } from "../ScheduleTab";
 import type { Game } from "../../types";
@@ -14,13 +16,22 @@ import type { Game } from "../../types";
 export const GameFinalizePage = memo(() => {
   const { gameId } = useParams();
   const navigate = useNavigate();
-  const { team, currentRole, finalizeGame, updateGame } = useTeam();
+  const { team, currentRole, finalizeGame, gamesReady } = useTeam();
+  const { resyncSeasonStats, updateGameAndSeasonStats } = useSeasonStatsSync();
   const back = useBackOrFallback("/schedule");
   const game: Game | undefined = (team.games || []).find(
     (g: Game) => g.id === gameId,
   );
 
-  if (!game || currentRole === "assistant") {
+  if (currentRole === "assistant") {
+    return <Navigate to="/schedule" replace />;
+  }
+  if (!game) {
+    // Games arrive on their own listener after the app's loading gate
+    // clears, so "not in the list" on the first frames of a deep link or
+    // refresh means "not delivered yet". Only a settled list can say the
+    // game doesn't exist.
+    if (gamesReady === false) return <ScreenLoader />;
     return <Navigate to="/schedule" replace />;
   }
 
@@ -39,11 +50,19 @@ export const GameFinalizePage = memo(() => {
           tertiaryColor={team.tertiaryColor}
           onSave={(ts: number, os: number, inningsPlayed: number) => {
             finalizeGame(game.id, ts, os, inningsPlayed);
+            // A box score imported before the final went in starts counting
+            // toward the season now.
+            resyncSeasonStats(game.id, {
+              teamScore: ts,
+              opponentScore: os,
+              status: "final",
+            });
             // The game is over — land on the schedule, not back in-game.
             navigate("/schedule", { replace: true });
           }}
           onClear={() => {
-            updateGame(game.id, {
+            // …and stops counting when the final is cleared.
+            updateGameAndSeasonStats(game.id, {
               teamScore: null,
               opponentScore: null,
               status: "scheduled",

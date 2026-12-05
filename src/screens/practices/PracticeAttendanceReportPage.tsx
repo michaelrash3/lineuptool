@@ -4,7 +4,9 @@ import { Icons } from "../../icons";
 import { useTeam, useToast } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
 import { useBackOrFallback } from "../../hooks/usePageNav";
-import { dateToIsoLocal, isRosterPlayer } from "../../utils/helpers";
+import { isRosterPlayer } from "../../utils/helpers";
+import { useToday } from "../../hooks/useToday";
+import { csvCell } from "../../utils/csv";
 import { statusOf } from "../PracticesTab";
 
 // /practices/attendance-report — season attendance across COMPLETED
@@ -26,8 +28,8 @@ export const PracticeAttendanceReportPage = memo(() => {
     [team.players],
   );
 
+  const today = useToday();
   const attendanceReport = useMemo(() => {
-    const today = dateToIsoLocal(new Date());
     const counted = (team.practices || []).filter(
       (p: any) =>
         p.status !== "cancelled" &&
@@ -50,7 +52,7 @@ export const PracticeAttendanceReportPage = memo(() => {
           ),
       );
     return { total: counted.length, rows };
-  }, [team.practices, players]);
+  }, [team.practices, players, today]);
 
   if (currentRole === "assistant") {
     return <Navigate to="/practices" replace />;
@@ -58,10 +60,7 @@ export const PracticeAttendanceReportPage = memo(() => {
 
   // Plain-text CSV export so the coach can "pull" the attendance report.
   const downloadAttendanceCsv = () => {
-    const esc = (v: unknown) => {
-      const s = String(v ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
+    const esc = csvCell;
     const lines = [
       ["Player", "Practices Missed", "Attended", "Total Counted"].join(","),
     ];

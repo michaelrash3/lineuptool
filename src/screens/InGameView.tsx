@@ -21,6 +21,7 @@ import { featureEnabled } from "../constants/features";
 import { useNavigate } from "react-router-dom";
 import { laterPlannedGamesForPlayer } from "../utils/tournamentPitching";
 import { relievedArmIds } from "../utils/pitchingWorkload";
+import { dateToIsoLocal } from "../utils/dates";
 import {
   liveMarginAdvisory,
   tournamentForGame,
@@ -1022,8 +1023,9 @@ export const InGameView = memo(() => {
             // back. The current arm (latest inning's P) stays on the mound.
             const relievedIds = relievedArmIds(liveLineup, currentInning);
             // Available pool: present players not yet used, eligible by rest rules
-            const targetDate =
-              game.date || new Date().toISOString().slice(0, 10);
+            // Local date, not UTC: an evening game is already "tomorrow"
+            // in UTC, which would read every arm's rest a day long.
+            const targetDate = game.date || dateToIsoLocal(new Date());
             const presentPlayers = team.players.filter(
               (p: any) =>
                 game.attendance?.[p.id] !== false &&

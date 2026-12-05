@@ -57,7 +57,13 @@ const makePr = (over: Partial<Pr> & { number: number }): Pr => ({
   ...over,
 });
 
-type Outcome = { undrafted: number[]; merged: number[]; warnings: string[] };
+type Outcome = {
+  undrafted: number[];
+  merged: number[];
+  // The commit each merge actually landed (what GitHub would squash).
+  mergedShas: string[];
+  warnings: string[];
+};
 
 // Runs the real workflow script against one PR and records what it did.
 const run = async (
@@ -66,17 +72,47 @@ const run = async (
     // Labels returned by the FRESH listLabelsOnIssue read (not pr.labels).
     freshLabels?: Array<{ name: string }> | (() => never);
     ciGreen?: boolean;
+    // A commit pushed to the PR branch AFTER the script read the checks for
+    // the old head and BEFORE it merges. Nothing has run CI on it.
+    pushedMidRun?: string;
   } = {},
 ): Promise<Outcome> => {
-  const out: Outcome = { undrafted: [], merged: [], warnings: [] };
+  const out: Outcome = {
+    undrafted: [],
+    merged: [],
+    mergedShas: [],
+    warnings: [],
+  };
   const ciGreen = opts.ciGreen !== false;
+  // The branch head as GitHub knows it — distinct from pr.head.sha, the
+  // (possibly stale) snapshot the script took with pulls.get.
+  let liveHead = pr.head.sha;
   const github = {
     rest: {
       pulls: {
         list: async () => ({ data: [pr] }),
         get: async () => ({ data: pr }),
-        merge: async ({ pull_number }: { pull_number: number }) => {
+        // GitHub's real contract: with `sha`, the merge only happens if the
+        // branch head still IS that commit (otherwise 409); WITHOUT it, the
+        // merge takes whatever the head is right now.
+        merge: async ({
+          pull_number,
+          sha,
+        }: {
+          pull_number: number;
+          sha?: string;
+        }) => {
+          if (sha !== undefined && sha !== liveHead) {
+            const e = new Error(
+              "Head branch was modified. Review and try the merge again.",
+            ) as Error & {
+              status: number;
+            };
+            e.status = 409;
+            throw e;
+          }
           out.merged.push(pull_number);
+          out.mergedShas.push(liveHead);
           return {};
         },
       },
@@ -100,6 +136,10 @@ const run = async (
       },
       issues: {
         listLabelsOnIssue: async () => {
+          // The hold lookup is the last read before the merge, so this is
+          // where "someone pushed while the script was running" lands: the
+          // checks above were for the old head.
+          if (opts.pushedMidRun) liveHead = opts.pushedMidRun;
           const fresh = opts.freshLabels ?? pr.labels;
           if (typeof fresh === "function") return fresh();
           return { data: fresh };
@@ -142,6 +182,24 @@ describe("auto-merge hold matrix", () => {
     const out = await run(pr);
     expect(out.undrafted).toEqual([7]);
     expect(out.merged).toEqual([7]);
+  });
+
+  it("merges the commit whose checks it read — pinned by sha", async () => {
+    const out = await run(pr);
+    expect(out.mergedShas).toEqual(["sha-7"]);
+  });
+
+  it("does NOT merge a commit pushed after the checks were read (it has had no CI)", async () => {
+    // The mutant this kills: calling pulls.merge without `sha`. GitHub then
+    // merges whatever the branch head is at that moment — here a commit no
+    // check has ever run on — and the mock does the same.
+    const out = await run(pr, { pushedMidRun: "sha-unchecked" });
+    expect(out.merged).toEqual([]);
+    expect(out.mergedShas).toEqual([]);
+    // Logged, not thrown: the loop moves on to the next PR, and the new head
+    // is picked up by its own CI run and a later pass.
+    expect(out.warnings.join(" ")).toContain("merge failed");
+    expect(out.warnings.join(" ")).toContain("409");
   });
 
   it("holds on the do-not-merge label: no un-draft, no merge", async () => {

@@ -13,6 +13,41 @@ import {
   resolvePitchRuleSet,
 } from "../lineupEngine";
 
+// Does THIS game get a Pitching Plan footer? The game's own pitching format
+// decides, falling back to the team's: a Kid Pitch team's coach-pitch
+// scrimmage has no pitchers to plan, and a Machine Pitch team's kid-pitch
+// tournament game does.
+export const cardShowsPitchingPlan = (
+  game: Pick<Game, "pitchingFormat"> | null | undefined,
+  team: Pick<Team, "pitchingFormat"> | null | undefined,
+): boolean =>
+  /kid/i.test(String(game?.pitchingFormat || team?.pitchingFormat || ""));
+
+// The header's second line: "VS HAWKS" at home, "@ HAWKS" on the road. Only
+// an explicit `isHome: false` is an away game — games saved before the flag
+// existed read as home, the same default the schedule uses.
+export const cardOpponentLine = (
+  game: Pick<Game, "opponent" | "isHome"> | null | undefined,
+): string =>
+  `${game?.isHome === false ? "@" : "VS"} ${(
+    game?.opponent || "OPPONENT"
+  ).toUpperCase()}`;
+
+// Trim `text` to `maxWidth` in the context's CURRENT font, ending in an
+// ellipsis when anything was cut.
+export const fitCanvasText = (
+  ctx: Pick<CanvasRenderingContext2D, "measureText">,
+  text: string,
+  maxWidth: number,
+): string => {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxWidth) {
+    cut = cut.slice(0, -1);
+  }
+  return `${cut.trimEnd()}…`;
+};
+
 // Compute the team's W-L-T record from finalized games, for the share
 // card header. Uses the shared isGameFinalized() so it matches the
 // record badge shown elsewhere in the app (a game with a saved score
@@ -222,10 +257,9 @@ const buildLineupCanvasInternal = ({
   );
 
   // Pitcher footer: list each pitcher used in the game with their inning
-  // appearances + recent-pitch / limit status. Only renders on Kid Pitch.
-  const isKidPitch =
-    typeof team?.pitchingFormat === "string" &&
-    team.pitchingFormat.toLowerCase().includes("kid");
+  // appearances + recent-pitch / limit status. Only renders when THIS game
+  // is Kid Pitch (see cardShowsPitchingPlan).
+  const isKidPitch = cardShowsPitchingPlan(game, team);
   const pitcherEntries: Array<{
     player: NonNullable<SlimPlayer>;
     innings: number[];
@@ -265,6 +299,9 @@ const buildLineupCanvasInternal = ({
     }
   }
   const pitcherRowH = 22;
+  // Name column of a Pitching Plan row: the innings label sits at PAD + 180.
+  const PITCHER_NAME_GAP = 8;
+  const PITCHER_NAME_W = 180 - 12 - PITCHER_NAME_GAP;
   const pitcherSectionTitleH = pitcherEntries.length > 0 ? 28 : 0;
   const pitcherSectionH =
     pitcherEntries.length > 0
@@ -331,8 +368,7 @@ const buildLineupCanvasInternal = ({
   ctx.textBaseline = "top";
   ctx.fillText((team?.name || "TEAM").toUpperCase(), headerTextX, 18);
   ctx.font = "700 14px system-ui, -apple-system, Segoe UI, sans-serif";
-  const opp = (game.opponent || "OPPONENT").toUpperCase();
-  ctx.fillText(`VS ${opp}`, headerTextX, 48);
+  ctx.fillText(cardOpponentLine(game), headerTextX, 48);
 
   // Right column: season (top), record (middle, bold), date•time (bottom).
   // Each line is right-aligned against the header's right padding.
@@ -438,12 +474,22 @@ const buildLineupCanvasInternal = ({
       ctx.fillStyle = "#0f172a";
       ctx.font = "800 11.5px system-ui, -apple-system, Segoe UI, sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(pe.player.name, PAD + 12, y + pitcherRowH / 2 + 4);
+      // The innings label starts at a fixed column (PAD + 180), so a long
+      // name is cut to the space before it instead of running underneath.
+      ctx.fillText(
+        fitCanvasText(ctx, pe.player.name, PITCHER_NAME_W),
+        PAD + 12,
+        y + pitcherRowH / 2 + 4,
+      );
 
       ctx.fillStyle = "#64748b";
       ctx.font = "600 10.5px system-ui, -apple-system, Segoe UI, sans-serif";
       const innLabel = `Inn ${pe.innings.join(", ")}`;
-      ctx.fillText(innLabel, PAD + 180, y + pitcherRowH / 2 + 4);
+      ctx.fillText(
+        innLabel,
+        PAD + 12 + PITCHER_NAME_W + PITCHER_NAME_GAP,
+        y + pitcherRowH / 2 + 4,
+      );
 
       // Remaining pitch budget (limit minus recent).
       const remaining = Math.max(0, pe.limit - pe.recent);

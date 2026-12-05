@@ -1,5 +1,6 @@
 import React, { memo, useMemo } from "react";
 import { Icons } from "../icons";
+import { statLeader, type LeaderQualifier } from "../utils/statLeaders";
 
 // Roster-side stats panel. Sits beside the roster on desktop and stacks below
 // it on mobile. Two modes:
@@ -71,32 +72,63 @@ const FIELDING: StatDef[] = [
   { label: "E", kind: "int", get: (s) => read(s, "fErrors") },
 ];
 
-// Marquee leaders. `hi` = higher is better; pitching rate stats require innings
-// so a 0-IP player can't "lead" ERA.
+// Marquee leaders. `hi` = higher is better; `qualifier` is the sample a
+// player needs before the number can lead (utils/statLeaders.ts) — so a 0-IP
+// player can't "lead" ERA and a roster of blank lines has no leaders at all.
 const LEADERS: Array<{
   label: string;
   kind: Kind;
   hi: boolean;
   get: (s: any) => number | undefined;
-  needsIp?: boolean;
+  qualifier: LeaderQualifier;
 }> = [
-  { label: "OPS", kind: "dec3", hi: true, get: (s) => read(s, "ops") },
-  { label: "AVG", kind: "dec3", hi: true, get: (s) => read(s, "avg") },
-  { label: "HR", kind: "int", hi: true, get: (s) => read(s, "hr") },
-  { label: "RBI", kind: "int", hi: true, get: (s) => read(s, "rbi") },
-  { label: "SB", kind: "int", hi: true, get: (s) => read(s, "sb") },
+  {
+    label: "OPS",
+    kind: "dec3",
+    hi: true,
+    qualifier: "pa",
+    get: (s) => read(s, "ops"),
+  },
+  {
+    label: "AVG",
+    kind: "dec3",
+    hi: true,
+    qualifier: "pa",
+    get: (s) => read(s, "avg"),
+  },
+  {
+    label: "HR",
+    kind: "int",
+    hi: true,
+    qualifier: "count",
+    get: (s) => read(s, "hr"),
+  },
+  {
+    label: "RBI",
+    kind: "int",
+    hi: true,
+    qualifier: "count",
+    get: (s) => read(s, "rbi"),
+  },
+  {
+    label: "SB",
+    kind: "int",
+    hi: true,
+    qualifier: "count",
+    get: (s) => read(s, "sb"),
+  },
   {
     label: "ERA",
     kind: "dec2",
     hi: false,
-    needsIp: true,
+    qualifier: "ip",
     get: (s) => read(s, "pEra", "era"),
   },
   {
     label: "WHIP",
     kind: "dec2",
     hi: false,
-    needsIp: true,
+    qualifier: "ip",
     get: (s) => read(s, "pWhip"),
   },
 ];
@@ -129,37 +161,39 @@ export const RosterStatsPanel = memo(
     players = [],
     selectedId,
     onSelect,
+    gamesPlayed = 0,
   }: {
     players: any[];
     selectedId: string | null;
     onSelect: (id: string | null) => void;
+    // Team games that count toward the season: a hitting rate needs about a
+    // plate appearance per game before it can lead.
+    gamesPlayed?: number;
   }) => {
     const selected = useMemo(
       () => players.find((p) => p.id === selectedId) || null,
       [players, selectedId],
     );
 
-    const leaders = useMemo(() => {
-      return LEADERS.map((L) => {
-        let best: any = null;
-        let bestVal: number | undefined;
-        for (const p of players) {
-          const v = L.get(p.stats);
-          if (v === undefined) continue;
-          if (L.needsIp && !(read(p.stats, "pIp", "ip") || 0)) continue;
-          if (bestVal === undefined || (L.hi ? v > bestVal : v < bestVal)) {
-            bestVal = v;
-            best = p;
-          }
-        }
-        return best ? { ...L, player: best, value: bestVal } : null;
-      }).filter(Boolean) as Array<{
-        label: string;
-        kind: Kind;
-        player: any;
-        value: number | undefined;
-      }>;
-    }, [players]);
+    // Everyone tied on the best number is listed — co-leaders, not whoever
+    // sits first on the roster.
+    const leaders = useMemo(
+      () =>
+        LEADERS.flatMap((L) => {
+          const lead = statLeader(players, L, gamesPlayed);
+          return lead
+            ? [
+                {
+                  label: L.label,
+                  kind: L.kind,
+                  players: lead.players as any[],
+                  value: lead.value,
+                },
+              ]
+            : [];
+        }),
+      [players, gamesPlayed],
+    );
 
     const pitched = selected && (read(selected.stats, "pIp", "ip") || 0) > 0;
 
@@ -219,13 +253,18 @@ export const RosterStatsPanel = memo(
                       <span className="text-[10px] font-black uppercase tracking-widest text-ink-3 w-12 shrink-0">
                         {L.label}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onSelect(L.player.id)}
-                        className="flex-1 min-w-0 text-left text-xs font-bold text-ink truncate hover:text-team-primary transition-colors"
-                      >
-                        {L.player.name}
-                      </button>
+                      <span className="flex-1 min-w-0 flex flex-col items-start">
+                        {L.players.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => onSelect(p.id)}
+                            className="max-w-full text-left text-xs font-bold text-ink truncate hover:text-team-primary transition-colors"
+                          >
+                            {p.name}
+                          </button>
+                        ))}
+                      </span>
                       <span className="text-sm font-black tabular-nums text-ink shrink-0">
                         {fmt(L.value, L.kind)}
                       </span>

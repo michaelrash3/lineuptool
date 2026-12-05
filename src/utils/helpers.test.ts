@@ -83,6 +83,7 @@ import {
   rollFinancesForNewSeason,
   effectiveGameType,
   gameTypeLabel,
+  slimGame,
 } from "./helpers";
 
 describe("extractAdvancedStats (section-aware GameChanger stats)", () => {
@@ -2073,9 +2074,11 @@ describe("stripPitchingStatsForFormat", () => {
 });
 
 describe("deriveSeasonFromGameLines (per-game lines SUM to season)", () => {
+  // Final by default: only a finalized, non-scrimmage game's lines count.
   const game = (id: any, playerStats: any, extra: any = {}) => ({
     id,
     playerStats,
+    status: "final",
     ...extra,
   });
 
@@ -2164,14 +2167,16 @@ describe("latestGameLineMovement (Recent Movement from per-game imports)", () =>
     {
       id: "a",
       date: "2026-04-01",
+      status: "final",
       playerStats: { p1: { ab: 4, h: 1, obp: 0.25, ops: 0.5 } },
     },
     {
       id: "b",
       date: "2026-05-01",
+      status: "final",
       playerStats: { p1: { ab: 4, h: 3, obp: 0.75, ops: 1.5 } },
     },
-    { id: "c", date: "2026-03-01", playerStats: {} }, // no line for p1
+    { id: "c", date: "2026-03-01", status: "final", playerStats: {} }, // no line for p1
   ];
 
   it("compares the season derived with vs without the newest game", () => {
@@ -2194,9 +2199,19 @@ describe("latestGameLineMovement (Recent Movement from per-game imports)", () =>
 describe("seasonSeriesFromGameLines (profile Recent Movement fallback)", () => {
   it("returns the cumulative season line after each game, chronological", () => {
     const games = [
-      { id: "b", date: "2026-05-01", playerStats: { p1: { ab: 4, h: 3 } } },
-      { id: "a", date: "2026-04-01", playerStats: { p1: { ab: 4, h: 1 } } },
-      { id: "c", date: "2026-06-01", playerStats: {} }, // no line for p1
+      {
+        id: "b",
+        date: "2026-05-01",
+        status: "final",
+        playerStats: { p1: { ab: 4, h: 3 } },
+      },
+      {
+        id: "a",
+        date: "2026-04-01",
+        status: "final",
+        playerStats: { p1: { ab: 4, h: 1 } },
+      },
+      { id: "c", date: "2026-06-01", status: "final", playerStats: {} }, // no line for p1
     ];
     const series = seasonSeriesFromGameLines(games, "p1");
     expect(series).toHaveLength(2);
@@ -3245,5 +3260,32 @@ describe("finances money math", () => {
     // Payment from a kid no longer rostered still shows, with a fallback name.
     expect(rows[6].label).toBe("Team fee — Player");
     expect(transactionLedger(null)).toEqual([]);
+  });
+});
+
+describe("slimGame keeps a game's own settings", () => {
+  // slimGame runs on every lineup save (autosave, Save Game Data, finalize).
+  // It may only trim the roster snapshots inside the lineup — a per-game
+  // override stored beside them must come out the other side untouched, or
+  // the coach's choice is lost the next time the lineup saves.
+  it("keeps the per-game Tournament playing-time override", () => {
+    const fat = {
+      id: "g1",
+      date: "2026-06-20",
+      playingTime: "starters" as const,
+      lineup: [{ P: { id: "p1", name: "Ava", stats: { ab: 40 } } }],
+      battingLineup: [{ id: "p1", name: "Ava", stats: { ab: 40 } }],
+      originalLineup: [{ P: { id: "p1", name: "Ava", stats: { ab: 40 } } }],
+    };
+    const slim = slimGame(fat as any) as any;
+    expect(slim.playingTime).toBe("starters");
+    // …while still doing its job: the heavy per-player data is gone.
+    expect(slim.lineup[0].P.stats).toBeUndefined();
+    expect(slim.lineup[0].P.id).toBe("p1");
+  });
+
+  it("does not invent a playing-time value for a game without one", () => {
+    const slim = slimGame({ id: "g2", date: "2026-06-21", lineup: [] } as any);
+    expect(slim).not.toHaveProperty("playingTime");
   });
 });

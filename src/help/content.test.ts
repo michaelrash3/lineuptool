@@ -11,6 +11,7 @@ import {
 import { getCompletedTours, markTourComplete } from "./helpPrefs";
 import { TAB_TO_PATH } from "../hooks/useMainShellRouting";
 import { TOGGLEABLE_FEATURES } from "../constants/features";
+import { PLAYING_TIME_MODES } from "../constants/ui";
 import { Icons } from "../icons";
 
 // Tabs an assistant coach can never reach — a CTA into one of these is only
@@ -162,6 +163,42 @@ describe("visibleHelpTopics", () => {
     );
     expect(visible.some((t) => t.headOnly || t.featureId === "practices")).toBe(
       false,
+    );
+  });
+});
+
+describe("playing-time help", () => {
+  it("explains the Tournament playing-time modes with the selects' own wording", () => {
+    const topic = getHelpTopic("tournament-playing-time");
+    expect(topic).toBeDefined();
+    const text = JSON.stringify(topic);
+    for (const m of PLAYING_TIME_MODES) {
+      expect(text).toContain(m.label);
+      expect(text).toContain(m.description);
+    }
+    // Rec is never affected, and the per-game override is covered.
+    expect(text).toMatch(/Rec games always rotate fairly/);
+    expect(text).toMatch(/Game details/);
+    // It's about how lineups are built, so the tracking switch can't hide it.
+    expect(topic?.featureId).toBeUndefined();
+  });
+
+  it("drops the playing-time report article when Playing Time Tracking is off", () => {
+    const ids = (team: { disabledFeatures?: string[] }) =>
+      visibleHelpTopics(team, "head").map((t) => t.id);
+    expect(ids({})).toContain("bench-equity-variety");
+    const off = ids({ disabledFeatures: ["playingTime"] });
+    expect(off).not.toContain("bench-equity-variety");
+    expect(off).toContain("tournament-playing-time");
+    // Stats off is a different switch.
+    expect(ids({ disabledFeatures: ["stats"] })).toContain(
+      "bench-equity-variety",
+    );
+  });
+
+  it("names the Playing Time Tracking switch in the feature-toggles article", () => {
+    expect(JSON.stringify(getHelpTopic("feature-toggles"))).toContain(
+      "Playing Time Tracking",
     );
   });
 });

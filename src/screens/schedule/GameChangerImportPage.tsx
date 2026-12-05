@@ -6,6 +6,7 @@ import {
   fetchGcEvents,
   gcEventGames,
   gcEventKind,
+  gcEventCancelled,
   gcPracticesVsFeed,
   mergeGcEventsIntoGames,
   mergeGcEventsIntoPractices,
@@ -205,9 +206,12 @@ export const GameChangerImportPage = memo(() => {
   };
 
   // Counts are GAMES only — practices sync to Practices, events are skipped.
+  // A game GameChanger has cancelled is never added, so it isn't "new".
   const gameCandidates =
     candidates?.filter((c) => gcEventKind(c.event) === "game") ?? [];
-  const newCount = gameCandidates.filter((c) => !c.isExisting).length;
+  const newCount = gameCandidates.filter(
+    (c) => !c.isExisting && !gcEventCancelled(c.event),
+  ).length;
   const dupCount = gameCandidates.filter((c) => c.isExisting).length;
   const practiceCount =
     candidates?.filter((c) => gcEventKind(c.event) === "practice").length ?? 0;
@@ -409,6 +413,12 @@ export const GameChangerImportPage = memo(() => {
                             <span className="text-[11px] italic">
                               {" "}
                               — not a game, skipped
+                            </span>
+                          )}
+                          {kind !== "event" && gcEventCancelled(c.event) && (
+                            <span className="text-[11px] italic font-normal text-ink-3">
+                              {" "}
+                              — cancelled in GameChanger
                             </span>
                           )}
                         </span>

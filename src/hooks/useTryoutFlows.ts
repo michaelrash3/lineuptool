@@ -37,6 +37,11 @@ import type {
   TryoutSignup,
 } from "../types";
 import type { TeamArrayUpdate } from "../utils/teamArrayUpdates";
+import {
+  sanitizeAvailabilitySubmission,
+  wholeDayAbsenceDates,
+  type CleanAvailabilityBlock,
+} from "../utils/availability";
 
 // Tryout + interest-signup flows extracted from App.tsx's TeamProvider.
 // Share-link generation, open/close state, signup/lead CRUD, tryout
@@ -108,14 +113,23 @@ interface UseTryoutFlowsArgs {
 // reason). Pure add over whatever the player already has, so it can run
 // against the LATEST roster item inside a mapEntries map — a parent
 // re-submitting, or another coach's concurrent edit, only ever accumulates.
-const mergeAvailabilityIntoPlayer = (
+//
+// Only WHOLE-DAY dates go into `absences`. A date the parent gave a time
+// window for ("Sat 8–10, dentist") lives in availabilityBlocks alone, where
+// the game-day check compares the window with first pitch; listed in
+// `absences` too it would sit the kid out of every game that day and the
+// window would never be looked at.
+export const mergeAvailabilityIntoPlayer = (
   player: Player,
   dates: string[],
-  blocks: any[],
+  blocks: CleanAvailabilityBlock[],
   submittedAt: string,
 ): Player => {
   const mergedAbsences = [
-    ...new Set([...(player.absences || []), ...dates]),
+    ...new Set([
+      ...(player.absences || []),
+      ...wholeDayAbsenceDates(dates, blocks),
+    ]),
   ].sort();
   const blockKey = (b: any) =>
     `${String(b?.date).slice(0, 10)}|${b?.startTime || ""}|${b?.endTime || ""}`;
@@ -138,12 +152,12 @@ const mergeAvailabilityIntoPlayer = (
   };
 };
 
+// Submissions come from a public form; read them through the sanitizer so a
+// malformed `dates` / `blocks` can never be merged onto a player.
 const submissionDates = (sub: any): string[] =>
-  Array.isArray(sub?.dates) ? sub.dates : [];
-const submissionBlocks = (sub: any): any[] =>
-  Array.isArray(sub?.blocks)
-    ? sub.blocks
-    : submissionDates(sub).map((date: string) => ({ date }));
+  sanitizeAvailabilitySubmission(sub).dates;
+const submissionBlocks = (sub: any): CleanAvailabilityBlock[] =>
+  sanitizeAvailabilitySubmission(sub).blocks;
 
 export const useTryoutFlows = ({
   teamDataRef,
@@ -698,8 +712,9 @@ export const useTryoutFlows = ({
     ],
   );
 
-  // Auto-apply every un-applied availability submission whose name + DOB
-  // uniquely identify one non-departed roster player. Ambiguous or unmatched
+  // Auto-apply every un-applied availability submission whose birthdate
+  // (with the name as tie-break) identifies exactly one non-departed roster
+  // player. Ambiguous or unmatched
   // submissions are left for the coach to match by hand. Runs on the coach
   // client (only members can write players) — typically when the Availability
   // tab mounts. Matching runs on the call-time team snapshot (teamDataRef);
@@ -736,9 +751,14 @@ export const useTryoutFlows = ({
         }
         return null; // DOB present but ambiguous/unmatched → manual
       }
-      // No DOB: only auto-apply on a unique name match.
-      const byName = active.filter((p: any) => norm(p.name) === full);
-      return byName.length === 1 ? byName[0] : null;
+      // No birthdate on the submission: never auto-apply. The form is public
+      // and anonymous, and a roster name is on every lineup card and team
+      // page — a name match alone would let anyone mark any kid out. The
+      // birthdate is the one thing the form asks for that a stranger doesn't
+      // have; without it (or when the roster player has none on file to
+      // compare, which the DOB branch above already leaves unmatched) the
+      // submission waits for the coach to match by hand.
+      return null;
     };
 
     const now = new Date().toISOString();

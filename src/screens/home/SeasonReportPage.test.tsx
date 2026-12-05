@@ -3,6 +3,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { SeasonReportPage } from "./SeasonReportPage";
 import { renderWithProviders } from "../../test-utils";
+import { blankStats } from "../../utils/helpers";
 
 const team = {
   name: "Hawks",
@@ -52,7 +53,7 @@ const team = {
   ],
 };
 
-const renderPage = () =>
+const renderPage = (teamOver: Record<string, unknown> = {}) =>
   renderWithProviders(
     <MemoryRouter initialEntries={["/season-report"]}>
       <Routes>
@@ -60,7 +61,7 @@ const renderPage = () =>
         <Route path="/season-report" element={<SeasonReportPage />} />
       </Routes>
     </MemoryRouter>,
-    { team: { team } as any },
+    { team: { team: { ...team, ...teamOver } } as any },
   );
 
 describe("SeasonReportPage", () => {
@@ -79,5 +80,31 @@ describe("SeasonReportPage", () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByText("HOME")).toBeInTheDocument();
+  });
+});
+
+describe("SeasonReportPage — top performers need a real sample", () => {
+  it("a roster of blank stat lines has no top performers", () => {
+    renderPage({
+      players: [
+        { id: "p1", name: "Ava Rivera", stats: blankStats() },
+        { id: "p2", name: "Mia Stone", stats: blankStats() },
+      ],
+      evaluationEvents: [],
+    });
+    expect(screen.getByText("No stats imported yet.")).toBeInTheDocument();
+    expect(screen.queryByText("Ava Rivera")).not.toBeInTheDocument();
+  });
+
+  it("names co-leaders together instead of whoever is listed first", () => {
+    renderPage({
+      players: [
+        { id: "p1", name: "Ava Rivera", stats: { hr: 2 } },
+        { id: "p2", name: "Mia Stone", stats: { hr: 2 } },
+      ],
+      evaluationEvents: [],
+    });
+    const row = screen.getByText("Most HR").closest("li")!;
+    expect(row).toHaveTextContent("Ava Rivera & Mia Stone");
   });
 });

@@ -64,6 +64,31 @@ match /teams/{teamId}/evalRounds/{roundId} {
 This gives **true** scoping: an assistant can create/edit/delete only their own
 rounds and can only read their own; the head reads and manages everything.
 
+**Amendment — every branch requires CURRENT membership.** The sketch above is
+the original design. As first shipped, the two "privileged" branches did not
+re-check membership: "head" was the owner or a `coachRoles` entry of `head`,
+and "own round" was authorship alone. Leaving a team removes the uid from
+`members` and has always left the `coachRoles` entry behind, so a co-head who
+left kept every round, and any coach who left (or was removed) could still
+read, rewrite and delete the rounds they had written — on a team they were no
+longer part of. The shipped rules are now:
+
+```
+head     = owner, or (uid in members AND coachRoles[uid] == 'head')
+ownRound = isTeamMember() AND resource.data.evaluatorId == request.auth.uid
+
+allow read, delete: if head || ownRound;
+allow create:       if isTeamMember() && request.resource.data.evaluatorId == request.auth.uid;
+allow update:       if (head || ownRound) && evaluatorId unchanged;
+```
+
+The same definition of "head" applies on the team doc (`isHeadCoach()`), so a
+leftover role entry grants nothing anywhere. A departed coach's rounds are not
+lost — the head still reads and manages them. A leaving coach may also clear
+their own role entry in the write that removes them. Pinned by the `coaches
+who left the team` suite in `firestore-tests/rules.test.ts`; the manual
+checklist is section 15 of `docs/firebase-rules-rollout.md`.
+
 **Cost — this is a real project, not a PR:**
 
 - **Schema migration**: move every `evaluationEvents` entry to a subcollection
