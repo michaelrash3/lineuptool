@@ -611,6 +611,243 @@ describe("useLineupActions mid-game removal redraft", () => {
     expect(patch.midGameRemovals.p1).toMatchObject({ fromInning: 1 });
   });
 
+  // A Tournament game on a starter-first playing-time mode keeps that mode
+  // for the innings left: the tournament planner continues the game instead
+  // of the competitive fairness engine.
+  describe("Tournament playing-time mode", () => {
+    const plan = {
+      starters: { SS: slim(9) },
+      substitutions: [],
+      reliefOptions: [],
+    };
+    // The planner's own innings, recognisable in the patch.
+    const planned = (input: any) => ({
+      lineup: input.currentLineup.map((inn: any) => ({
+        ...inn,
+        planned: true,
+      })),
+      battingLineup: [],
+      tournament: plan,
+    });
+    beforeEach(() => {
+      generateTournamentLineupMock.mockReset();
+      generateTournamentLineupMock.mockImplementation(planned);
+    });
+
+    it.each(["starters", "min1", "min2"])(
+      "%s: the planner continues the game and its plan is saved",
+      (mode) => {
+        const usssa = { ...game("USSSA"), manualLocks: { "2B": "p3" } };
+        const { result, updateGame } = setup(
+          {
+            players,
+            games: [usssa],
+            depthChart,
+            leagueRuleSet: "USSSA",
+            tournamentPlayingTime: mode,
+          },
+          { currentGame: usssa },
+        );
+        act(() =>
+          result.current.removePlayerMidGame("p1", {
+            fromInning: 1,
+            gameId: "g1",
+          }),
+        );
+        expect(generateLineupMock).not.toHaveBeenCalled();
+        expect(generateTournamentLineupMock).toHaveBeenCalledTimes(1);
+        const call = generateTournamentLineupMock.mock.calls[0][0];
+        expect(call).toMatchObject({
+          playingTime: mode,
+          fromInning: 2,
+          stickyOverridesById: { "2B": "p3" },
+        });
+        // The planner is told about this removal — it is how it knows whose
+        // spot was taken over — and never handed the removed player.
+        expect(call.currentGame.midGameRemovals.p1).toMatchObject({
+          fromInning: 1,
+        });
+        expect(call.activePlayers.some((p: any) => p.id === "p1")).toBe(false);
+        // The inning in play: the bench kid stepped in, exactly as before.
+        expect(call.currentLineup[1].SS.id).toBe("p8");
+
+        const patch = updateGame.mock.calls[0][1];
+        expect(patch.lineup[0]).toEqual(lineup[0]);
+        expect(patch.lineup[1]).toEqual(call.currentLineup[1]);
+        // Only the innings after it are the planner's.
+        expect(patch.lineup[1].planned).toBeUndefined();
+        expect(patch.lineup[2].planned).toBe(true);
+        expect(patch.lineup[3].planned).toBe(true);
+        expect(patch.tournamentPlan).toEqual(plan);
+        expect(patch.midGameRemovals.p1).toMatchObject({ fromInning: 1 });
+      },
+    );
+
+    it("the game's own mode wins over the team's, both ways", () => {
+      const own = { ...game("USSSA"), playingTime: "min1" };
+      const a = setup(
+        { players, games: [own], leagueRuleSet: "USSSA" },
+        { currentGame: own },
+      );
+      act(() =>
+        a.result.current.removePlayerMidGame("p1", {
+          fromInning: 1,
+          gameId: "g1",
+        }),
+      );
+      expect(generateTournamentLineupMock).toHaveBeenCalledTimes(1);
+      expect(generateTournamentLineupMock.mock.calls[0][0].playingTime).toBe(
+        "min1",
+      );
+
+      generateTournamentLineupMock.mockClear();
+      const balanced = { ...game("USSSA"), playingTime: "balanced" };
+      const b = setup(
+        {
+          players,
+          games: [balanced],
+          leagueRuleSet: "USSSA",
+          tournamentPlayingTime: "starters",
+        },
+        { currentGame: balanced },
+      );
+      act(() =>
+        b.result.current.removePlayerMidGame("p1", {
+          fromInning: 1,
+          gameId: "g1",
+        }),
+      );
+      expect(generateTournamentLineupMock).not.toHaveBeenCalled();
+      expect(generateLineupMock).toHaveBeenCalledTimes(1);
+      expect(b.updateGame.mock.calls[0][1].tournamentPlan).toBeNull();
+    });
+
+    it("a Rec game never uses the planner, whatever the team's mode says", () => {
+      const rec = game("NKB");
+      const { result } = setup(
+        {
+          players,
+          games: [rec],
+          leagueRuleSet: "NKB",
+          tournamentPlayingTime: "starters",
+        },
+        { currentGame: rec },
+      );
+      act(() =>
+        result.current.removePlayerMidGame("p1", {
+          fromInning: 1,
+          gameId: "g1",
+        }),
+      );
+      expect(generateTournamentLineupMock).not.toHaveBeenCalled();
+      expect(generateLineupMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["refuses", () => ({ error: "No eligible player available for C." })],
+      [
+        "throws",
+        () => {
+          throw new Error("boom");
+        },
+      ],
+      ["comes back short", () => ({ lineup: [lineup[0]], battingLineup: [] })],
+    ])(
+      "when the planner %s, the competitive engine re-plans instead",
+      (_label, impl) => {
+        const errorSpy = jest
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        generateTournamentLineupMock.mockImplementation(impl as any);
+        const usssa = game("USSSA");
+        const { result, updateGame, toast } = setup(
+          {
+            players,
+            games: [usssa],
+            leagueRuleSet: "USSSA",
+            tournamentPlayingTime: "starters",
+          },
+          { currentGame: usssa },
+        );
+        act(() =>
+          result.current.removePlayerMidGame("p1", {
+            fromInning: 1,
+            gameId: "g1",
+          }),
+        );
+        expect(generateLineupMock).toHaveBeenCalledWith(
+          expect.objectContaining({ competitive: true, fromInning: 2 }),
+        );
+        const patch = updateGame.mock.calls[0][1];
+        expect(patch.lineup[1].SS.id).toBe("p8");
+        expect(patch.tournamentPlan).toBeNull();
+        expect(patch.midGameRemovals.p1).toMatchObject({ fromInning: 1 });
+        expect((toast.push as jest.Mock).mock.calls[0][0].kind).toBe("success");
+        errorSpy.mockRestore();
+      },
+    );
+
+    it("removing the pitcher re-solves the inning in play with the planner too", () => {
+      const usssa = game("USSSA");
+      const { result, updateGame, toast } = setup(
+        {
+          players,
+          games: [usssa],
+          leagueRuleSet: "USSSA",
+          tournamentPlayingTime: "starters",
+        },
+        { currentGame: usssa },
+      );
+      act(() =>
+        result.current.removePlayerMidGame("p0", {
+          fromInning: 1,
+          gameId: "g1",
+        }),
+      );
+      expect(generateTournamentLineupMock).toHaveBeenCalledTimes(1);
+      expect(generateTournamentLineupMock.mock.calls[0][0]).toMatchObject({
+        fromInning: 1,
+        currentLineup: lineup,
+      });
+      const patch = updateGame.mock.calls[0][1];
+      // The inning already played is the record, not the planner's copy.
+      expect(patch.lineup[0]).toEqual(lineup[0]);
+      expect(patch.lineup[1].planned).toBe(true);
+      expect(patch.tournamentPlan).toEqual(plan);
+      expect((toast.push as jest.Mock).mock.calls[0][0].message).toMatch(
+        /Defense re-planned on your playing-time setting/,
+      );
+    });
+
+    it("tells the coach what the mode couldn't deliver in the innings left", () => {
+      generateTournamentLineupMock.mockImplementation((input: any) => ({
+        ...planned(input),
+        warnings: [
+          "Playing time: P9 is in the field for 0 of 1 inning — no spot P9 is cleared to play opens up for more.",
+        ],
+      }));
+      const usssa = game("USSSA");
+      const { result, toast } = setup(
+        {
+          players,
+          games: [usssa],
+          leagueRuleSet: "USSSA",
+          tournamentPlayingTime: "min1",
+        },
+        { currentGame: usssa },
+      );
+      act(() =>
+        result.current.removePlayerMidGame("p1", {
+          fromInning: 1,
+          gameId: "g1",
+        }),
+      );
+      expect((toast.push as jest.Mock).mock.calls[0][0].message).toMatch(
+        /Heads up: Playing time: P9 is in the field for 0 of 1 inning/,
+      );
+    });
+  });
+
   it("rec removal keeps the relaxed rebuild and leaves the plan untouched", () => {
     const rec = game("NKB");
     const { result, updateGame } = setup(

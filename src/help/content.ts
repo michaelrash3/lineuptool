@@ -553,6 +553,10 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "A single game can run differently from the rest — a bracket final, say. Open the game, expand Game details and set Playing time. Team default follows the team setting; anything else applies to that game only, and the choice shows in the Game details summary line. Build or re-roll the lineup after changing it.",
       },
       {
+        heading: "During the game",
+        body: "The setting stays in force once the game is under way. Remove a player, move someone, or make a pitching change, and the innings left are re-planned on the same setting: the lineup on the field is the starting lineup from there on, whoever stepped in for a removed player is one of them, and each bench player still gets what's left of the innings he's owed. Sending a bench player in by hand covers that inning only — the starter is back next inning — so repeat it, or trade the two again, if you mean it for longer. Balanced games re-plan the way they always have.",
+      },
+      {
         body: "The setting only shapes how lineups are built. It has nothing to do with the Playing Time Tracking switch under Settings → Features, which only shows or hides the playing-time report.",
       },
     ],

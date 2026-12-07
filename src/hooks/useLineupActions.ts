@@ -827,16 +827,36 @@ export const useLineupActions = ({
       // innings, same in kind as the relaxed rec rebuild.
       const isTournament = isTournamentGame(team, persistedGame);
 
-      // The mid-game rebuild always runs the fairness engine, in competitive
-      // mode for a Tournament game: it is the one that can replay the innings
-      // already played (fromInning + currentLineup). An exception comes back
-      // as an error result, so a failed re-plan falls through to the full
-      // re-solve and a failed re-solve to the toast — never a dead button with
-      // the hurt kid still in the lineup.
-      const runEngine = (fromInningArg: number, currentLineupArg: any[]) =>
-        runEngineSafely(
-          engineGenerateLineup,
-          buildEngineInput(team, persistedGame, {
+      const nextRemovals = {
+        ...existingRemovals,
+        [playerId]: { fromInning: fromInn, reason },
+      };
+
+      // Both engines can replay the innings already played (fromInning +
+      // currentLineup). Which one re-plans the rest:
+      //  - a Tournament game on a starter-first playing-time mode ("Bench
+      //    plays 2+/1+ innings", "Starters play all game") continues with the
+      //    tournament planner, so the coach's mode still holds for the innings
+      //    left — the lineup on the field is the starting lineup from here on,
+      //    with whoever stepped in for the removed player as one of them. If
+      //    the planner can't build (the roster can no longer field a legal
+      //    defense its way), the fairness engine below takes over;
+      //  - everything else runs the fairness engine, in competitive mode for
+      //    a Tournament game, exactly as before.
+      // An exception comes back as an error result, so a failed re-plan falls
+      // through to the full re-solve and a failed re-solve to the toast —
+      // never a dead button with the hurt kid still in the lineup.
+      const engineInput = (fromInningArg: number, currentLineupArg: any[]) =>
+        buildEngineInput(
+          team,
+          // The removal being made is part of the game the engine is told
+          // about: it is how the planner knows whose spot was taken over.
+          {
+            ...(persistedGame || {}),
+            id: gameId,
+            midGameRemovals: nextRemovals,
+          },
+          {
             activePlayers,
             totalInnings: existingLineup.length,
             teamAge: persistedGame?.teamAge || team.teamAge,
@@ -844,8 +864,39 @@ export const useLineupActions = ({
             relaxFairness: true,
             fromInning: fromInningArg,
             currentLineup: currentLineupArg,
-          }),
+          },
         );
+      const keepsPlayingTimeMode =
+        isTournament &&
+        ["min2", "min1", "starters"].includes(
+          String(engineInput(0, existingLineup).playingTime),
+        );
+      // Set when the lineup that is saved came from the tournament planner:
+      // its plan (starters, swaps, relief list) is saved with it.
+      let continuedPlan: EngineResult | null = null;
+      const runEngine = (
+        fromInningArg: number,
+        currentLineupArg: any[],
+      ): EngineResult => {
+        const input = engineInput(fromInningArg, currentLineupArg);
+        continuedPlan = null;
+        if (keepsPlayingTimeMode) {
+          const planned = runEngineSafely(engineGenerateTournamentLineup, {
+            ...input,
+            // Spots the coach has held by hand stay held.
+            stickyOverridesById: persistedGame?.manualLocks || {},
+          });
+          if (
+            !planned.error &&
+            Array.isArray(planned.lineup) &&
+            planned.lineup.length >= existingLineup.length
+          ) {
+            continuedPlan = planned;
+            return planned;
+          }
+        }
+        return runEngineSafely(engineGenerateLineup, input);
+      };
 
       // Minimal change to the current inning: hand the vacated spot to the
       // bench kid who has sat the most innings so far this game (ties: bench
@@ -946,29 +997,35 @@ export const useLineupActions = ({
       const nextBatting = (existingBatting || []).filter(
         (p: any) => p && p.id !== playerId,
       );
-      const nextRemovals = {
-        ...existingRemovals,
-        [playerId]: { fromInning: fromInn, reason },
-      };
+      // `continuedPlan` is whatever the LAST engine run left: the planner's
+      // result when the saved innings are its own, null when the fairness
+      // engine built them (or nothing after the current inning needed
+      // planning).
+      const plan = (continuedPlan as EngineResult | null)?.tournament || null;
 
       updateGame(gameId, {
         lineup: nextLineup,
         battingLineup: nextBatting,
         midGameRemovals: nextRemovals,
-        // The scripted tournament starters/subs plan references the
-        // pre-redraft grid (and possibly the removed player) — clear it so
-        // pitching changes fall back to the per-inning swap path.
-        ...(isTournament ? { tournamentPlan: null } : {}),
+        // A Tournament game's saved plan describes the grid before this
+        // change (and possibly the removed player). The planner's own
+        // continuation replaces it; a fairness-engine redraft has no plan, so
+        // the stale one is cleared.
+        ...(isTournament ? { tournamentPlan: plan } : {}),
       });
 
       const removedPlayer = (team.players || []).find(
         (p: any) => p.id === playerId,
       );
+      // What the playing-time setting couldn't deliver in the innings left.
+      const planNotes = continuedPlan ? engineNotesOf(continuedPlan) : [];
       const hasLater = fromInn < nextLineup.length - 1;
       const defenseNote = rebuiltCurrent
-        ? isTournament
-          ? "Defense redrafted best-available from the depth chart"
-          : "Defense rebuilt"
+        ? plan
+          ? "Defense re-planned on your playing-time setting"
+          : isTournament
+            ? "Defense redrafted best-available from the depth chart"
+            : "Defense rebuilt"
         : filled.filledBy
           ? `${filled.filledBy.name} takes over at ${filled.pos}${
               hasLater ? "; later innings re-planned" : ""
@@ -981,8 +1038,10 @@ export const useLineupActions = ({
         title: "Player removed",
         message: `${removedPlayer?.name || "Player"} removed from inning ${
           fromInn + 1
-        } on. ${defenseNote}; batting order shrunk by one.`,
-        duration: 6000,
+        } on. ${defenseNote}; batting order shrunk by one.${
+          planNotes.length ? ` Heads up: ${planNotes.join(" ")}` : ""
+        }`,
+        duration: planNotes.length ? 9000 : 6000,
       });
     },
     [teamDataRef, updateGame, toast, uiBridge],

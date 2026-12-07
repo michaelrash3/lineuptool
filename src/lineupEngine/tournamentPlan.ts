@@ -206,7 +206,26 @@ type StarterFirstCtx = {
   // The engine's own clearance for a rotating position.
   fieldEligible: (pos: string, pid: string) => boolean;
   slim: (p: ProfiledPlayer) => SlimPlayer;
+  // Mid-game re-plan: the innings already played (or set by the coach), kept
+  // exactly as they are. Only the innings after them are planned, and what
+  // happened in them counts — a bench player's innings so far come off what he
+  // is owed, a starter's sits so far count toward his cap. Empty for a build
+  // from scratch.
+  fixed: Inning[];
 };
+
+// True when the player is at a position (not on the bench) in the inning.
+const onFieldIn = (inn: Inning | undefined, id: string): boolean =>
+  !!inn &&
+  Object.entries(inn).some(
+    ([pos, pl]) =>
+      pos !== "BENCH" &&
+      !!pl &&
+      !Array.isArray(pl) &&
+      (pl as NonNullable<SlimPlayer>).id === id,
+  );
+const onBenchIn = (inn: Inning | undefined, id: string): boolean =>
+  (inn?.BENCH || []).some((b) => b?.id === id);
 
 // The rotation for the starter-first playing-time modes ("min2", "min1",
 // "starters"). Where the balanced rotation asks "whose turn is it to sit?",
@@ -247,7 +266,10 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
     catcherByInning,
     fieldEligible,
     slim,
+    fixed,
   } = ctx;
+  // Innings 0..F-1 are fixed; planning starts at F.
+  const F = fixed.length;
   const spots = fieldPositions.length;
   const owed = ctx.guaranteed;
   const byId = new Map(profiled.map((p) => [p.id, p]));
@@ -290,11 +312,14 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
   // Bench players planned into the field, per inning.
   const fielding = Array.from({ length: T }, () => new Set<string>());
   // Starters who sit in inning i under the plan so far (+ `extra` more subs).
+  // A fixed inning reports what actually happened.
   const sitting = (i: number, extra = 0) =>
-    Math.max(0, fieldStarters[i].length + fielding[i].size + extra - spots);
+    i < F
+      ? [...starterIds].filter((id) => onBenchIn(fixed[i], id)).length
+      : Math.max(0, fieldStarters[i].length + fielding[i].size + extra - spots);
 
   // 1. Forced innings.
-  for (let i = 0; i < T; i++) {
+  for (let i = F; i < T; i++) {
     const base = fieldStarters[i].map((p) => p.id);
     let have = matched(base);
     if (have >= spots) continue;
@@ -308,11 +333,12 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
     }
   }
 
-  // 2. Owed innings.
-  if (owed > 0) {
+  // 2. Owed innings. (Nothing to place when the fixed innings leave none.)
+  if (owed > 0 && Math.max(1, F) <= T - 1) {
     const fieldInningsOf = (id: string) => {
       let n = 0;
-      for (let i = 0; i < T; i++)
+      for (let i = 0; i < F; i++) if (onFieldIn(fixed[i], id)) n++;
+      for (let i = F; i < T; i++)
         if (fielding[i].has(id) || catcherByInning[i] === id) n++;
       return n;
     };
@@ -321,10 +347,10 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
       catcherByInning[i] !== id &&
       !fielding[i].has(id) &&
       matched([...fielding[i], id]) === fielding[i].size + 1;
-    // The "middle of the game": after the first inning, and before the last
-    // when a stint fits without it.
-    const lo = 1;
-    const hi = T - 2 >= owed ? T - 2 : T - 1;
+    // The "middle of the game": after the first inning (and after the fixed
+    // ones), and before the last when a stint fits without it.
+    const lo = Math.max(1, F);
+    const hi = T - 1 - lo >= owed ? T - 2 : T - 1;
     const width = hi - lo + 1;
     const perLane = Math.max(1, Math.floor(width / owed));
     // Most constrained first, so a kid with one playable spot isn't left the
@@ -370,10 +396,14 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
       const lane = Math.floor(j / perLane);
       const inLane = Math.min(perLane, queue.length - lane * perLane);
       const slack = Math.max(0, width - inLane * owed);
-      const ideal =
-        lo +
-        (lane % 2 === 0 ? Math.floor(slack / 2) : Math.ceil(slack / 2)) +
-        (j % perLane) * owed;
+      // A sub already on the field when the fixed innings end finishes his
+      // stint first — he doesn't sit down and come back for the rest of it.
+      const midStint = F > 0 && onFieldIn(fixed[F - 1], b.id);
+      const ideal = midStint
+        ? lo
+        : lo +
+          (lane % 2 === 0 ? Math.floor(slack / 2) : Math.ceil(slack / 2)) +
+          (j % perLane) * owed;
 
       let pick: { start: number; cost: number[] } | null = null;
       for (let start = lo; start + need <= T; start++) {
@@ -407,11 +437,17 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
   const sitCap = Math.max(1, Math.floor(T / 3));
   const sits = new Map<string, number>();
   let satLast = new Set<string>();
+  // What the fixed innings already cost each starter.
+  for (const id of starterIds) {
+    const sat = fixed.filter((inn) => onBenchIn(inn, id)).length;
+    if (sat > 0) sits.set(id, sat);
+    if (F > 0 && onBenchIn(fixed[F - 1], id)) satLast.add(id);
+  }
   const benchRank = new Map(
     [...benchPlayers].sort(weakestFirst).map((p, i) => [p.id, i]),
   );
-  const innings: Inning[] = [];
-  for (let i = 0; i < T; i++) {
+  const innings: Inning[] = [...fixed];
+  for (let i = F; i < T; i++) {
     const catcherId = catcherByInning[i];
     const pool = profiled.filter(
       (p) => p.id !== fixedPId && p.id !== catcherId,
@@ -474,9 +510,7 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
 
   const short: Array<{ player: ProfiledPlayer; got: number }> = [];
   for (const b of benchPlayers) {
-    const got = innings.filter(
-      (inn) => !(inn.BENCH || []).some((x) => x?.id === b.id),
-    ).length;
+    const got = innings.filter((inn) => onFieldIn(inn, b.id)).length;
     if (got < owed) short.push({ player: b, got });
   }
   return { innings, short };
@@ -518,8 +552,25 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     // scripted-starter rotation keeps them at the spot for the rest of the game.
     stickyOverridesById = {},
     playingTime,
+    // Mid-game re-plan (a player removed, or the coach edited the inning in
+    // play): innings 0..fromInning-1 of currentLineup are kept exactly as they
+    // are and only the innings after them are planned — see "Mid-game
+    // continuation" below.
+    fromInning = 0,
+    currentLineup = null,
   } = input as any;
   const requestedMode = resolvePlayingTime(playingTime);
+  const fixedCount =
+    fromInning > 0 && Array.isArray(currentLineup) && currentLineup.length > 0
+      ? Math.min(fromInning, currentLineup.length, totalInnings)
+      : 0;
+  const fixed: Inning[] =
+    fixedCount > 0 ? (currentLineup as Inning[]).slice(0, fixedCount) : [];
+  const lastFixed: Inning | undefined = fixed[fixedCount - 1];
+  const slotId = (inn: Inning | undefined, pos: string): string | null => {
+    const pl = inn?.[pos];
+    return pl && !Array.isArray(pl) ? (pl as NonNullable<SlimPlayer>).id : null;
+  };
 
   if (!Array.isArray(activePlayers) || activePlayers.length < 7) {
     return {
@@ -568,9 +619,29 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
   // predicate the Rec engine applies (dualRoleBlocked); within THIS game the
   // rule holds by construction, since one arm is fixed at P and is never in
   // the catcher chain. Machine/coach pitch is exempt, as in Rec.
-  const sameDay = sameDayRoles as
+  // Mid-game, the innings already played count as "earlier today" too: an
+  // arm that has pitched in this game is not sent behind the plate for the
+  // rest of it, and a kid who has caught is not handed the ball.
+  const earlierToday = sameDayRoles as
     | { pitched?: Set<string>; caught?: Set<string> }
     | undefined;
+  const sameDay =
+    fixedCount > 0
+      ? {
+          pitched: new Set([
+            ...(earlierToday?.pitched || []),
+            ...(fixed
+              .map((inn) => slotId(inn, "P"))
+              .filter(Boolean) as string[]),
+          ]),
+          caught: new Set([
+            ...(earlierToday?.caught || []),
+            ...(fixed
+              .map((inn) => slotId(inn, "C"))
+              .filter(Boolean) as string[]),
+          ]),
+        }
+      : earlierToday;
   const sameDayBlocked = (pos: string, p: ProfiledPlayer): boolean =>
     kidPitch && dualRoleBlocked(undefined, pos, p.id, sameDay);
 
@@ -653,6 +724,37 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
   // tournament path they ride the starting nine, which the scripted starters
   // hold for the rest of the game. firstInningOverridesById wins ties.
   const overridePins = { ...stickyOverridesById, ...firstInningOverridesById };
+
+  // ---------- Mid-game continuation ----------
+  // When innings are already fixed, the "starting lineup" the rest of the game
+  // is planned around is the one on the field, not a fresh best-nine:
+  //   - the battery in play stays: whoever is pitching and catching in the
+  //     last fixed inning (a fact on the field, so no eligibility check);
+  //   - the coach's held spots (manual moves) come next, through the same pin
+  //     loop a build from scratch uses;
+  //   - every other spot keeps its first-inning starter. Where that starter
+  //     has left the game, the spot belongs to whoever took it over in the
+  //     inning he left (followed again if that player left too);
+  //   - a spot still open goes to whoever stands there in the last fixed
+  //     inning, and anything left after that is filled the normal way.
+  // Everyone else still in the game is a bench player for the innings left.
+  const seat = (pos: string, pid: string | null | undefined): boolean => {
+    const pp = pid ? byId.get(pid) : undefined;
+    if (
+      !pp ||
+      used.has(pp.id) ||
+      assigned.has(pos) ||
+      !(positions as string[]).includes(pos)
+    )
+      return false;
+    assigned.set(pos, pp);
+    used.add(pp.id);
+    return true;
+  };
+  if (fixedCount > 0) {
+    seat("P", slotId(lastFixed, "P"));
+    seat("C", slotId(lastFixed, "C"));
+  }
   for (const pos of fillOrder) {
     const pid = overridePins[pos];
     if (!pid || assigned.has(pos)) continue;
@@ -666,6 +768,24 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
       assigned.set(pos, pp);
       used.add(pp.id);
     }
+  }
+  if (fixedCount > 0) {
+    const removals = ((currentGame as { midGameRemovals?: unknown })
+      ?.midGameRemovals || {}) as Record<string, { fromInning?: number }>;
+    const rotating = positions.filter((pos) => pos !== "P" && pos !== "C");
+    for (const pos of rotating) {
+      let pid = slotId(fixed[0], pos);
+      // Follow the spot through anyone who has left the game since.
+      for (let hops = 0; pid && !byId.has(pid) && hops < fixedCount; hops++) {
+        const leftAt = removals[pid]?.fromInning;
+        pid =
+          typeof leftAt === "number" && leftAt >= 0 && leftAt < fixedCount
+            ? slotId(fixed[leftAt], pos)
+            : null;
+      }
+      seat(pos, pid);
+    }
+    for (const pos of rotating) seat(pos, slotId(lastFixed, pos));
   }
   const pendingOrder = fillOrder.filter((pos) => !assigned.has(pos));
 
@@ -798,14 +918,33 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     GUARANTEED_INNINGS[mode],
     Math.max(0, totalInnings - 1),
   );
+  // Mid-game, what each bench player has already played comes off what he is
+  // owed, and only the innings still to plan can carry the rest. From scratch
+  // this is the bench count times the guarantee against every inning after
+  // the first.
+  const stillOwed = profiled
+    .filter((p) => !used.has(p.id))
+    .reduce(
+      (sum, p) =>
+        sum +
+        Math.max(
+          0,
+          guaranteed - fixed.filter((inn) => onFieldIn(inn, p.id)).length,
+        ),
+      0,
+    );
   if (
-    benchPerInning * guaranteed >
-    (totalInnings - 1) * fieldPositions.length
+    stillOwed >
+    (totalInnings - Math.max(1, fixedCount)) * fieldPositions.length
   ) {
     warnings.push(
-      `Playing time: ${benchPerInning} bench players can't each be given ${guaranteed} inning${
-        guaranteed === 1 ? "" : "s"
-      } in a ${totalInnings}-inning game, so this lineup uses the balanced rotation.`,
+      fixedCount > 0
+        ? `Playing time: the bench can't all be given ${guaranteed} inning${
+            guaranteed === 1 ? "" : "s"
+          } in the innings left, so the rest of this game uses the balanced rotation.`
+        : `Playing time: ${benchPerInning} bench players can't each be given ${guaranteed} inning${
+            guaranteed === 1 ? "" : "s"
+          } in a ${totalInnings}-inning game, so this lineup uses the balanced rotation.`,
     );
     mode = "balanced";
   }
@@ -815,7 +954,12 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     catcherPolicy.cap < totalInnings
   ) {
     const cap = catcherPolicy.cap;
+    // Innings already caught in this game count against the cap.
     const caught = new Map<string, number>();
+    for (const inn of fixed) {
+      const cid = slotId(inn, "C");
+      if (cid) caught.set(cid, (caught.get(cid) || 0) + 1);
+    }
     const catcherScore = (p: ProfiledPlayer) =>
       calcCatcherScore(p.profile.grades, p.stats);
     const chartRank = (p: ProfiledPlayer) => {
@@ -845,9 +989,16 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
       catcherScore(b) - catcherScore(a) ||
       (a.id < b.id ? -1 : 1);
     let current = starterC;
-    for (let start = 0; start < totalInnings; start += cap) {
-      const len = Math.min(cap, totalInnings - start);
-      if (start > 0) {
+    // The game is cut into stints. The catcher in place starts with whatever
+    // he has left under the cap — all of it from scratch, the rest of his
+    // block mid-game — and every stint after that begins with a handoff.
+    let firstStint = true;
+    for (let start = fixedCount, len = 0; start < totalInnings; start += len) {
+      len = Math.min(cap, totalInnings - start);
+      const left = cap - (caught.get(current.id) || 0);
+      if (firstStint && left > 0) {
+        len = Math.min(left, totalInnings - start);
+      } else {
         const others = canCatch.filter((p) => p.id !== current.id);
         const next =
           // Someone with the whole stint left under the cap…
@@ -871,6 +1022,7 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
           current = next;
         }
       }
+      firstStint = false;
       for (let i = start; i < start + len; i++) catcherByInning[i] = current.id;
       caught.set(current.id, (caught.get(current.id) || 0) + len);
     }
@@ -887,11 +1039,20 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     }
   }
 
-  const sits = new Map<string, number>(profiled.map((p) => [p.id, 0]));
+  // Sits so far and the last bench carry over from the fixed innings (both
+  // empty from scratch), so the balanced rotation picks up where the game is.
+  const sits = new Map<string, number>(
+    profiled.map((p) => [
+      p.id,
+      fixed.filter((inn) => onBenchIn(inn, p.id)).length,
+    ]),
+  );
   const innings: Inning[] = [];
   const substitutions: TournamentSubstitution[] = [];
   const subEntered = new Set<string>(); // non-starter ids already recorded as subs
-  let prevBench = new Set<string>();
+  let prevBench = new Set<string>(
+    profiled.filter((p) => onBenchIn(lastFixed, p.id)).map((p) => p.id),
+  );
 
   // Starter-first modes plan the whole game up front; the balanced loop below
   // is skipped for them (and is untouched for "balanced").
@@ -908,6 +1069,7 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
           guaranteed,
           fieldEligible,
           slim,
+          fixed,
         });
   if (starterFirst) {
     innings.push(...starterFirst.innings);
@@ -922,7 +1084,8 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
       );
   }
 
-  for (let i = 0; !starterFirst && i < totalInnings; i++) {
+  if (!starterFirst) innings.push(...fixed);
+  for (let i = fixedCount; !starterFirst && i < totalInnings; i++) {
     const catcherId = catcherByInning[i];
     // Rotation pool: everyone except the fixed pitcher and this inning's catcher.
     const pool = profiled.filter(
@@ -1111,6 +1274,14 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     if (handoff) substitutions.push(handoff);
 
     prevBench = bench;
+  }
+
+  // A continued balanced game lists its swaps the truthful way too, read off
+  // the grid (fixed innings included) rather than from the first-entry records
+  // a build from scratch keeps.
+  if (!starterFirst && fixedCount > 0) {
+    substitutions.length = 0;
+    substitutions.push(...describeSubstitutions(innings));
   }
 
   const battingLineup = generateBattingOrder(profiled, battingSize, {
