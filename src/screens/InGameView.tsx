@@ -10,8 +10,10 @@ import {
 import {
   pitchBudgetFor,
   generateLineup,
+  generateTournamentLineup,
   resolvePitchRuleSet,
 } from "../lineupEngine";
+import { effectivePlayingTimeMode } from "../constants/ui";
 import { shareLineupCard } from "../lineup/lineupCard";
 import { applySwap, getPlayerAt, fillVacatedSpot } from "../lineup/inGameSwap";
 import { useTeam, useUI, useToast } from "../contexts";
@@ -377,13 +379,17 @@ export const InGameView = memo(() => {
   // fairness math counts the sits already taken, a catcher mid-block finishes
   // the block, and in Kid Pitch the arm on the mound now keeps the ball. Rec
   // games re-plan with the fair-play engine, Tournament games with the
-  // competitive one (best-XI + minimum-play floor) — the same pair that builds
-  // their lineups.
+  // competitive one (best-XI + minimum-play floor) — unless the game is on a
+  // starter-first playing-time mode ("Bench plays 2+/1+ innings", "Starters
+  // play all game"). Those continue with the tournament planner, so the mode
+  // still holds for the innings left: the lineup on the field stays the
+  // starting lineup, and the bench gets what it is still owed. `notes` carries
+  // anything that mode couldn't deliver.
   const replanAfter = (
     edited: any[],
     fromIdx: number,
     locks: Record<string, string>,
-  ): { lineup: any[] } | { error: string } => {
+  ): { lineup: any[]; notes?: string[] } | { error: string } => {
     if (fromIdx >= edited.length - 1) return { lineup: edited };
     const current = edited[fromIdx] || {};
     const activeIds = new Set<string>();
@@ -404,9 +410,14 @@ export const InGameView = memo(() => {
     for (const [pos, id] of Object.entries(locks))
       if (id && activeIds.has(id)) stickyPins[pos] = id;
     const isTournament = (game.leagueRuleSet || team.leagueRuleSet) === "USSSA";
+    const playingTime = effectivePlayingTimeMode(game, team);
+    const keepsPlayingTimeMode = isTournament && playingTime !== "balanced";
+    const complete = (r: any) =>
+      !r?.error && Array.isArray(r?.lineup) && r.lineup.length >= edited.length;
     let result: any;
+    let notes: string[] = [];
     try {
-      result = generateLineup({
+      const input = {
         activePlayers,
         allPlayers: roster.length ? roster : activePlayers,
         games: team.games || [],
@@ -434,9 +445,27 @@ export const InGameView = memo(() => {
         catcherMaxInnings: game.catcherMaxInnings || team.catcherMaxInnings,
         catcherConsecutive: game.catcherConsecutive ?? team.catcherConsecutive,
         isBigGame: game.isBigGame === true,
+        playingTime,
         seed: Date.now() + Math.floor(Math.random() * 1e6),
         relaxFairness: game.applySeasonalFairness === false,
-      } as any);
+      } as any;
+      if (keepsPlayingTimeMode) {
+        // If the planner can't build its way (or throws), the competitive
+        // engine below still re-plans the innings — the edit never fails on
+        // account of the playing-time mode.
+        try {
+          const planned: any = generateTournamentLineup(input);
+          if (complete(planned)) {
+            result = planned;
+            notes = (Array.isArray(planned.warnings) ? planned.warnings : [])
+              .filter((w: unknown) => typeof w === "string" && w)
+              .map(String);
+          }
+        } catch (err) {
+          console.error("[in-game] tournament re-plan threw:", err);
+        }
+      }
+      if (!result) result = generateLineup(input);
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
@@ -447,6 +476,7 @@ export const InGameView = memo(() => {
     // Innings 0..fromIdx are taken from `edited` itself (never the engine's
     // replay of them), so the inning the coach just set is exactly as set.
     return {
+      notes,
       lineup: edited.map((inn: any, idx: number) =>
         idx <= fromIdx
           ? inn
@@ -516,14 +546,18 @@ export const InGameView = memo(() => {
       : replanError
         ? ` Couldn't re-plan ${rest} (${replanError}) — they keep their old plan.`
         : ` ${rest[0].toUpperCase()}${rest.slice(1)} re-planned around it.`;
-    const headsUp = opts.warnings.length
-      ? ` Heads up: ${opts.warnings.join(" ")}`
-      : "";
+    // The edit's own heads-ups, then anything the playing-time mode couldn't
+    // deliver in the innings just re-planned.
+    const headsUps = [
+      ...opts.warnings,
+      ...("error" in replan ? [] : replan.notes || []),
+    ];
+    const headsUp = headsUps.length ? ` Heads up: ${headsUps.join(" ")}` : "";
     toast.push({
-      kind: replanError || opts.warnings.length ? "warn" : "success",
+      kind: replanError || headsUps.length ? "warn" : "success",
       title: opts.title,
       message: `${opts.message}${later}${headsUp}`,
-      duration: replanError || opts.warnings.length ? 8000 : 4000,
+      duration: replanError || headsUps.length ? 8000 : 4000,
     });
   };
 

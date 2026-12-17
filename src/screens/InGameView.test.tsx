@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { InGameView } from "./InGameView";
 import { renderWithProviders } from "../test-utils";
 import { DEFAULT_TEAM_DATA } from "../constants/ui";
-import { generateLineup } from "../lineupEngine";
+import { generateLineup, generateTournamentLineup } from "../lineupEngine";
 import type { CoachRole } from "../types";
 
 // The in-game swap *engine* (applySwap, fillVacatedSpot, …) is covered by
@@ -458,6 +458,108 @@ describe("InGameView edits are facts, and the rest of the game re-plans", () => 
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // A Tournament game on "Starters play all game": the re-plan after an edit
+  // must not hand the bench innings the mode keeps for the starting lineup.
+  describe("a Tournament game keeps its playing-time mode", () => {
+    const tournamentTeam = {
+      players: roster,
+      leagueRuleSet: "USSSA",
+      defenseSize: "9",
+      pitchingFormat: "Kid Pitch",
+      teamAge: "10U",
+      tournamentPlayingTime: "starters",
+    };
+    const tournamentGame = (over: Record<string, unknown> = {}) => {
+      const res = generateTournamentLineup({
+        activePlayers: roster,
+        allPlayers: roster,
+        games: [],
+        evaluationEvents: [],
+        currentGame: { id: "g1", date: "2026-07-01", opponent: "Rivals" },
+        totalInnings: 4,
+        leagueRuleSet: "USSSA",
+        teamAge: "10U",
+        defenseSize: "9",
+        battingSize: "roster",
+        pitchingFormat: "Kid Pitch",
+        playingTime: "starters",
+        seed: 3,
+      } as any);
+      expect(res.error).toBeUndefined();
+      return makeGame({
+        lineup: res.lineup as any,
+        battingLineup: roster,
+        leagueRuleSet: "USSSA",
+        ...over,
+      });
+    };
+    const fieldIds = (inn: any) => ALL.map((pos) => inn[pos]?.id);
+
+    it("two starters trade places: the same nine play every inning left, in their new spots", () => {
+      vi.useFakeTimers();
+      try {
+        const game = tournamentGame();
+        const before = game.lineup[0] as any;
+        const bench = before.BENCH.map((b: any) => b.id);
+        expect(bench).toHaveLength(2);
+        const { updateGame, toastValue } = renderInGame({
+          game,
+          team: tournamentTeam,
+          ui: { inGameSelection: { type: "position", pos: "1B" } },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /2B/ }));
+        flushWrite();
+
+        const lineup = lineupPatch(updateGame);
+        expect(lineup[0]).toEqual({
+          ...before,
+          "1B": before["2B"],
+          "2B": before["1B"],
+        });
+        for (const inn of lineup.slice(1)) {
+          // Nobody came off the bench…
+          expect(inn.BENCH.map((b: any) => b.id).sort()).toEqual(
+            [...bench].sort(),
+          );
+          // …and every starter is where the coach's inning has him.
+          expect(fieldIds(inn)).toEqual(fieldIds(lineup[0]));
+        }
+        const toast = lastToast(toastValue);
+        expect(toast.kind).toBe("success");
+        expect(toast.message).toMatch(/Innings 2–4 re-planned around it/);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("the game's own mode is the one that counts", () => {
+      vi.useFakeTimers();
+      try {
+        // The team says "starters"; this game was set to give the bench an
+        // inning each.
+        const game = tournamentGame({ playingTime: "min1" });
+        const bench = (game.lineup[0] as any).BENCH.map((b: any) => b.id);
+        const { updateGame } = renderInGame({
+          game,
+          team: tournamentTeam,
+          ui: { inGameSelection: { type: "position", pos: "1B" } },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /2B/ }));
+        flushWrite();
+
+        const lineup = lineupPatch(updateGame);
+        for (const id of bench) {
+          const played = lineup
+            .slice(1)
+            .filter((inn: any) => fieldIds(inn).includes(id)).length;
+          expect(played).toBe(1);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("puts a kid who isn't set as a catcher behind the plate, with a heads-up", () => {
