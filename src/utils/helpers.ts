@@ -126,8 +126,8 @@ export {
 } from "./tryouts";
 export type { TryoutDateLink, PublicTeamMirror } from "./tryouts";
 
-// Evaluation cadence / seeding / reminder-email helpers now live in
-// ./evaluations, re-exported here.
+// Evaluation cadence / seeding helpers now live in ./evaluations,
+// re-exported here.
 export {
   evalStatHint,
   evalDueDatesForYear,
@@ -137,9 +137,8 @@ export {
   evalRoundRecency,
   headEvalRounds,
   buildPreseasonSeedRound,
-  emailPromptStatus,
 } from "./evaluations";
-export type { EvalPromptStatus, EmailPromptStatus } from "./evaluations";
+export type { EvalPromptStatus } from "./evaluations";
 export type {
   BenchImbalanceEntry,
   PositionVarietyEntry,
@@ -157,8 +156,8 @@ export const formatStat = (val: unknown): string => {
 // Cryptographically-strong random string over an explicit alphabet. Uses
 // rejection sampling so every character is uniformly distributed — a naive
 // `byte % alphabet.length` skews toward the first `256 % len` characters.
-// Used for the team join code (which gates self-join) and tryout share tokens,
-// so they shouldn't be predictable from a weak PRNG. Falls back to Math.random
+// Used for the parent-form share tokens, so they shouldn't be predictable
+// from a weak PRNG. Falls back to Math.random
 // only if Web Crypto is unavailable (it isn't in any supported browser).
 export const randomCode = (length: number, alphabet: string): string => {
   if (length <= 0 || !alphabet) return "";

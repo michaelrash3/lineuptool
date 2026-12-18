@@ -92,11 +92,9 @@ export const evalStatHint = (
 };
 
 // ============================================================================
-// Eval prompt cadence — preseason + monthly for both head and assistant.
-// Coaches submit a fresh evaluation round once when the season starts (Feb 1),
-// then on the first of every month. The submission UI is gated to active
-// prompts; outside an active window the assistant's Submit Eval button is
-// disabled and the head's "Start New Round" affordance is hidden.
+// Eval prompt cadence — preseason + monthly. The coach files a fresh
+// evaluation round once when the season starts (Feb 1), then on the first of
+// every month.
 // ============================================================================
 
 // Active window around each due date — three days before through three
@@ -127,7 +125,7 @@ export interface EvalPromptStatus {
   daysUntilDue: number | null;
 }
 
-// Pure: decides whether the given coach owes an eval right now.
+// Pure: decides whether the coach owes an eval right now.
 // Schedule is fixed by calendar date (see evalDueDatesForYear): Spring
 // preseason (2/1) + 3/15 + biweekly Sundays through 6/30; Fall weekly
 // Sundays 9/1–10/31. Active when the coach hasn't submitted an eval
@@ -137,7 +135,6 @@ export interface EvalPromptStatus {
 export const evalPromptStatus = (
   team: { currentSeason?: string; evaluationEvents?: any[] } | null | undefined,
   userUid: string | null | undefined,
-  coachRole: "Head" | "Assistant",
   now: Date = new Date(),
 ): EvalPromptStatus => {
   if (!team || !userUid) {
@@ -149,13 +146,13 @@ export const evalPromptStatus = (
       daysUntilDue: null,
     };
   }
-  // Every eval this coach has ever filed, newest first. The cadence is
+  // Every round this coach has ever filed, newest first. The cadence is
   // purely calendar-driven now, so we don't restrict to "this season" —
   // each due date is checked against the latest submission on its own,
   // and old submissions (way before any current due date) naturally
   // fall outside the alreadyHit window.
   const mine = (team.evaluationEvents || [])
-    .filter((e) => e.coachRole === coachRole && e.evaluatorId === userUid)
+    .filter((e) => e.coachRole === "Head" && e.evaluatorId === userUid)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   const lastSubmittedDate = mine[0]?.date || null;
 
@@ -321,8 +318,8 @@ export const evalRoundRecency = (
   return (b?.createdAt || 0) - (a?.createdAt || 0);
 };
 
-// The head coach's own saved eval rounds, newest first — tryout rounds and
-// assistant submissions excluded. One selection rule shared by the eval
+// The coach's own saved eval rounds, newest first — tryout rounds and rounds
+// an assistant filed in the past excluded. One selection rule shared by the eval
 // workspace and its routed sub-pages (/evaluation/rounds, /evaluation/compare)
 // so "your saved rounds" can never mean different lists on different screens.
 export const headEvalRounds = <
@@ -429,130 +426,5 @@ export const buildPreseasonSeedRound = (
     label: "Preseason",
     grades,
     seededFromAdvance: true,
-  };
-};
-
-// Cool-off between automated reminder batches. The cadence prompt
-// (preseason / biweekly) can stay active for days as coaches catch up;
-// without this guard the email fires every time the HC opens the app.
-const EMAIL_PROMPT_COOLOFF_DAYS = 7;
-
-export interface EmailPromptStatus {
-  active: boolean;
-  kind: EvalPromptKind | null;
-  // The head's own status (so we know to nudge them too if they haven't
-  // submitted this round).
-  headDue: boolean;
-  // Per-assistant due flags: { [evaluatorId]: boolean }. Only entries
-  // where the assistant has NOT submitted this round are emitted.
-  assistantsDue: Record<string, boolean>;
-  // Reason string when inactive — useful for surfacing a "sent X days
-  // ago" hint in Settings.
-  reason: string | null;
-}
-
-// Whether the team should fire automated reminder emails right now.
-// Conditions:
-//   1. Eval cadence is active for ANY coach (preseason or biweekly).
-//   2. team.emailEvalRemindersDisabled !== true.
-//   3. team.lastEvalEmailedAt is missing OR > EMAIL_PROMPT_COOLOFF_DAYS old.
-// Recipients = head's email + every coachContacts[].email whose
-// assistant hasn't submitted in the current round.
-export const emailPromptStatus = (
-  team:
-    | {
-        currentSeason?: string;
-        evaluationEvents?: any[];
-        ownerId?: string;
-        coachContacts?: Array<{ id?: string; name?: string; email?: string }>;
-        coachRoles?: Record<string, string>;
-        members?: string[];
-        lastEvalEmailedAt?: string;
-        emailEvalRemindersDisabled?: boolean;
-      }
-    | null
-    | undefined,
-  now: Date = new Date(),
-): EmailPromptStatus => {
-  if (!team) {
-    return {
-      active: false,
-      kind: null,
-      headDue: false,
-      assistantsDue: {},
-      reason: "no team",
-    };
-  }
-  if (team.emailEvalRemindersDisabled === true) {
-    return {
-      active: false,
-      kind: null,
-      headDue: false,
-      assistantsDue: {},
-      reason: "reminders disabled",
-    };
-  }
-  // Cool-off guard: skip if we sent recently.
-  if (team.lastEvalEmailedAt) {
-    const lastMs = new Date(team.lastEvalEmailedAt).getTime();
-    if (Number.isFinite(lastMs)) {
-      const elapsedDays = Math.floor((now.getTime() - lastMs) / MS_PER_DAY);
-      if (elapsedDays < EMAIL_PROMPT_COOLOFF_DAYS) {
-        return {
-          active: false,
-          kind: null,
-          headDue: false,
-          assistantsDue: {},
-          reason: `cool-off (${EMAIL_PROMPT_COOLOFF_DAYS - elapsedDays} day(s) remaining)`,
-        };
-      }
-    }
-  }
-
-  // Head status.
-  const headStatus = team.ownerId
-    ? evalPromptStatus(team, team.ownerId, "Head", now)
-    : { active: false, kind: null };
-
-  // Assistant statuses — anyone in coachRoles marked "assistant", or
-  // members other than the owner if coachRoles is absent.
-  const assistantUids = new Set<string>();
-  const coachRoles = team.coachRoles || {};
-  for (const [uid, role] of Object.entries(coachRoles)) {
-    if (role === "assistant") assistantUids.add(uid);
-  }
-  if (assistantUids.size === 0 && Array.isArray(team.members)) {
-    for (const uid of team.members) {
-      if (uid !== team.ownerId) assistantUids.add(uid);
-    }
-  }
-  const assistantsDue: Record<string, boolean> = {};
-  let anyAssistantDue = false;
-  let firstActiveKind: EvalPromptKind | null = null;
-  for (const uid of assistantUids) {
-    const s = evalPromptStatus(team, uid, "Assistant", now);
-    if (s.active) {
-      assistantsDue[uid] = true;
-      anyAssistantDue = true;
-      if (!firstActiveKind) firstActiveKind = s.kind;
-    }
-  }
-
-  const anyDue = headStatus.active || anyAssistantDue;
-  if (!anyDue) {
-    return {
-      active: false,
-      kind: null,
-      headDue: false,
-      assistantsDue: {},
-      reason: "no cadence active",
-    };
-  }
-  return {
-    active: true,
-    kind: headStatus.kind || firstActiveKind || "monthly",
-    headDue: !!headStatus.active,
-    assistantsDue,
-    reason: null,
   };
 };

@@ -1,5 +1,4 @@
 import React, { memo, useState, useId } from "react";
-import { Navigate } from "react-router-dom";
 import { useTeam } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
 import { useBackOrFallback } from "../../hooks/usePageNav";
@@ -13,11 +12,10 @@ import { rosterOnly } from "../../utils/subPlayers";
 import { parseRosterLines } from "../../utils/rosterPaste";
 
 // /roster/new — add a player as a real page (deep-linkable, refresh-safe,
-// back-button friendly) per the app-wide modals→pages rule. Head-coach
-// only: assistants bounce to the roster.
+// back-button friendly) per the app-wide modals→pages rule.
 export const AddPlayerPage = memo(() => {
   const fieldId = useId();
-  const { team, addPlayer, addPlayers, currentRole } = useTeam();
+  const { team, addPlayer, addPlayers } = useTeam();
   const back = useBackOrFallback("/roster");
   const { primaryColor, tertiaryColor } = team;
   const [form, setForm] = useState({
@@ -32,10 +30,6 @@ export const AddPlayerPage = memo(() => {
   const [pasted, setPasted] = useState("");
   const [justAdded, setJustAdded] = useState<string | null>(null);
   const parsed = parseRosterLines(pasted);
-
-  if (currentRole === "assistant") {
-    return <Navigate to="/roster" replace />;
-  }
 
   const locked = team.rosterLocked === true;
   const dupNames = playersWithJersey(team.players, form.number);

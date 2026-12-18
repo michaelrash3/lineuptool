@@ -40,7 +40,7 @@ const POSITION_ORDER = [
 // finished lineup.
 export const GameLineupViewPage = memo(() => {
   const { gameId } = useParams();
-  const { team, currentRole, gamesReady } = useTeam();
+  const { team, gamesReady } = useTeam();
   const toast = useToast();
   const back = useBackOrFallback("/schedule");
   const game: Game | undefined = (team.games || []).find(
@@ -71,7 +71,6 @@ export const GameLineupViewPage = memo(() => {
   // Once the game is live those innings are being played (and re-flowed) for
   // real in the in-game view, so the projection caveat no longer applies.
   const notStarted = !isFinal && game.status !== "in_progress";
-  const canEdit = currentRole !== "assistant";
 
   return (
     <PageShell
@@ -81,14 +80,12 @@ export const GameLineupViewPage = memo(() => {
       title="Lineup"
       onBack={back}
       actions={
-        canEdit ? (
-          <Link
-            to={`/schedule/game/${game.id}`}
-            className="tap-h text-xs bg-surface border border-line text-ink py-2.5 px-5 flex items-center gap-2 font-extrabold uppercase tracking-wider hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap"
-          >
-            <Icons.Edit className="w-4 h-4" /> Edit
-          </Link>
-        ) : undefined
+        <Link
+          to={`/schedule/game/${game.id}`}
+          className="tap-h text-xs bg-surface border border-line text-ink py-2.5 px-5 flex items-center gap-2 font-extrabold uppercase tracking-wider hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap"
+        >
+          <Icons.Edit className="w-4 h-4" /> Edit
+        </Link>
       }
     >
       <div className="cc-card overflow-hidden">

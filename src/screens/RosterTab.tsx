@@ -97,15 +97,14 @@ const PlayerRow = memo(
     onOpenProfile,
     onSelectStats,
     selectedForStats,
-    showPositionTag,
     showHealth,
     logoUrl,
     stripped,
     // Optional permanent-delete affordance. Only the Departed section passes
-    // it (editors only): departed kids are kept for records, so this is the
-    // one list where "remove for good" is a first-class action instead of a
-    // trip through the profile. Routes through removePlayer — same confirm,
-    // full reference cascade, and Undo as the profile's Delete.
+    // it: departed kids are kept for records, so this is the one list where
+    // "remove for good" is a first-class action instead of a trip through the
+    // profile. Routes through removePlayer — same confirm, full reference
+    // cascade, and Undo as the profile's Delete.
     onDelete,
   }: any) => {
     const rosterStatus = getRosterStatus(player);
@@ -134,7 +133,7 @@ const PlayerRow = memo(
           {/* Position tag pinned top-left, jersey number anchored bottom-right,
             and the transparent logo sits directly on the cell's dark themed
             background (no white fill) in the middle. */}
-          {showPositionTag && player.primaryPosition && (
+          {player.primaryPosition && (
             <span
               className="absolute top-1.5 left-2 t-chip px-1.5 py-0.5 rounded font-black uppercase text-white/85 z-10"
               style={{
@@ -426,13 +425,11 @@ const PlayerInfoLinkCard = memo(({ team }: any) => {
 export const RosterTab = memo(() => {
   const {
     team,
-    currentRole,
     uploadStatsCsv,
     exportRosterCsv,
     exportPlayerInfoCsv,
     removePlayer,
   } = useTeam();
-  const canEdit = currentRole !== "assistant";
   // openPlayerProfile is a plain router navigate to /roster/:id — ONE history
   // entry, so the browser back button returns here in a single press. (An old
   // hack double-pushed the URL with a raw history.pushState, which made the
@@ -563,24 +560,22 @@ export const RosterTab = memo(() => {
               </h1>
             </div>
 
-            {canEdit && (
-              <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
-                <ImportCsvButton
-                  id="roster-import-csv"
-                  label="Import Roster"
-                  onChange={uploadStatsCsv}
-                  hint="TeamSnap roster or GameChanger CSV"
-                />
-                <button
-                  type="button"
-                  onClick={() => openAddPlayer()}
-                  className="tap-h btn-premium flex-1 sm:flex-none py-2.5 px-5 flex items-center justify-center gap-2 t-button rounded-xl hover:-translate-y-0.5 transition-transform"
-                  style={{ color: "var(--team-on-primary)" }}
-                >
-                  <Icons.UserPlus className="w-4 h-4" /> Add Player
-                </button>
-              </div>
-            )}
+            <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+              <ImportCsvButton
+                id="roster-import-csv"
+                label="Import Roster"
+                onChange={uploadStatsCsv}
+                hint="TeamSnap roster or GameChanger CSV"
+              />
+              <button
+                type="button"
+                onClick={() => openAddPlayer()}
+                className="tap-h btn-premium flex-1 sm:flex-none py-2.5 px-5 flex items-center justify-center gap-2 t-button rounded-xl hover:-translate-y-0.5 transition-transform"
+                style={{ color: "var(--team-on-primary)" }}
+              >
+                <Icons.UserPlus className="w-4 h-4" /> Add Player
+              </button>
+            </div>
           </div>
           {players.length > 0 && (
             <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-line space-y-3">
@@ -658,17 +653,13 @@ export const RosterTab = memo(() => {
           <div className="p-4 sm:p-6">
             {players.length === 0 ? (
               <>
-                {canEdit && <RosterRecoveryCard />}
+                <RosterRecoveryCard />
                 <EmptyState
                   glyph="🧢"
                   title="No Roster Found"
                   body="Manually add players to build your team, or head to Settings to import your stats file."
-                  {...(canEdit
-                    ? {
-                        action: "Add Player",
-                        onAction: () => openAddPlayer(),
-                      }
-                    : {})}
+                  action="Add Player"
+                  onAction={() => openAddPlayer()}
                 />
               </>
             ) : visiblePlayers.length === 0 ? (
@@ -698,7 +689,6 @@ export const RosterTab = memo(() => {
                           onOpenProfile={openPlayerProfile}
                           onSelectStats={setSelectedStatsId}
                           selectedForStats={player.id === selectedStatsId}
-                          showPositionTag={canEdit}
                           showHealth={devEnabled}
                           logoUrl={(team as any)?.logoUrl}
                           stripped={stripped}
@@ -727,10 +717,9 @@ export const RosterTab = memo(() => {
                             onOpenProfile={openPlayerProfile}
                             onSelectStats={setSelectedStatsId}
                             selectedForStats={player.id === selectedStatsId}
-                            showPositionTag={canEdit}
                             logoUrl={(team as any)?.logoUrl}
                             stripped={stripped}
-                            onDelete={canEdit ? removePlayer : undefined}
+                            onDelete={removePlayer}
                           />
                         </StaggerItem>
                       ))}
@@ -814,60 +803,56 @@ export const RosterTab = memo(() => {
         />
       </div>
 
-      {canEdit && (
-        <div className="flex justify-start">
-          <PlayerInfoLinkCard team={team} />
-        </div>
-      )}
+      <div className="flex justify-start">
+        <PlayerInfoLinkCard team={team} />
+      </div>
 
-      {canEdit && (
-        <div className="cc-card p-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <div className="text-xs font-black uppercase tracking-widest text-ink-3">
-                Player Info completion
-              </div>
-              <div className="text-2xl font-black text-ink">
-                {players.filter((p: any) => p.playerInfoSubmittedAt).length}/
-                {players.length} submitted
-              </div>
+      <div className="cc-card p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div className="text-xs font-black uppercase tracking-widest text-ink-3">
+              Player Info completion
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={exportRosterCsv}
-                className="t-button"
-              >
-                Roster CSV
-              </button>
-              <button
-                type="button"
-                onClick={exportPlayerInfoCsv}
-                className="t-button"
-              >
-                Player Info CSV
-              </button>
+            <div className="text-2xl font-black text-ink">
+              {players.filter((p: any) => p.playerInfoSubmittedAt).length}/
+              {players.length} submitted
             </div>
           </div>
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {players.map((p: any) => (
-              <div
-                key={p.id}
-                className="flex items-center justify-between gap-2 border border-line bg-surface px-3 py-2 text-xs font-bold"
-              >
-                <span className="truncate">{p.name || "Unnamed Player"}</span>
-                <span
-                  className={p.playerInfoSubmittedAt ? "text-win" : "text-loss"}
-                >
-                  {p.playerInfoSubmittedAt
-                    ? `✓ ${formatDateDisplay(new Date(p.playerInfoSubmittedAt))}`
-                    : "✕ Missing"}
-                </span>
-              </div>
-            ))}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={exportRosterCsv}
+              className="t-button"
+            >
+              Roster CSV
+            </button>
+            <button
+              type="button"
+              onClick={exportPlayerInfoCsv}
+              className="t-button"
+            >
+              Player Info CSV
+            </button>
           </div>
         </div>
-      )}
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {players.map((p: any) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between gap-2 border border-line bg-surface px-3 py-2 text-xs font-bold"
+            >
+              <span className="truncate">{p.name || "Unnamed Player"}</span>
+              <span
+                className={p.playerInfoSubmittedAt ? "text-win" : "text-loss"}
+              >
+                {p.playerInfoSubmittedAt
+                  ? `✓ ${formatDateDisplay(new Date(p.playerInfoSubmittedAt))}`
+                  : "✕ Missing"}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 });

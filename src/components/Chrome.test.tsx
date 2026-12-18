@@ -30,8 +30,7 @@ const setup = (overrides: any = {}) => {
         navButtons={NAV}
         activeTab={overrides.activeTab ?? "home"}
         teamName="Wildcats"
-        subtitle="Head Coach Dashboard"
-        showSettings={overrides.showSettings ?? true}
+        subtitle="Coach Dashboard"
         themeToggle={<button>Theme</button>}
         onSignOut={onSignOut}
       />
@@ -106,26 +105,14 @@ describe("NavDrawer", () => {
     expect(drawer()).not.toBeInTheDocument();
   });
 
-  it("exposes Settings and Sign Out in the footer for head coaches", () => {
-    const { onSignOut } = setup({ showSettings: true });
+  it("exposes Settings and Sign Out in the footer", () => {
+    const { onSignOut } = setup();
     openDrawer();
     fireEvent.click(screen.getByRole("link", { name: /settings/i }));
     expect(screen.getByTestId("path")).toHaveTextContent("/settings");
     openDrawer();
     fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
     expect(onSignOut).toHaveBeenCalled();
-  });
-
-  it("omits Settings when showSettings is false (assistant view)", () => {
-    setup({ showSettings: false });
-    openDrawer();
-    expect(
-      screen.queryByRole("link", { name: /settings/i }),
-    ).not.toBeInTheDocument();
-    // Sign Out remains reachable for everyone.
-    expect(
-      screen.getByRole("button", { name: /sign out/i }),
-    ).toBeInTheDocument();
   });
 });
 

@@ -26,7 +26,7 @@ const PLAN_LENGTHS = [60, 75, 90, 105, 120];
 
 export const PracticePlanPage = memo(() => {
   const { practiceId } = useParams();
-  const { team, currentRole, updatePractice } = useTeam();
+  const { team, updatePractice } = useTeam();
   const toast = useToast();
   const back = useBackOrFallback("/practices");
   const [minutes, setMinutes] = useState(90);
@@ -82,7 +82,7 @@ export const PracticePlanPage = memo(() => {
     ],
   );
 
-  if (currentRole === "assistant" || !practice) {
+  if (!practice) {
     return <Navigate to="/practices" replace />;
   }
 
@@ -98,9 +98,8 @@ export const PracticePlanPage = memo(() => {
     back();
   };
 
-  // Print the agenda the coach is looking at — no need to apply it first, since
-  // the assistant at the field wants the paper either way. The handout runs on
-  // the practice's own clock time when it has one.
+  // Print the agenda the coach is looking at — no need to apply it first. The
+  // handout runs on the practice's own clock time when it has one.
   const exportPdf = () => {
     void downloadPracticePlanPdf({
       team,

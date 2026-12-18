@@ -145,7 +145,7 @@ for (const screen of SCREENS) {
       expect(state.text, "the screen rendered no content").toBeGreaterThan(20);
 
     expect(new URL(page.url()).pathname, "the URL didn't stay put").toBe(
-      screen.settlesAt ?? screen.path.split("?")[0],
+      screen.settlesAt ?? screen.path,
     );
     // Opening a page takes the router's own setup plus at most a redirect or
     // two. A loop makes thousands.

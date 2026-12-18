@@ -12,29 +12,22 @@ import {
 } from "../components/shared";
 
 // /welcome — first-run page shown when a signed-in user has no teams yet
-// (a routed page per the app-wide modals→pages rule). Replaces the previous
-// "auto-create My Team" bootstrap so a coach who
-// meant to join via a 6-char code can do so without first cleaning up an
-// unwanted default team.
-//
-// Single combined form with two clearly-separated sections. The user picks
-// whichever flow they meant — Create or Join — and only that section's
-// button is wired. The page is intentionally inescapable: MainShell redirects
-// every path here while the user has zero teams (nothing else to fall back
-// to), and redirects away once a team exists.
+// (a routed page per the app-wide modals→pages rule). The coach names the
+// team and picks its type, age group and pitching format before anything is
+// created. The page is intentionally inescapable: MainShell redirects every
+// path here while the user has zero teams (nothing else to fall back to), and
+// redirects away once a team exists.
 interface WelcomePageProps {
   onCreate?: (
     name: string,
     leagueRuleSet?: "NKB" | "USSSA",
     setup?: { teamAge?: string; pitchingFormat?: string },
   ) => Promise<any> | any;
-  onJoin?: (code: string) => Promise<any> | any;
 }
 
-export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
+export const WelcomePage = ({ onCreate }: WelcomePageProps) => {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState<"create" | "join" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [teamType, setTeamType] = useState<"NKB" | "USSSA" | null>(null);
   const [teamAge, setTeamAge] = useState("");
   const [pickedFormat, setPickedFormat] = useState("");
@@ -80,30 +73,7 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
     }
   };
 
-  const codeNormalized = code.trim().toUpperCase();
-  const codeValid = /^[A-HJ-NP-Z2-9]{6}$/.test(codeNormalized);
   const trimmedName = name.trim();
-
-  const handleJoin = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!codeValid || busy) return;
-    setBusy("join");
-    setError("");
-    try {
-      const result = await onJoin?.(codeNormalized);
-      if (!result?.ok) {
-        // useInviteFlows already surfaces a toast; mirror it inline so the
-        // failure is visible right next to the input the user was looking at.
-        setError(
-          result?.retryable
-            ? "We couldn't join that team. Check the code or your connection and try again."
-            : "Code not recognized. Double-check the 6 characters from your head coach.",
-        );
-      }
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const handleCreate = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -120,7 +90,7 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
       setError("Pick who pitches — kids, coaches or a machine.");
       return;
     }
-    setBusy("create");
+    setBusy(true);
     setError("");
     try {
       // Empty name falls back to "My Team" — matches the prior bootstrap default.
@@ -133,13 +103,13 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
         setError("We couldn't create your team. Please try again.");
       }
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
   return (
     <main
-      aria-label="Welcome — join or create a team"
+      aria-label="Welcome — create your team"
       className="min-h-screen w-full flex items-center justify-center p-4"
     >
       <div className="bg-surface max-w-lg w-full rounded-2xl shadow-2xl border border-line overflow-hidden">
@@ -162,9 +132,8 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
               <Eyebrow>Welcome</Eyebrow>
               <h2 className="t-card-title mt-1.5">Set up your team</h2>
               <p className="t-body mt-2 leading-relaxed">
-                Joining a team your head coach already set up? Drop in the
-                6-character code. Otherwise start a new team and you can invite
-                others later.
+                Name your team, pick its type, age group and who pitches — all
+                changeable later in Settings.
               </p>
             </div>
           </div>
@@ -179,90 +148,9 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
           )}
 
           <form
-            onSubmit={handleJoin}
-            className="rounded-xl border border-line bg-surface p-5"
-          >
-            <div className="flex items-start gap-2 mb-3">
-              <Icons.Users
-                className="w-4 h-4 shrink-0 mt-0.5"
-                style={{ color: "var(--team-ink)" }}
-              />
-              <div className="min-w-0">
-                <h3 className="t-h3 text-[13px] tracking-widest text-ink">
-                  Join an existing team
-                </h3>
-                <p className="t-body text-xs mt-1">
-                  Ask your head coach for the team's 6-character join code.
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row items-stretch gap-2">
-              <input
-                type="text"
-                inputMode="text"
-                autoCapitalize="characters"
-                autoComplete="off"
-                spellCheck={false}
-                value={code}
-                onChange={(e) => {
-                  setError("");
-                  setCode(e.target.value.toUpperCase().replace(/\s+/g, ""));
-                }}
-                placeholder="TEAM CODE"
-                maxLength={6}
-                aria-label="6-character team join code"
-                className={`${FORM_INPUT_CLASS} flex-1 font-mono uppercase tracking-[0.4em] text-center`}
-                style={FORM_INPUT_RING_STYLE}
-              />
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                disabled={!codeValid || busy === "join"}
-                style={
-                  !codeValid || busy === "join"
-                    ? { opacity: 0.6, cursor: "not-allowed" }
-                    : undefined
-                }
-              >
-                {busy === "join" ? (
-                  <>
-                    <Icons.Refresh className="w-4 h-4 animate-spin" /> Joining…
-                  </>
-                ) : (
-                  <>
-                    <Icons.Check className="w-4 h-4" /> Join Team
-                  </>
-                )}
-              </Button>
-            </div>
-          </form>
-
-          <div className="my-5 flex items-center gap-3" aria-hidden>
-            <span className="h-px flex-1 bg-line" />
-            <span className="t-eyebrow text-ink-3">or</span>
-            <span className="h-px flex-1 bg-line" />
-          </div>
-
-          <form
             onSubmit={handleCreate}
             className="rounded-xl border border-line bg-surface p-5"
           >
-            <div className="flex items-start gap-2 mb-3">
-              <Icons.Plus
-                className="w-4 h-4 shrink-0 mt-0.5"
-                style={{ color: "var(--team-ink)" }}
-              />
-              <div className="min-w-0">
-                <h3 className="t-h3 text-[13px] tracking-widest text-ink">
-                  Start a new team
-                </h3>
-                <p className="t-body text-xs mt-1">
-                  Name your team, pick its type, age group and who pitches — all
-                  changeable later in Settings.
-                </p>
-              </div>
-            </div>
             <div className="grid grid-cols-2 gap-2 mb-3">
               {[
                 {
@@ -378,16 +266,14 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
               />
               <Button
                 type="submit"
-                variant="secondary"
+                variant="primary"
                 size="md"
-                disabled={busy === "create"}
+                disabled={busy}
                 style={
-                  busy === "create"
-                    ? { opacity: 0.6, cursor: "not-allowed" }
-                    : undefined
+                  busy ? { opacity: 0.6, cursor: "not-allowed" } : undefined
                 }
               >
-                {busy === "create" ? (
+                {busy ? (
                   <>
                     <Icons.Refresh className="w-4 h-4 animate-spin" /> Creating…
                   </>
@@ -401,7 +287,7 @@ export const WelcomePage = ({ onCreate, onJoin }: WelcomePageProps) => {
           </form>
 
           <p className="t-meta text-center mt-6 text-ink-3">
-            Signed in. Choose one to continue, or{" "}
+            Signed in. Create your team to continue, or{" "}
             <button
               type="button"
               disabled={signingOut}
