@@ -13,7 +13,6 @@ import type { Player, Tournament } from "../../types";
 
 // /schedule/tournaments/:tournamentId/subs/new — add a guest player for one
 // tournament weekend, as a routed page per the app-wide modals→pages rule.
-// Head-coach only; assistants bounce back to the tournament.
 //
 // A sub is deliberately NOT a roster add: no cap check, no roster lock, no
 // age-eligibility gate. All the form collects is what the lineup engine needs
@@ -22,7 +21,7 @@ import type { Player, Tournament } from "../../types";
 export const AddTournamentSubPage = memo(() => {
   const fieldId = useId();
   const { tournamentId } = useParams();
-  const { team, addSubPlayer, currentRole } = useTeam();
+  const { team, addSubPlayer } = useTeam();
   const navigate = useNavigate();
   const back = useBackOrFallback(`/schedule/tournaments/${tournamentId}`);
   const { primaryColor, tertiaryColor } = team;
@@ -40,9 +39,6 @@ export const AddTournamentSubPage = memo(() => {
 
   if (!featureEnabled(team, "tournaments") || !tournament) {
     return <Navigate to="/schedule" replace />;
-  }
-  if (currentRole === "assistant") {
-    return <Navigate to={`/schedule/tournaments/${tournament.id}`} replace />;
   }
 
   const linked = orderedTournamentGames(tournament, team.games || []);

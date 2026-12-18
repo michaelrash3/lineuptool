@@ -1,6 +1,6 @@
 import React, { memo, useMemo, useState, useId } from "react";
 import { useToday } from "../hooks/useToday";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useTeam, useUI, useConfirm, useToast } from "../contexts";
 import { PageShell } from "../components/PageShell";
 import { useBackOrFallback } from "../hooks/usePageNav";
@@ -26,10 +26,10 @@ import {
 // "Baseline" (everyone available) runs alongside so the two can be compared, and
 // each shows the engine's own rationale. Regenerating never touches the game;
 // only the explicit "Apply to this game" button writes the scenario's lineup
-// (and syncs attendance). Head-coach only.
+// (and syncs attendance).
 export const WhatIfLineupPage = memo(() => {
   const fieldId = useId();
-  const { team, currentRole, updateGame } = useTeam() as any;
+  const { team, updateGame } = useTeam() as any;
   const { setSelectedGameId, setActiveTab } = useUI();
   const { confirm } = useConfirm();
   const toast = useToast();
@@ -161,10 +161,6 @@ export const WhatIfLineupPage = memo(() => {
     () => (baseline && scenario ? diffScenarios(baseline, scenario) : null),
     [baseline, scenario],
   );
-
-  if (currentRole === "assistant") {
-    return <Navigate to="/roster" replace />;
-  }
 
   const toggleOut = (id: string) =>
     setOutIds((prev) => {

@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Icons } from "../../icons";
 import { useTeam } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
@@ -9,11 +9,8 @@ import { useBackOrFallback } from "../../hooks/usePageNav";
 // ScheduleTab modal. Two ways in: the GameChanger feed sync (its own page)
 // or a one-shot CSV upload handled right here.
 export const ScheduleImportPage = memo(() => {
-  const { currentRole, uploadScheduleCsv } = useTeam();
+  const { uploadScheduleCsv } = useTeam();
   const back = useBackOrFallback("/schedule");
-
-  // Import is a head-coach action, same gate as the button that links here.
-  if (currentRole === "assistant") return <Navigate to="/schedule" replace />;
 
   return (
     <PageShell eyebrow="Schedule" title="Import Schedule" onBack={back}>

@@ -1,5 +1,4 @@
 import React, { memo, useId, useMemo, useState } from "react";
-import { Navigate } from "react-router-dom";
 import { Icons } from "../../icons";
 import { type GcEvent } from "../../utils/icsParse";
 import {
@@ -42,13 +41,8 @@ interface Candidate {
 
 export const GameChangerImportPage = memo(() => {
   const fieldId = useId();
-  const {
-    team,
-    currentRole,
-    updateTeam,
-    updateTeamArrays,
-    gamesServerConfirmed,
-  } = useTeam();
+  const { team, updateTeam, updateTeamArrays, gamesServerConfirmed } =
+    useTeam();
   const toast = useToast();
   const back = useBackOrFallback("/schedule");
 
@@ -92,8 +86,6 @@ export const GameChangerImportPage = memo(() => {
       ),
     [candidates, existingGames],
   );
-
-  if (currentRole === "assistant") return <Navigate to="/schedule" replace />;
 
   const preview = async () => {
     // Same guard as the auto-sync in ScheduleTab: the candidate list is built

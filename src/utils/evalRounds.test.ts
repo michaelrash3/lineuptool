@@ -1,12 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 
-// Stub the firestore query primitives so we can assert the role-scoping
-// decision without a real Firestore. Type-only imports (Firestore, Query,
+// Stub the firestore query primitives so we can assert what is read and
+// written without a real Firestore. Type-only imports (Firestore, Query,
 // DocumentData) are erased at compile time, so the mock needn't provide them.
 vi.mock("firebase/firestore", () => ({
   collection: vi.fn((_db, ...path: string[]) => ({ __col: path.join("/") })),
   query: vi.fn((col, ...constraints) => ({ __query: col, constraints })),
-  where: vi.fn((field, op, value) => ({ __where: [field, op, value] })),
   doc: vi.fn((_db, ...path: string[]) => ({ __doc: path.join("/") })),
   setDoc: vi.fn(() => Promise.resolve()),
   deleteDoc: vi.fn(() => Promise.resolve()),
@@ -21,14 +20,7 @@ import {
   allLegacyRoundsMigrated,
   dropEvalEventsArray,
 } from "./evalRounds";
-import {
-  collection,
-  query,
-  where,
-  doc,
-  setDoc,
-  updateDoc,
-} from "firebase/firestore";
+import { collection, doc, setDoc, updateDoc } from "firebase/firestore";
 import type { EvaluationEvent } from "../types";
 
 const db = {} as never;
@@ -43,8 +35,8 @@ const mkRound = (over: Partial<EvaluationEvent> = {}): EvaluationEvent =>
   }) as EvaluationEvent;
 
 describe("buildEvalRoundsQuery", () => {
-  it("targets the team's evalRounds subcollection", () => {
-    buildEvalRoundsQuery(db, "app1", "team1", "head", "u1");
+  it("reads every round in the team's evalRounds subcollection", () => {
+    const q = buildEvalRoundsQuery(db, "app1", "team1");
     expect(collection).toHaveBeenCalledWith(
       db,
       "artifacts",
@@ -55,17 +47,13 @@ describe("buildEvalRoundsQuery", () => {
       "team1",
       "evalRounds",
     );
-  });
-
-  it("does NOT filter for a head coach — reads every round", () => {
-    (where as unknown as { mockClear: () => void }).mockClear();
-    buildEvalRoundsQuery(db, "app1", "team1", "head", "u1");
-    expect(where).not.toHaveBeenCalled();
-  });
-
-  it("filters an assistant to their own rounds (the rules require it)", () => {
-    buildEvalRoundsQuery(db, "app1", "team1", "assistant", "asst-1");
-    expect(where).toHaveBeenCalledWith("evaluatorId", "==", "asst-1");
+    // No filter: the query is the whole collection.
+    expect(q).toEqual({
+      __query: {
+        __col: "artifacts/app1/public/data/teams/team1/evalRounds",
+      },
+      constraints: [],
+    });
   });
 });
 
@@ -164,8 +152,7 @@ describe("allLegacyRoundsMigrated (phase 3b drop gate)", () => {
   it("true only when EVERY legacy round id is in the subcollection", () => {
     const legacy = [mkRound({ id: "a" }), mkRound({ id: "b" })];
     expect(allLegacyRoundsMigrated(legacy, ["a", "b", "extra"])).toBe(true);
-    // One round not yet mirrored (e.g. an assistant who hasn't logged in to
-    // backfill theirs) → the drop must wait.
+    // One round not yet mirrored → the drop must wait.
     expect(allLegacyRoundsMigrated(legacy, ["a"])).toBe(false);
   });
 

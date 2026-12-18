@@ -62,11 +62,10 @@ describe("OnboardingTutorial", () => {
     ).toBeInTheDocument();
   });
 
-  it("walks a head coach with all features through every chapter with consistent numbering", () => {
+  it("walks a coach with all features through every chapter with consistent numbering", () => {
     renderTutorial();
     const { titles, eyebrows } = walkSteps();
 
-    // Head-only chapters are all reachable.
     expect(titles[0]).toBe(APP_NAME);
     expect(titles).toContain("Set up your team");
     expect(titles).toContain("Track the money");
@@ -80,28 +79,6 @@ describe("OnboardingTutorial", () => {
     expect(total).toBe(13);
     expect(eyebrows).toEqual(
       Array.from({ length: total }, (_, i) => `Step ${i + 1} of ${total}`),
-    );
-  });
-
-  it("skips head-only chapters for assistants and shrinks the step count", () => {
-    const head = renderTutorial();
-    const headWalk = walkSteps();
-    head.unmount();
-
-    renderTutorial({ team: { currentRole: "assistant" } });
-    const assistantWalk = walkSteps();
-
-    expect(assistantWalk.titles).not.toContain("Set up your team");
-    expect(assistantWalk.titles).not.toContain("Track the money");
-    expect(assistantWalk.titles).not.toContain(
-      "Recruit with tryouts & interest",
-    );
-    expect(assistantWalk.titles).not.toContain("Advance the season");
-    // Shared chapters remain.
-    expect(assistantWalk.titles).toContain("Add your players");
-    expect(assistantWalk.titles).toContain("Generate a lineup");
-    expect(assistantWalk.eyebrows.length).toBeLessThan(
-      headWalk.eyebrows.length,
     );
   });
 

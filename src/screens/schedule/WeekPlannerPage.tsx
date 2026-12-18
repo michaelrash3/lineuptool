@@ -44,7 +44,7 @@ const shortDate = (iso: string): string => {
 // sharing a DATE share one cumulative pitch count instead: the second game
 // offers the same arm with the first game's pitches already taken off.
 export const WeekPlannerPage = memo(() => {
-  const { team, currentRole, setPlannedOutings, updateGame } = useTeam();
+  const { team, setPlannedOutings, updateGame } = useTeam();
   const back = useBackOrFallback("/schedule");
   const { players, games, teamAge, pitchingFormat, leagueRuleSet } = team;
   const storedTournaments = team.tournaments;
@@ -53,7 +53,6 @@ export const WeekPlannerPage = memo(() => {
     () => (tournamentsOn ? storedTournaments || [] : []),
     [tournamentsOn, storedTournaments],
   );
-  const canEdit = currentRole === "head";
 
   const applies = pitchLimitsApply(pitchingFormat, teamAge);
   const ruleSet = useMemo(() => resolvePitchRuleSet(team), [team]);
@@ -196,7 +195,6 @@ export const WeekPlannerPage = memo(() => {
                     dailyMax={dailyMax}
                     pitchers={pitchersFor(game)}
                     playerById={playerById}
-                    canEdit={canEdit}
                     onSetEntries={(next) => setEntriesFor(game, next)}
                   />
                 )}
