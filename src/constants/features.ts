@@ -1,4 +1,4 @@
-// Optional feature modules a head coach can turn off in Settings. A rec team
+// Optional feature modules the coach can turn off in Settings. A rec team
 // that never runs tryouts or doesn't track money shouldn't carry those tabs
 // around all season.
 //

@@ -57,14 +57,6 @@ export const SCREENS: Screen[] = [
   { name: "Season report", path: "/season-report" },
   { name: "Awards", path: "/awards" },
   { name: "What-if lineup", path: "/lineup/what-if" },
-  { name: "Home, as an assistant", path: "/?role=assistant" },
-  { name: "Roster, as an assistant", path: "/roster?role=assistant" },
-  // A head-only page sends an assistant Home — once, not in a loop.
-  {
-    name: "Settings, as an assistant",
-    path: "/settings?role=assistant",
-    settlesAt: "/",
-  },
 ];
 
 // Nothing leaves the machine: no Firebase, no analytics. The sample team is in

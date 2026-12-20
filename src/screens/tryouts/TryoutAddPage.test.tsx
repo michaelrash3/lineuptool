@@ -7,7 +7,7 @@ import { renderWithProviders } from "../../test-utils";
 // /tryouts/add — walk-up entry page. The end-to-end tab→page→submit flow is
 // covered in TryoutsTab.test; this covers the page's own guards.
 
-const renderPage = (ctxOver: any = {}) => {
+const renderPage = () => {
   const appendTryoutSignup = vi.fn();
   const utils = renderWithProviders(
     <MemoryRouter initialEntries={["/tryouts/add"]}>
@@ -19,9 +19,7 @@ const renderPage = (ctxOver: any = {}) => {
     {
       team: {
         team: { tryoutSignups: [], tryoutDates: [] },
-        currentRole: "head",
         appendTryoutSignup,
-        ...ctxOver,
       } as any,
     },
   );
@@ -36,11 +34,6 @@ describe("TryoutAddPage", () => {
     expect(toastValue.push).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "warn" }),
     );
-  });
-
-  it("redirects assistants to the tryouts tab", () => {
-    renderPage({ currentRole: "assistant" });
-    expect(screen.getByText("TRYOUTS TAB")).toBeInTheDocument();
   });
 
   it("Back falls back to the tryouts tab on a deep link", () => {

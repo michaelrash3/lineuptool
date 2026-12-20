@@ -15,7 +15,7 @@ const team = {
   logoUrl: "data:image/png;base64,x",
 };
 
-const renderPage = (state: { palette: string[] } | null, ctxOver: any = {}) => {
+const renderPage = (state: { palette: string[] } | null) => {
   window.history.replaceState({ idx: 0 }, "");
   return renderWithProviders(
     <MemoryRouter
@@ -26,12 +26,11 @@ const renderPage = (state: { palette: string[] } | null, ctxOver: any = {}) => {
       ]}
     >
       <Routes>
-        <Route path="/" element={<div>HOME</div>} />
         <Route path="/settings" element={<div>SETTINGS</div>} />
         <Route path="/settings/logo-colors" element={<LogoColorPage />} />
       </Routes>
     </MemoryRouter>,
-    { team: { team, currentRole: "head", ...ctxOver } as any },
+    { team: { team } as any },
   );
 };
 
@@ -81,10 +80,5 @@ describe("LogoColorPage", () => {
   it("bounces to Settings when there is no palette payload", () => {
     renderPage(null);
     expect(screen.getByText("SETTINGS")).toBeInTheDocument();
-  });
-
-  it("redirects assistants home", () => {
-    renderPage({ palette: ["#aa0000"] }, { currentRole: "assistant" });
-    expect(screen.getByText("HOME")).toBeInTheDocument();
   });
 });

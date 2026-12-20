@@ -30,7 +30,6 @@ const teamData = {
   secondaryColor: "#0f172a",
   tertiaryColor: "#ffffff",
   logoUrl: "",
-  coaches: [],
   players: [],
   currentSeason: "Spring 2026",
 };
@@ -42,13 +41,7 @@ describe("SettingsTab", () => {
         {settingsRoutes}
       </MemoryRouter>,
       {
-        team: { team: teamData, currentRole: "head", realRole: "head" },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
-        },
+        team: { team: teamData },
       },
     );
     expect(screen.getByText("Settings")).toBeInTheDocument();
@@ -62,15 +55,7 @@ describe("SettingsTab", () => {
       {
         team: {
           team: teamData,
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -90,15 +75,7 @@ describe("SettingsTab", () => {
       {
         team: {
           team: { ...teamData, name: "Hawks" },
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -122,59 +99,12 @@ describe("SettingsTab", () => {
         {settingsRoutes}
       </MemoryRouter>,
       {
-        team: { team: teamData, currentRole: "head", realRole: "head" },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
-        },
+        team: { team: teamData },
       },
     );
     expect(
       screen.queryByRole("button", { name: /Reminders/ }),
     ).not.toBeInTheDocument();
-  });
-
-  it("Staff panel resolves member names, shows the owner, and toggles roles", async () => {
-    const user = userEvent.setup();
-    const setCoachRole = jest.fn();
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/settings"]}>
-        {settingsRoutes}
-      </MemoryRouter>,
-      {
-        team: {
-          team: {
-            ...teamData,
-            ownerId: "ownerUID",
-            members: ["ownerUID", "asstUID"],
-            coachRoles: { asstUID: "assistant" },
-            coachContacts: [{ uid: "asstUID", name: "Coach Bob" }],
-          },
-          currentRole: "head",
-          realRole: "head",
-          user: { uid: "ownerUID" },
-          setCoachRole,
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
-        },
-      },
-    );
-    await user.click(screen.getByRole("link", { name: /^Staff$/ }));
-    // Display-only names block is clearly relabeled.
-    expect(screen.getByText("Lineup-Card Coaches")).toBeInTheDocument();
-    // Real-access block resolves the member's name from coachContacts (not a
-    // truncated UID) and surfaces the owner row.
-    expect(screen.getByText("Coach Bob")).toBeInTheDocument();
-    expect(screen.getByText("Head Coach · Owner")).toBeInTheDocument();
-    // Role toggle drives the real setCoachRole mutation.
-    await user.click(screen.getByRole("button", { name: "Make Head" }));
-    expect(setCoachRole).toHaveBeenCalledWith("asstUID", "head");
   });
 
   it("turns a feature off and back on from the Features section", async () => {
@@ -185,15 +115,7 @@ describe("SettingsTab", () => {
       {
         team: {
           team: { ...teamData, disabledFeatures: ["tryouts"] },
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -229,15 +151,7 @@ describe("SettingsTab — category URLs", () => {
             ownerId: "ownerUID",
             members: ["ownerUID"],
           },
-          currentRole: "head",
-          realRole: "head",
           user: { uid: "ownerUID" },
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -247,8 +161,8 @@ describe("SettingsTab — category URLs", () => {
   // you back on Team, and on a phone "back" was an in-page button rather than
   // the browser's.
   it("opens the category named by the URL on a cold load", () => {
-    renderAt("/settings/staff");
-    expect(screen.getByText("Lineup-Card Coaches")).toBeInTheDocument();
+    renderAt("/settings/advanced");
+    expect(screen.getByText("Storage Usage")).toBeInTheDocument();
   });
 
   it("opens a different category from its own URL", () => {
@@ -264,9 +178,9 @@ describe("SettingsTab — category URLs", () => {
 
   it("links every category to its own address", () => {
     renderAt("/settings");
-    expect(screen.getByRole("link", { name: /^Staff$/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^Letters$/ })).toHaveAttribute(
       "href",
-      "/settings/staff",
+      "/settings/letters",
     );
     expect(screen.getByRole("link", { name: /^Advanced$/ })).toHaveAttribute(
       "href",
@@ -291,15 +205,7 @@ describe("SettingsTab — 9U+ pitching format is fixed to Kid Pitch", () => {
       {
         team: {
           team: { ...teamData, ...over },
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -323,7 +229,7 @@ describe("SettingsTab — 9U+ pitching format is fixed to Kid Pitch", () => {
 });
 
 // ---- Eval categories panel (docs/EVALUATIONS-AUDIT.md §4) -------------------
-// The head-coach editor for the team's own category list. The semantics it
+// The editor for the team's own category list. The semantics it
 // enforces (ids never change, hiding is forward-only, a category with history
 // can't be deleted) are proven in src/utils/evalCategories*.test.ts; these
 // pin the WIRING — that each control writes the right patch through updateTeam.
@@ -336,15 +242,7 @@ describe("SettingsTab — eval categories", () => {
       {
         team: {
           team: { ...teamData, ...over },
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -478,73 +376,6 @@ describe("SettingsTab — eval categories", () => {
       screen.queryByRole("button", { name: /kid-pitch starter set/ }),
     ).not.toBeInTheDocument();
   });
-
-  it("lets the owner remove a coach, and changes the team code with it", async () => {
-    const removeMember = jest.fn(() => true);
-    const regenerateJoinCode = jest.fn();
-    const confirmSpy = jest.spyOn(window, "confirm").mockReturnValue(true);
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/settings/staff"]}>
-        {settingsRoutes}
-      </MemoryRouter>,
-      {
-        team: {
-          team: {
-            ...teamData,
-            ownerId: "owner",
-            members: ["owner", "asst-1"],
-            coachRoles: { "asst-1": "assistant" },
-            coachContacts: [{ uid: "asst-1", name: "Pat Lee" }],
-          },
-          user: { uid: "owner" },
-          currentRole: "head",
-          realRole: "head",
-          removeMember,
-          regenerateJoinCode,
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
-        },
-      },
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: /remove pat lee from the team/i }),
-    );
-    expect(removeMember).toHaveBeenCalledWith("asst-1");
-    expect(regenerateJoinCode).toHaveBeenCalled();
-    confirmSpy.mockRestore();
-  });
-
-  it("shows no Remove button to a coach who isn't the owner", () => {
-    renderWithProviders(
-      <MemoryRouter initialEntries={["/settings/staff"]}>
-        {settingsRoutes}
-      </MemoryRouter>,
-      {
-        team: {
-          team: {
-            ...teamData,
-            ownerId: "owner",
-            members: ["owner", "asst-1", "cohead"],
-            coachRoles: { "asst-1": "assistant", cohead: "head" },
-          },
-          user: { uid: "cohead" },
-          currentRole: "head",
-          realRole: "head",
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
-        },
-      },
-    );
-    expect(screen.queryByRole("button", { name: /from the team/i })).toBeNull();
-  });
 });
 
 describe("SettingsTab — fields that save when you're done, not per keystroke", () => {
@@ -554,15 +385,7 @@ describe("SettingsTab — fields that save when you're done, not per keystroke",
       {
         team: {
           team: { ...teamData, ...teamOver },
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -634,9 +457,9 @@ describe("SettingsTab — fields that save when you're done, not per keystroke",
     );
   });
 
-  it("saves the head coach's phone and public name on blur", async () => {
+  it("saves the coach's phone and public name on blur", async () => {
     const { teamValue } = mount({}, "/settings/tryouts");
-    const phone = screen.getByLabelText(/head coach phone/i);
+    const phone = screen.getByLabelText(/coach phone/i);
     await userEvent.type(phone, "5551234567");
     const name = screen.getByLabelText(/coach name \(public\)/i);
     await userEvent.type(name, "Coach Smith");
@@ -662,15 +485,7 @@ describe("SettingsTab — Tournament playing time", () => {
       {
         team: {
           team: { ...teamData, ...teamOver },
-          currentRole: "head",
-          realRole: "head",
           updateTeam: jest.fn(),
-        },
-        ui: {
-          isAddingCoach: false,
-          setIsAddingCoach: jest.fn(),
-          newCoachForm: {},
-          setNewCoachForm: jest.fn(),
         },
       },
     );
@@ -734,10 +549,10 @@ describe("SettingsTab — Tournament playing time", () => {
   });
 });
 
-describe("SettingsTab — Advanced: leaving and deleting the team", () => {
-  // The owner is the coach whose uid is on team.ownerId. Anyone else who can
-  // open Settings (a co-head) can only leave; a team with no recorded owner
-  // is treated as "not mine", the way the delete command treats it.
+describe("SettingsTab — Advanced: deleting the team", () => {
+  // The owner is the coach whose uid is on team.ownerId. A team with no
+  // recorded owner is treated as "not mine", the way the delete command
+  // treats it.
   const mount = (ownerId: string | undefined, uid = "u1") =>
     renderWithProviders(
       <MemoryRouter initialEntries={["/settings/advanced"]}>
@@ -749,36 +564,24 @@ describe("SettingsTab — Advanced: leaving and deleting the team", () => {
           teams: [{ id: "t1" }, { id: "t2" }],
           activeTeamId: "t1",
           user: { uid },
-          currentRole: "head",
-          realRole: "head",
-          leaveTeamCmd: jest.fn(),
           deleteTeamCmd: jest.fn(),
         } as any,
       },
     );
 
-  it("gives the owner Delete Team and no Leave Team", () => {
+  it("gives the owner Delete Team", () => {
     const { teamValue } = mount("u1");
-    expect(screen.queryByRole("button", { name: "Leave Team" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Delete Team" }));
     expect(teamValue.deleteTeamCmd).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a co-head Leave Team and no Delete Team", () => {
-    const { teamValue } = mount("someone-else");
+  it.each([
+    ["someone else owns the team", "someone-else"],
+    ["the team has no recorded owner", undefined],
+  ])("offers no team management when %s", (_case, ownerId) => {
+    mount(ownerId);
+    expect(screen.queryByText("Team Management")).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete Team" })).toBeNull();
-    expect(
-      screen.getByText("Only the coach who created this team can delete it."),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Leave Team" }));
-    expect(teamValue.leaveTeamCmd).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not offer Delete on a team with no recorded owner", () => {
-    mount(undefined);
-    expect(screen.queryByRole("button", { name: "Delete Team" })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Leave Team" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /leave/i })).toBeNull();
   });
 });

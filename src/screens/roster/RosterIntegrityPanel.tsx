@@ -12,16 +12,15 @@ import type { Player } from "../../types";
 
 // Coach-facing roster-health strip on the Roster tab: active count vs cap, a
 // finalize/unlock control, and non-blocking warnings for duplicate jersey
-// numbers and age-ineligible players. Head/assistant only; hidden for an empty
-// roster. Deliberately advisory — it flags, it never edits players.
+// numbers and age-ineligible players. Hidden for an empty roster.
+// Deliberately advisory — it flags, it never edits players.
 export const RosterIntegrityPanel = memo(() => {
-  const { team, currentRole, updateTeam } = useTeam();
-  const canEdit = currentRole !== "assistant";
+  const { team, updateTeam } = useTeam();
   // Roster health is about the season roster: tournament subs are borrowed
   // for one weekend, so they never count toward the cap, take a jersey
   // number, or trip the division age check.
   const players = rosterOnly<Player>(team.players || []);
-  if (!canEdit || players.length === 0) return null;
+  if (players.length === 0) return null;
 
   const cap =
     typeof team.rosterCap === "number" && team.rosterCap > 0

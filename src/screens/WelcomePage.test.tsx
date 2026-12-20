@@ -6,30 +6,11 @@ import { WelcomePage } from "./WelcomePage";
 vi.mock("../firebase", () => ({ auth: {}, db: {}, appId: "test-app" }));
 vi.mock("firebase/auth", () => ({ signOut: vi.fn().mockResolvedValue(null) }));
 
-// The /welcome first-run page (routed, not an overlay).
-// Join/create flow behavior lives in useInviteFlows tests; this covers the
+// The /welcome first-run page (routed, not an overlay). This covers the
 // page's form wiring and inline error surfacing. It renders standalone (no
 // providers needed — ConfirmContext falls back to window.confirm).
 
 describe("WelcomePage", () => {
-  it("joins with a normalized 6-char code and surfaces a bad-code error", async () => {
-    const onJoin = vi.fn().mockResolvedValue({ ok: false, retryable: false });
-    render(<WelcomePage onJoin={onJoin} />);
-
-    const codeInput = screen.getByLabelText("6-character team join code");
-    const joinButton = screen.getByRole("button", { name: /Join Team/i });
-    // Too short → disabled.
-    fireEvent.change(codeInput, { target: { value: "abc" } });
-    expect(joinButton).toBeDisabled();
-
-    fireEvent.change(codeInput, { target: { value: "abc234" } });
-    fireEvent.click(joinButton);
-    expect(onJoin).toHaveBeenCalledWith("ABC234");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      /Code not recognized/,
-    );
-  });
-
   it("requires a team type before creating, then creates with the name", async () => {
     const onCreate = vi.fn().mockResolvedValue(true);
     render(<WelcomePage onCreate={onCreate} />);
@@ -82,6 +63,21 @@ describe("WelcomePage", () => {
         pitchingFormat: "Coach Pitch",
       }),
     );
+  });
+
+  it("surfaces an inline error when the team could not be created", async () => {
+    const onCreate = vi.fn().mockResolvedValue(false);
+    render(<WelcomePage onCreate={onCreate} />);
+    fireEvent.click(screen.getByRole("button", { name: /Rec/ }));
+    fireEvent.change(screen.getByLabelText(/Age group/i), {
+      target: { value: "10U" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Create Team/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /couldn't create your team/i,
+    );
+    // The button comes back so the coach can try again.
+    expect(screen.getByRole("button", { name: /Create Team/i })).toBeEnabled();
   });
 
   it("routes sign-out through the confirm dialog and aborts on cancel", async () => {

@@ -21,8 +21,8 @@ import type {
 
 // "Format & Stakes" card on the tournament detail page: how the field is
 // structured (teams / pools / advancement), the ordered tiebreaker ladder,
-// and what both mean for how to coach pool play. Heads edit inline on the
-// page (per the app-wide modals→pages rule); assistants read everything.
+// and what both mean for how to coach pool play. Edited inline on the page
+// (per the app-wide modals→pages rule).
 // The app never computes standings — this card is about the currency.
 
 // Committed-on-blur number input: typing doesn't hammer Firestore, leaving
@@ -32,18 +32,16 @@ const StructureNumberInput = ({
   label,
   value,
   onCommit,
-  disabled,
 }: {
   id: string;
   label: string;
   value: number | undefined;
   onCommit: (next: number | undefined) => void;
-  disabled: boolean;
 }) => {
   const [draft, setDraft] = useState<string>(
     value != null ? String(value) : "",
   );
-  // Follow external updates (another coach editing concurrently).
+  // Follow external updates (the same team open on another device).
   useEffect(() => {
     setDraft(value != null ? String(value) : "");
   }, [value]);
@@ -65,14 +63,13 @@ const StructureNumberInput = ({
         min={1}
         inputMode="numeric"
         value={draft}
-        disabled={disabled}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         }}
         placeholder="—"
-        className="w-full p-2.5 bg-surface border border-line rounded-lg text-sm font-bold tabular-nums outline-none focus:ring-2 focus:ring-[var(--team-primary)] shadow-sm disabled:opacity-50"
+        className="w-full p-2.5 bg-surface border border-line rounded-lg text-sm font-bold tabular-nums outline-none focus:ring-2 focus:ring-[var(--team-primary)] shadow-sm"
       />
     </div>
   );
@@ -80,8 +77,7 @@ const StructureNumberInput = ({
 
 export const TournamentFormatCard = memo(
   ({ tournament }: { tournament: Tournament }) => {
-    const { team, currentRole, updateTournament } = useTeam();
-    const canEdit = currentRole !== "assistant";
+    const { team, updateTournament } = useTeam();
     const games: Game[] = team.games || [];
 
     const structure: TournamentStructure = tournament.structure || {};
@@ -142,7 +138,7 @@ export const TournamentFormatCard = memo(
       <div className="cc-card overflow-hidden mb-4">
         <div className="p-4 flex items-center justify-between gap-3 border-b border-line">
           <h3 className="t-eyebrow text-ink-2">Format &amp; Stakes</h3>
-          {canEdit && !isDefaultLadder && (
+          {!isDefaultLadder && (
             <button
               type="button"
               onClick={() =>
@@ -162,21 +158,18 @@ export const TournamentFormatCard = memo(
               id="structure-teams"
               label="Teams"
               value={structure.teamCount}
-              disabled={!canEdit}
               onCommit={(n) => patchStructure({ teamCount: n })}
             />
             <StructureNumberInput
               id="structure-pools"
               label="Pools"
               value={structure.poolCount}
-              disabled={!canEdit}
               onCommit={(n) => patchStructure({ poolCount: n })}
             />
             <StructureNumberInput
               id="structure-advance"
               label="Advance"
               value={structure.advanceCount}
-              disabled={!canEdit}
               onCommit={(n) => patchStructure({ advanceCount: n })}
             />
           </div>
@@ -184,7 +177,6 @@ export const TournamentFormatCard = memo(
             <input
               type="checkbox"
               checked={structure.poolWinnersAdvance === true}
-              disabled={!canEdit}
               onChange={(e) =>
                 patchStructure({
                   poolWinnersAdvance: e.target.checked || undefined,
@@ -270,7 +262,7 @@ export const TournamentFormatCard = memo(
                     <span className="font-bold text-ink text-sm flex-1 min-w-0 truncate">
                       {line.label}
                     </span>
-                    {rule.id === "runDiff" && canEdit && (
+                    {rule.id === "runDiff" && (
                       <label className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
                           Cap +
@@ -294,36 +286,34 @@ export const TournamentFormatCard = memo(
                         />
                       </label>
                     )}
-                    {canEdit && (
-                      <span className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => move(i, -1)}
-                          disabled={i === 0}
-                          className="tap p-1.5 text-ink-3 hover:text-ink hover:bg-surface-2 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                          aria-label={`Move ${line.label} up`}
-                        >
-                          <Icons.ChevronUp className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => move(i, 1)}
-                          disabled={i === ladder.length - 1}
-                          className="tap p-1.5 text-ink-3 hover:text-ink hover:bg-surface-2 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                          aria-label={`Move ${line.label} down`}
-                        >
-                          <Icons.ChevronDown className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeRung(i)}
-                          className="tap p-1.5 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-md transition-colors"
-                          aria-label={`Remove ${line.label}`}
-                        >
-                          <Icons.X className="w-4 h-4" />
-                        </button>
-                      </span>
-                    )}
+                    <span className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => move(i, -1)}
+                        disabled={i === 0}
+                        className="tap p-1.5 text-ink-3 hover:text-ink hover:bg-surface-2 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        aria-label={`Move ${line.label} up`}
+                      >
+                        <Icons.ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => move(i, 1)}
+                        disabled={i === ladder.length - 1}
+                        className="tap p-1.5 text-ink-3 hover:text-ink hover:bg-surface-2 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        aria-label={`Move ${line.label} down`}
+                      >
+                        <Icons.ChevronDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeRung(i)}
+                        className="tap p-1.5 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-md transition-colors"
+                        aria-label={`Remove ${line.label}`}
+                      >
+                        <Icons.X className="w-4 h-4" />
+                      </button>
+                    </span>
                   </div>
                   <p className="mt-1 ml-7 text-[11px] font-medium text-ink-2 leading-snug">
                     {line.detail}
@@ -332,7 +322,7 @@ export const TournamentFormatCard = memo(
               );
             })}
           </div>
-          {canEdit && missing.length > 0 && (
+          {missing.length > 0 && (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {missing.map((o) => (
                 <button

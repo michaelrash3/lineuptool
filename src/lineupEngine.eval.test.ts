@@ -464,23 +464,14 @@ describe("stat-derived tangible grades (v9)", () => {
           p2: { glove: 2 },
         },
       },
-      {
-        id: "ast-1",
-        date: "2026-03-01",
-        coachRole: "Assistant",
-        evaluatorId: "ac-1",
-        // Assistants have no way to hand-grade data-driven tangibles — their
-        // rounds simply lack the keys and must NOT dilute the seed toward 3.
-        grades: { p1: { approach: 1 } },
-      },
     ];
     const combined = getCombinedGrades(events, players, { teamAge: "10U" });
-    // No GameChanger data → the seed IS the grade, undiluted by averaging.
+    // No GameChanger data → the seed IS the grade.
     expect(combined.p1.power).toBe(4);
     expect(combined.p1.glove).toBe(5);
     expect(combined.p1.armStrength).toBe(4);
-    // Hand-graded intangibles still blend head/assistant as always.
-    expect(combined.p1.approach).toBe(2);
+    // The hand-graded intangible rides along untouched.
+    expect(combined.p1.approach).toBe(3);
     // Real stats exist → the stat overlay overrides the seeded value.
     expect(combined.p2.glove).toBeCloseTo(5);
   });

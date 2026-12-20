@@ -2,11 +2,7 @@ import { render as rtlRender, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
-import {
-  InsightsPanel,
-  RoundComparisonView,
-  AssistantSubmissionsPanel,
-} from "./panels";
+import { InsightsPanel, RoundComparisonView } from "./panels";
 import { EVAL_CATEGORIES } from "../../constants/ui";
 import type { EvalRound } from "../../utils/evalScoring";
 import type { Player } from "../../types";
@@ -103,68 +99,5 @@ describe("RoundComparisonView", () => {
     expect(screen.getAllByText("+3").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Ava" }));
     expect(onPlayerClick).toHaveBeenCalledWith("p1");
-  });
-});
-
-describe("AssistantSubmissionsPanel", () => {
-  const assistantEval = (over = {}) =>
-    round(
-      "9",
-      {
-        p1: { approach: 4, suggestedPositions: ["SS"], notes: "great glove" },
-      },
-      {
-        coachRole: "Assistant",
-        evaluatorId: "asst-1",
-        evaluatorName: "Coach Kim",
-        ...over,
-      },
-    );
-
-  it("renders nothing when no assistant has submitted", () => {
-    const { container } = render(
-      <AssistantSubmissionsPanel
-        evaluationEvents={[
-          round("1", { p1: { approach: 4 } }, { coachRole: "Head" }),
-        ]}
-        players={players}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("shows each assistant's latest positions and notes", () => {
-    render(
-      <AssistantSubmissionsPanel
-        evaluationEvents={[assistantEval()]}
-        players={players}
-      />,
-    );
-    expect(screen.getByText("Assistant Submissions")).toBeInTheDocument();
-    expect(screen.getByText(/Coach Kim/)).toBeInTheDocument();
-    expect(screen.getByText("Ava")).toBeInTheDocument();
-    expect(screen.getByText("SS")).toBeInTheDocument();
-    expect(screen.getByText("great glove")).toBeInTheDocument();
-  });
-
-  it("requires a two-tap confirm before deleting an assistant round", () => {
-    const onDelete = vi.fn();
-    render(
-      <AssistantSubmissionsPanel
-        evaluationEvents={[assistantEval()]}
-        players={players}
-        onDelete={onDelete}
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Delete assistant eval round/ }),
-    );
-    expect(onDelete).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /Confirm delete assistant eval round/,
-      }),
-    );
-    expect(onDelete).toHaveBeenCalledWith("9");
   });
 });

@@ -283,7 +283,7 @@ describe("entityFieldPatch", () => {
     const NESTED = ["attendance"];
     it("writes only the entry that changed, as a dotted path", () => {
       // The bug this guards: a coach marking p2 absent used to send the whole
-      // attendance map, reverting whatever another coach had just set for p1.
+      // attendance map, reverting whatever another device had just set for p1.
       expect(
         entityFieldPatch(
           { id: "g1", attendance: { p1: "present", p2: "present" } },

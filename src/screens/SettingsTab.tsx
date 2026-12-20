@@ -12,7 +12,6 @@ import { LetterTemplatesPanel } from "./settings/LetterTemplatesPanel";
 import { normalizeVenmoLink } from "../utils/venmo";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { Icons } from "../icons";
-import { QRCodeImg } from "../components/QRCodeImg";
 import {
   parseGameChangerPastSeasonCsv,
   suggestPlayerMatch,
@@ -47,7 +46,7 @@ import {
   featureEnabled,
   toggleFeature,
 } from "../constants/features";
-import { useConfirm, useTeam, useUI, useToast } from "../contexts";
+import { useTeam, useToast } from "../contexts";
 import { DraftInput } from "../components/DraftInput";
 import { extractPlaceQueries } from "../utils/weather";
 import { parseSeasonLabel } from "../utils/seasonLabel";
@@ -66,8 +65,8 @@ import {
 // The swatch commits when the pick is FINISHED, not while it is being made.
 // Dragging through a native picker fires an `input` event per pointer move —
 // React's onChange listens to those — and each one used to be a team-doc
-// write: hundreds per drag, re-theming every connected coach's screen as they
-// landed. The drag now only moves a local preview; the DOM `change` event
+// write: hundreds per drag, re-theming the app as they landed. The drag now
+// only moves a local preview; the DOM `change` event
 // (fired once, when the picker closes or the value is committed) is what
 // saves, with blur as a backstop.
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -153,9 +152,8 @@ const TeamColorPicker = memo(({ colorKey, val, label, updateTeam }: any) => {
 });
 
 // Settings-driven feature switches. A toggle hides that module's tab and
-// routes for the WHOLE staff (head and assistants) until it's switched back
-// on; nothing is deleted — the data stays on the team doc, so re-enabling
-// picks up exactly where the module left off.
+// routes until it's switched back on; nothing is deleted — the data stays on
+// the team doc, so re-enabling picks up exactly where the module left off.
 const FeatureTogglesPanel = memo(({ team, updateTeam }: any) => (
   <div>
     <h3 className="text-sm font-black uppercase tracking-widest text-ink-3 mb-4 border-b border-line pb-3 flex items-center gap-2">
@@ -163,9 +161,8 @@ const FeatureTogglesPanel = memo(({ team, updateTeam }: any) => (
     </h3>
     <p className="text-[11px] text-ink-3 font-medium mb-4">
       Turn off the modules this team doesn&apos;t use — their tabs and pages
-      disappear for the whole staff until switched back on. Nothing is deleted,
-      and shared portal links (tryout signup, availability, player info) keep
-      working either way.
+      disappear until switched back on. Nothing is deleted, and shared portal
+      links (tryout signup, availability, player info) keep working either way.
     </p>
     <div className="space-y-2">
       {TOGGLEABLE_FEATURES.map((f) => {
@@ -206,7 +203,7 @@ const FeatureTogglesPanel = memo(({ team, updateTeam }: any) => (
 ));
 
 // ---- Evaluation categories (docs/EVALUATIONS-AUDIT.md §4) -------------------
-// Head-coach editing for the team's own eval category list: rename any
+// Editing for the team's own eval category list: rename any
 // category, hide one this team doesn't grade, add one it does. The rules that
 // make this safe for years of already-saved rounds live with the resolver —
 // read the contract at the top of src/utils/evalCategories.ts before touching
@@ -323,9 +320,9 @@ const EvalCategoriesPanel = memo(({ team, updateTeam }: any) => {
         <Icons.Clipboard className="w-4 h-4" /> Eval Categories
       </h3>
       <p className="text-[11px] text-ink-3 font-medium mb-4 leading-snug">
-        What your staff grades on. Rename anything to your own words, hide what
-        you don&apos;t grade, and add your own. Nothing you&apos;ve already
-        saved changes: renaming only changes the label, and hiding only affects{" "}
+        What you grade on. Rename anything to your own words, hide what you
+        don&apos;t grade, and add your own. Nothing you&apos;ve already saved
+        changes: renaming only changes the label, and hiding only affects{" "}
         <strong className="text-ink-2">new</strong> rounds — past rounds keep
         every grade in them.
       </p>
@@ -478,7 +475,7 @@ const TeamNameField = memo(({ team, updateTeam }: any) => {
   );
 });
 
-// Tryouts settings panel — head-only. Coach identity/contact used by offer
+// Tryouts settings panel. Coach identity/contact used by offer
 // letters and the public page. The OPERATIONAL controls (share link, dates,
 // open/close, lifecycle, roster cap) live in the Tryouts tab
 // (components/TryoutControlsPanel.tsx).
@@ -551,13 +548,13 @@ const TryoutsSettingsPanel = memo(({ team, updateTeam }: any) => {
       <div className="mb-4 space-y-3">
         <div>
           <label
-            htmlFor={`${fieldId}-head-coach-phone-for`}
+            htmlFor={`${fieldId}-coach-phone-for`}
             className="block text-[10px] font-black uppercase tracking-widest text-ink-3 mb-1"
           >
-            Head coach phone (for offer letters)
+            Coach phone (for offer letters)
           </label>
           <DraftInput
-            id={`${fieldId}-head-coach-phone-for`}
+            id={`${fieldId}-coach-phone-for`}
             type="tel"
             value={team.headCoachPhone || ""}
             onCommit={(headCoachPhone) => updateTeam?.({ headCoachPhone })}
@@ -658,117 +655,7 @@ const TryoutsSettingsPanel = memo(({ team, updateTeam }: any) => {
   );
 });
 
-// Team Join Code panel. Shows the persistent 6-char code anyone can
-// use to join the team as an assistant. HC regenerates to rotate.
-const JoinCodePanel = memo(({ team, regenerateJoinCode, toast }: any) => {
-  const code = team.joinCode || "";
-  const url =
-    code && typeof window !== "undefined"
-      ? `${window.location.origin}${window.location.pathname}?join=${code}`
-      : "";
-  // Rotation is guarded by the app-wide confirm dialog (useConfirm) — the
-  // one overlay system destructive confirms are consolidated on.
-  const { confirm } = useConfirm();
-  const rotateCode = async () => {
-    const ok = await confirm({
-      title: "Rotate team code?",
-      message: `The current code ${code} will stop working immediately. Anyone you've already invited with the old code will need the new one to join.`,
-      confirmLabel: "Regenerate",
-      danger: true,
-    });
-    if (ok) regenerateJoinCode?.();
-  };
-  const copy = async (text: any, label: any) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.push({ kind: "success", title: `${label} copied` });
-    } catch {
-      toast.push({ kind: "warn", title: "Couldn't access clipboard" });
-    }
-  };
-  return (
-    <div>
-      <h3 className="text-sm font-black uppercase tracking-widest text-ink-3 mb-4 border-b border-line pb-3 flex items-center gap-2">
-        <Icons.Users className="w-4 h-4" /> Team Code
-      </h3>
-      <p className="text-[11px] text-ink-3 font-medium mb-3">
-        Share this 6-character code with anyone you want to invite as an
-        assistant coach. They pick <strong>Join a team with a code</strong> from
-        the team menu at the top and enter it. Head coaches can promote them
-        later via Coach Roles below. Regenerate any time to rotate the code.
-      </p>
-      {code ? (
-        <div className="space-y-3">
-          <div className="cc-card p-3 flex items-center gap-3">
-            <code
-              className="text-2xl font-black tracking-[0.25em] font-mono px-3 py-2 rounded-lg"
-              style={{
-                backgroundColor: "var(--team-primary)",
-                color: "var(--team-on-primary)",
-              }}
-            >
-              {code}
-            </code>
-            <div className="flex gap-2 ml-auto">
-              <button
-                type="button"
-                onClick={() => copy(code, "Team code")}
-                className="tap-h px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-ink bg-surface border border-line rounded-md hover:bg-surface-2"
-              >
-                Copy Code
-              </button>
-              <button
-                type="button"
-                onClick={() => copy(url, "Join link")}
-                className="tap-h px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-ink bg-surface border border-line rounded-md hover:bg-surface-2"
-              >
-                Copy Link
-              </button>
-            </div>
-          </div>
-          <div className="flex justify-between items-center gap-3">
-            <code className="text-[10px] text-ink-3 font-mono truncate flex-1 min-w-0">
-              {url}
-            </code>
-            <button
-              type="button"
-              onClick={rotateCode}
-              className="tap-h shrink-0 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-ink-3 hover:text-ink hover:bg-surface-2 rounded-md"
-            >
-              Regenerate
-            </button>
-          </div>
-          <div className="flex items-start gap-3 flex-wrap pt-1">
-            <QRCodeImg
-              value={url}
-              size={120}
-              downloadable
-              filename={`${team.name || "team"}-join-code-${code}`}
-            />
-            <p className="text-[10px] font-medium text-ink-3 leading-snug flex-1 min-w-0">
-              Have an assistant coach scan this with their phone — once they
-              sign in, they're added to the team automatically.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => regenerateJoinCode?.()}
-          className="tap-h px-4 py-2.5 text-xs font-black uppercase tracking-widest text-white rounded-lg shadow-md"
-          style={{
-            backgroundColor: "var(--team-primary)",
-            color: "var(--team-on-primary)",
-          }}
-        >
-          Generate Team Code
-        </button>
-      )}
-    </div>
-  );
-});
-
-// Diagnostics — head-only triage tool. Surfaces the Firestore truth
+// Diagnostics — a triage tool. Surfaces the Firestore truth
 // for the active team alongside the current Auth UID so account /
 // data-linkage problems are visible without DevTools.
 const DiagnosticsPanel = memo(({ team, user, activeTeamId }: any) => {
@@ -818,9 +705,8 @@ const DiagnosticsPanel = memo(({ team, user, activeTeamId }: any) => {
           <Row label="Games" value={`${(team?.games || []).length} entries`} />
           {!isOwner && !isMember && (
             <p className="pt-2 text-[10px] text-loss font-bold not-italic font-sans">
-              ⚠ Your UID isn&apos;t in this team&apos;s members[]. Ask the owner
-              to add it via Firestore Console, or sign in with the account whose
-              UID matches ownerId.
+              ⚠ Your UID isn&apos;t in this team&apos;s members[]. Sign in with
+              the account whose UID matches ownerId.
             </p>
           )}
           <div className="pt-3 border-t border-line flex flex-wrap gap-2 not-italic font-sans">
@@ -910,23 +796,11 @@ export const SettingsTab = memo(() => {
     setTryoutsOpen,
     completeTryouts,
     setRosterCap,
-    regenerateJoinCode,
     uploadLogo,
     exportBackup,
     importBackup,
     deleteTeamCmd,
-    leaveTeamCmd,
-    addCoach,
-    removeCoach,
-    setCoachRole,
-    removeMember,
-    realRole,
-    viewAsRole,
-    setViewAsRole,
   } = useTeam();
-  const { confirm } = useConfirm();
-  const { isAddingCoach, setIsAddingCoach, newCoachForm, setNewCoachForm } =
-    useUI();
   const navigate = useNavigate();
   const toast = useToast();
   const {
@@ -946,7 +820,6 @@ export const SettingsTab = memo(() => {
     secondaryColor,
     tertiaryColor,
     logoUrl,
-    coaches,
     players,
     currentSeason,
   } = team;
@@ -958,7 +831,7 @@ export const SettingsTab = memo(() => {
   const homeLocationUnreadable =
     Boolean((team.homeLocation || "").trim()) &&
     extractPlaceQueries(team.homeLocation).length === 0;
-  // Which category is open is the URL, not component state: /settings/staff
+  // Which category is open is the URL, not component state: /settings/letters
   // is linkable, survives a reload, and — the part that made this screen feel
   // like a stack of modals — makes the browser/Android back button walk back
   // out of a category instead of leaving the app. /settings with no segment
@@ -1001,7 +874,6 @@ export const SettingsTab = memo(() => {
     { id: "evaluations", label: "Evaluations", icon: Icons.Clipboard },
     { id: "tryouts", label: "Tryouts", icon: Icons.UserPlus },
     { id: "letters", label: "Letters", icon: Icons.FileText },
-    { id: "staff", label: "Staff", icon: Icons.Users },
     { id: "imports", label: "Imports", icon: Icons.FileText },
     { id: "advanced", label: "Advanced", icon: Icons.Cloud },
   ];
@@ -1545,97 +1417,6 @@ export const SettingsTab = memo(() => {
                   </div>
                 </div>
               )}
-              {settingsMenu === "staff" && (
-                <div>
-                  <h3 className="text-sm font-black uppercase tracking-widest text-ink-3 mb-2 border-b border-line pb-3 flex items-center gap-2">
-                    <Icons.Users className="w-4 h-4" /> Lineup-Card Coaches
-                  </h3>
-                  <p className="text-[11px] text-ink-3 font-medium mb-3">
-                    Names printed on the lineup card and reports. These are
-                    labels only — they don&apos;t grant app access. To manage
-                    who can sign in, use <strong>Coach Roles</strong> below.
-                  </p>
-                  <div className="space-y-3 mb-4">
-                    {coaches.map((c: any) => (
-                      <div
-                        key={c.id}
-                        className="flex justify-between items-center bg-surface p-3 border border-line rounded-xl shadow-sm"
-                      >
-                        <div>
-                          <span className="block text-sm font-black text-ink uppercase">
-                            {c.name}
-                          </span>
-                          <span className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
-                            {c.role}
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => removeCoach(c.id)}
-                          title="Remove name"
-                          aria-label={`Remove ${c.name || "coach"}`}
-                          className="tap p-2 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-lg transition-colors"
-                        >
-                          <Icons.Trash className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  {isAddingCoach ? (
-                    <div className="bg-surface p-4 border border-line rounded-xl space-y-3 shadow-sm">
-                      <input
-                        aria-label="Coach name"
-                        type="text"
-                        value={newCoachForm.name}
-                        onChange={(e) =>
-                          setNewCoachForm({
-                            ...newCoachForm,
-                            name: e.target.value,
-                          })
-                        }
-                        placeholder="Coach Name"
-                        className="w-full p-2.5 border border-line-strong text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--team-primary)] rounded-lg shadow-inner"
-                      />
-                      <select
-                        aria-label="Coach role"
-                        value={newCoachForm.role}
-                        onChange={(e) =>
-                          setNewCoachForm({
-                            ...newCoachForm,
-                            role: e.target.value,
-                          })
-                        }
-                        className="w-full p-2.5 border border-line-strong text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--team-primary)] rounded-lg bg-surface shadow-sm"
-                      >
-                        <option value="Head Coach">Head Coach</option>
-                        <option value="Assistant Coach">Assistant Coach</option>
-                      </select>
-                      <div className="flex gap-3 pt-2">
-                        <button
-                          onClick={() => addCoach(newCoachForm)}
-                          className="tap-h flex-1 text-white text-xs font-black uppercase tracking-widest py-3 rounded-lg shadow-sm transition-transform hover:-translate-y-0.5"
-                          style={{ backgroundColor: primaryColor }}
-                        >
-                          Save
-                        </button>
-                        <button
-                          onClick={() => setIsAddingCoach(false)}
-                          className="tap-h flex-1 bg-surface border border-line-strong text-ink-2 text-xs font-black uppercase tracking-widest py-3 rounded-lg shadow-sm hover:bg-surface-2 transition-colors"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => setIsAddingCoach(true)}
-                      className="w-full bg-surface hover:bg-surface-2 text-ink-2 text-xs font-black uppercase tracking-widest py-3.5 rounded-xl border-2 border-dashed border-line-strong transition-colors flex items-center justify-center gap-2 shadow-sm"
-                    >
-                      <Icons.Plus className="w-4 h-4" /> Add Coach
-                    </button>
-                  )}
-                </div>
-              )}
-
               {settingsMenu === "features" && (
                 <FeatureTogglesPanel team={team} updateTeam={updateTeam} />
               )}
@@ -1646,159 +1427,6 @@ export const SettingsTab = memo(() => {
 
               {settingsMenu === "tryouts" && (
                 <TryoutsSettingsPanel team={team} updateTeam={updateTeam} />
-              )}
-
-              {settingsMenu === "staff" && (
-                <JoinCodePanel
-                  team={team}
-                  regenerateJoinCode={regenerateJoinCode}
-                  toast={toast}
-                />
-              )}
-
-              {settingsMenu === "staff" && (
-                <div>
-                  <h3 className="text-sm font-black uppercase tracking-widest text-ink-3 mb-4 border-b border-line pb-3 flex items-center gap-2">
-                    <Icons.Users className="w-4 h-4" /> Coach Roles
-                  </h3>
-                  <p className="text-[11px] text-ink-3 font-medium mb-3">
-                    Everyone who can sign in to this team. Head coaches can edit
-                    lineups, evals, and settings; assistants submit eval grades
-                    and view today&apos;s lineup.
-                  </p>
-                  <div className="space-y-2 mb-2">
-                    {team.ownerId && (
-                      <div className="flex justify-between items-center bg-surface p-3 border border-line rounded-xl shadow-sm gap-3">
-                        <div className="min-w-0">
-                          <div className="text-xs font-black text-ink truncate">
-                            {user && team.ownerId === user.uid
-                              ? "You"
-                              : (team.coachContacts || []).find(
-                                  (cc: any) => cc.uid === team.ownerId,
-                                )?.name || team.ownerId.slice(0, 12) + "…"}
-                          </div>
-                          <div className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
-                            Head Coach · Owner
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-black uppercase tracking-widest px-3 py-1.5 text-ink-3">
-                          Owner
-                        </span>
-                      </div>
-                    )}
-                    {(team.members || [])
-                      .filter((uid: any) => uid !== team.ownerId)
-                      .map((uid: any) => {
-                        const role =
-                          team.coachRoles?.[uid] === "head"
-                            ? "head"
-                            : "assistant";
-                        const isMe = user && uid === user.uid;
-                        const contactName = (team.coachContacts || []).find(
-                          (cc: any) => cc.uid === uid,
-                        )?.name;
-                        return (
-                          <div
-                            key={uid}
-                            className="flex justify-between items-center bg-surface p-3 border border-line rounded-xl shadow-sm gap-3"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-black text-ink truncate">
-                                {isMe
-                                  ? "You"
-                                  : contactName || uid.slice(0, 12) + "…"}
-                              </div>
-                              <div className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
-                                {role === "head"
-                                  ? "Head Coach"
-                                  : "Assistant Coach"}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCoachRole?.(
-                                    uid,
-                                    role === "head" ? "assistant" : "head",
-                                  )
-                                }
-                                className="tap-h text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-lg border border-line-strong hover:bg-surface-2 whitespace-nowrap"
-                              >
-                                {role === "head"
-                                  ? "Make Assistant"
-                                  : "Make Head"}
-                              </button>
-                              {user && team.ownerId === user.uid && !isMe && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const who = contactName || "this coach";
-                                    const ok = await confirm({
-                                      title: `Remove ${who}?`,
-                                      message: `${who} loses access to this team right away. The team code changes too, so the old one can't bring them back — share the new code with anyone still joining.`,
-                                      confirmLabel: "Remove",
-                                      danger: true,
-                                    });
-                                    if (ok && removeMember?.(uid))
-                                      regenerateJoinCode?.();
-                                  }}
-                                  className="tap-h text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-lg border border-line-strong text-loss hover:bg-loss-bg whitespace-nowrap"
-                                  aria-label={`Remove ${contactName || "coach"} from the team`}
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    {(team.members || []).filter(
-                      (uid: any) => uid !== team.ownerId,
-                    ).length === 0 && (
-                      <p className="text-[11px] text-ink-3 font-medium italic">
-                        No other coaches have joined yet.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {settingsMenu === "staff" && (
-                <div>
-                  <h3 className="text-sm font-black uppercase tracking-widest text-ink-3 mb-4 border-b border-line pb-3 flex items-center gap-2">
-                    <Icons.Clipboard className="w-4 h-4" /> Eval Reminders
-                  </h3>
-                  <label className="flex items-start gap-3 cc-card p-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={team.emailEvalRemindersDisabled !== true}
-                      onChange={(e) =>
-                        updateTeam({
-                          emailEvalRemindersDisabled: !e.target.checked,
-                        })
-                      }
-                      className="mt-0.5 w-4 h-4 accent-[var(--team-primary)]"
-                    />
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-xs font-black uppercase tracking-widest text-ink">
-                        Eval reminder email prompt
-                      </span>
-                      <span className="block text-[11px] text-ink-3 font-medium mt-0.5">
-                        When an eval round is due, show a one-tap prompt that
-                        opens a pre-filled email draft to coaches who
-                        haven&apos;t submitted — you send it from your own mail
-                        app. Cool-off of 7 days between prompts.
-                      </span>
-                    </span>
-                  </label>
-                  {team.lastEvalEmailedAt && (
-                    <p className="text-[10px] text-ink-3 font-medium mt-2 px-1">
-                      Last reminder prompt{" "}
-                      {new Date(team.lastEvalEmailedAt).toLocaleDateString()}
-                    </p>
-                  )}
-                </div>
               )}
             </div>
 
@@ -2132,44 +1760,8 @@ export const SettingsTab = memo(() => {
                 <TeamManagementPanel
                   teams={teams}
                   isOwner={Boolean(user?.uid) && team.ownerId === user.uid}
-                  leaveTeamCmd={leaveTeamCmd}
                   deleteTeamCmd={deleteTeamCmd}
                 />
-              )}
-              {settingsMenu === "advanced" && realRole === "head" && (
-                <div className="pt-6 border-t border-line/50">
-                  <div className="text-[10px] font-black uppercase tracking-widest text-ink-3 mb-2">
-                    Testing
-                  </div>
-                  <div className="bg-warn-bg border border-warn-bg rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div>
-                      <h4 className="font-bold text-ink text-sm">
-                        View as Assistant Coach
-                      </h4>
-                      <p className="text-[11px] text-ink-2 mt-1 font-medium leading-snug max-w-md">
-                        Preview the assistant experience. Revert anytime from
-                        the header chip or this toggle.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setViewAsRole?.(
-                          viewAsRole === "assistant" ? null : "assistant",
-                        )
-                      }
-                      className={`tap-h shrink-0 px-4 py-2.5 text-xs font-black uppercase tracking-widest rounded-xl shadow-md transition-colors ${
-                        viewAsRole === "assistant"
-                          ? "bg-warn-bg text-warnfg hover:bg-warn-bg"
-                          : "bg-surface border border-line text-warnfg hover:bg-surface-2"
-                      }`}
-                    >
-                      {viewAsRole === "assistant"
-                        ? "Revert to Head"
-                        : "View as Assistant"}
-                    </button>
-                  </div>
-                </div>
               )}
             </div>
           </div>

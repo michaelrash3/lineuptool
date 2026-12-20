@@ -1,7 +1,6 @@
 // Stands in for src/providers/TeamProvider in the browser check. It provides
-// the same two contexts with a signed-in head coach (or assistant, with
-// ?role=assistant) and a sample team held in memory, so every screen renders
-// without Firebase. Edits made through updateTeam / updateTeamArrays apply to
+// the same two contexts with a signed-in coach and a sample team held in
+// memory, so every screen renders without Firebase. Edits made through updateTeam / updateTeamArrays apply to
 // that in-memory team; every other action is a no-op that logs its name.
 //
 // This is deliberately NOT the real provider: loading, sync, permissions and
@@ -11,7 +10,7 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { TeamContext, TeamActionsContext } from "../../src/contexts";
 import { applyTeamArrayUpdate } from "../../src/utils/teamArrayUpdates";
-import type { CoachRole, Game } from "../../src/types";
+import type { Game } from "../../src/types";
 import { buildSampleTeam } from "./sampleTeam";
 // The real provider's source, read as text only to learn the NAMES of the
 // actions it exposes — useTeam() spreads the actions object, so every name a
@@ -41,11 +40,6 @@ if (
     `MockTeamProvider found only ${ACTION_NAMES.length} action names in TeamProvider.tsx — update the scan in e2e/harness/MockTeamProvider.tsx`,
   );
 }
-
-const role: CoachRole =
-  new URLSearchParams(window.location.search).get("role") === "assistant"
-    ? "assistant"
-    : "head";
 
 const blankRecord = () => ({
   wins: 0,
@@ -93,7 +87,7 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
   const data = useMemo(
     () => ({
       team,
-      teams: [{ id: "team-sample", name: team.name, role }],
+      teams: [{ id: "team-sample", name: team.name }],
       activeTeamId: "team-sample",
       user: {
         uid: "coach-sample",
@@ -108,11 +102,6 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       genError,
       setGenError,
       record,
-      currentRole: role,
-      roleResolved: true,
-      realRole: role,
-      viewAsRole: null,
-      setViewAsRole: () => {},
       uiBridge,
       dismissLineupUndoToast: () => {},
       mirrorStale: false,

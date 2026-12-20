@@ -150,7 +150,6 @@ export interface PitchPlanGameBodyProps {
   // Roster arms offered by the Add row (players with P comfort).
   pitchers: Player[];
   playerById: Map<string, Player>;
-  canEdit: boolean;
   // Replace this game's planned outings wherever they live (tournament
   // pitchPlan or game.pitchPlan — the host decides).
   onSetEntries: (next: PlannedOuting[]) => void;
@@ -172,7 +171,6 @@ export const PitchPlanGameBody = ({
   dailyMax,
   pitchers,
   playerById,
-  canEdit,
   onSetEntries,
 }: PitchPlanGameBodyProps) => {
   const [adding, setAdding] = useState(false);
@@ -236,7 +234,7 @@ export const PitchPlanGameBody = ({
                   logged
                 </span>
               )}
-              {canEdit && !consumed && (
+              {!consumed && (
                 <button
                   type="button"
                   onClick={() =>
@@ -253,7 +251,7 @@ export const PitchPlanGameBody = ({
             </span>
           );
         })}
-        {canEdit && !adding && (
+        {!adding && (
           <button
             type="button"
             onClick={() => setAdding(true)}
@@ -262,13 +260,8 @@ export const PitchPlanGameBody = ({
             <Icons.Plus className="w-3 h-3" /> Add arm
           </button>
         )}
-        {entries.length === 0 && !canEdit && (
-          <span className="text-[11px] font-bold text-ink-3">
-            No arms planned yet.
-          </span>
-        )}
       </div>
-      {canEdit && adding && (
+      {adding && (
         <AddArmRow
           pitchers={pitchers}
           taken={taken}

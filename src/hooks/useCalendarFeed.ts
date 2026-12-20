@@ -19,7 +19,6 @@ interface UseCalendarFeedArgs {
   // paint from the local cache, which can be empty or a day old. Publishing
   // from that would blank (or roll back) every subscriber's calendar.
   gamesReady: boolean;
-  isHead: boolean;
   updateTeam: (patch: Partial<Team>) => void;
   toast: ToastContextValue;
 }
@@ -27,16 +26,14 @@ interface UseCalendarFeedArgs {
 const RETRY_MS = 30_000;
 
 // Keeps the team's calendarFeeds doc in step with the schedule while the team has a
-// subscription link, and owns turning the link on and off. Any coach's open
-// app republishes after a change (the rules let any member write the doc, but
-// only for the team's current token); only a head coach can create or retire
-// the token itself. See src/utils/calendarFeed.ts for the design.
+// subscription link, and owns turning the link on and off. The coach's open
+// app republishes after a change (the rules accept the doc only for the
+// team's current token). See src/utils/calendarFeed.ts for the design.
 export const useCalendarFeed = ({
   activeTeamId,
   user,
   teamData,
   gamesReady,
-  isHead,
   updateTeam,
   toast,
 }: UseCalendarFeedArgs) => {
@@ -83,20 +80,20 @@ export const useCalendarFeed = ({
   const enableCalendarFeed = useCallback(() => {
     // Never over an existing link: replacing a token means retiring it, and
     // that goes through disableCalendarFeed (the rules insist on it too).
-    if (!isHead || !activeTeamId || token) return;
+    if (!activeTeamId || token) return;
     // The effect above publishes the feed once the token is on the team.
     updateTeam({ calendarFeedToken: newCalendarFeedToken() });
-  }, [isHead, activeTeamId, token, updateTeam]);
+  }, [activeTeamId, token, updateTeam]);
 
   // Take the published doc down and forget its token in ONE commit. As two
-  // writes — delete, then clear — another coach's open app could republish in
-  // between, while the token was still current, leaving a public feed under a
+  // writes — delete, then clear — the app open on another device could
+  // republish in between, while the token was still current, leaving a public feed under a
   // token nobody remembers. The rules refuse to retire a token whose feed
   // still stands (retiredFeedGone in firestore.rules), so a client that tried
   // the two-step way fails instead of stranding one. The cleared token reaches
   // local state through the team doc's own snapshot.
   const disableCalendarFeed = useCallback(async () => {
-    if (!isHead || !activeTeamId) return false;
+    if (!activeTeamId) return false;
     try {
       const batch = writeBatch(db);
       if (CALENDAR_FEED_TOKEN_RE.test(token))
@@ -115,7 +112,7 @@ export const useCalendarFeed = ({
       return false;
     }
     return true;
-  }, [isHead, activeTeamId, token, toast]);
+  }, [activeTeamId, token, toast]);
 
   return { enableCalendarFeed, disableCalendarFeed };
 };

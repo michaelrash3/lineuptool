@@ -88,20 +88,14 @@ describe("TOURS", () => {
 });
 
 describe("visibleTours", () => {
-  it("shows every tour to a head coach with all features on", () => {
-    expect(visibleTours(null, "head")).toHaveLength(4);
-    expect(visibleTours({ disabledFeatures: [] }, "head")).toHaveLength(4);
-  });
-
-  it("hides head-only tours from assistants", () => {
-    expect(visibleTours(null, "assistant").map((t) => t.id)).toEqual([
-      "first-lineup",
-    ]);
+  it("shows every tour with all features on", () => {
+    expect(visibleTours(null)).toHaveLength(4);
+    expect(visibleTours({ disabledFeatures: [] })).toHaveLength(4);
   });
 
   it("hides tours whose feature is toggled off", () => {
     const team = { disabledFeatures: ["tryouts", "stats"] };
-    expect(visibleTours(team, "head").map((t) => t.id)).toEqual([
+    expect(visibleTours(team).map((t) => t.id)).toEqual([
       "first-lineup",
       "advance-season",
     ]);

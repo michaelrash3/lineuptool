@@ -43,8 +43,8 @@ describe("DevelopmentPlanCard", () => {
   it("sets a player Out and clears back to healthy with null", async () => {
     const a = actions();
     const p = player();
-    renderWithProviders(<DevelopmentPlanCard player={p} canEdit />, {
-      team: { team: baseTeam(), currentRole: "head", ...a },
+    renderWithProviders(<DevelopmentPlanCard player={p} />, {
+      team: { team: baseTeam(), ...a },
     });
     await userEvent.click(screen.getByText("Out"));
     expect(a.setPlayerHealth).toHaveBeenCalledWith("p1", { status: "out" });
@@ -59,17 +59,16 @@ describe("DevelopmentPlanCard", () => {
         player={player({
           health: { status: "out", expectedReturn: "2026-06-10" },
         })}
-        canEdit
       />,
-      { team: { team: baseTeam(), currentRole: "head", ...actions() } },
+      { team: { team: baseTeam(), ...actions() } },
     );
     expect(screen.getByText(/games default Ava to absent/)).toBeInTheDocument();
   });
 
   it("adds a goal and logs a check-in", async () => {
     const a = actions();
-    renderWithProviders(<DevelopmentPlanCard player={player()} canEdit />, {
-      team: { team: baseTeam(), currentRole: "head", ...a },
+    renderWithProviders(<DevelopmentPlanCard player={player()} />, {
+      team: { team: baseTeam(), ...a },
     });
     await userEvent.type(
       screen.getByLabelText("New goal for Ava Lopez"),
@@ -90,7 +89,6 @@ describe("DevelopmentPlanCard", () => {
     renderWithProviders(
       <DevelopmentPlanCard
         player={player({ devPlan: { focusAreas: ["approach"] } })}
-        canEdit
       />,
       {
         team: {
@@ -110,7 +108,6 @@ describe("DevelopmentPlanCard", () => {
               },
             ],
           }),
-          currentRole: "head",
           ...actions(),
         },
       },
@@ -123,43 +120,20 @@ describe("DevelopmentPlanCard", () => {
     renderWithProviders(
       <DevelopmentPlanCard
         player={player({ devPlan: { focusAreas: ["contact"] } })}
-        canEdit
       />,
-      { team: { team: baseTeam(), currentRole: "head", ...a } },
+      { team: { team: baseTeam(), ...a } },
     );
     // Exact evalCategory match pinned first among the dashed suggestions.
     await userEvent.click(screen.getByText("Two-strike battles"));
     expect(a.toggleAssignedDrill).toHaveBeenCalledWith("p1", "d2");
   });
 
-  it("read-only for assistants: no inputs, no removal buttons", () => {
-    renderWithProviders(
-      <DevelopmentPlanCard
-        player={player({
-          devPlan: {
-            focusAreas: ["contact"],
-            goals: [
-              { id: "g1", text: "Goal", status: "active", createdAt: "x" },
-            ],
-            drillIds: ["d1"],
-          },
-        })}
-        canEdit={false}
-      />,
-      { team: { team: baseTeam(), currentRole: "assistant", ...actions() } },
-    );
-    expect(screen.queryByLabelText(/New goal/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Remove goal/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Unassign drill/)).not.toBeInTheDocument();
-  });
-
   it("hides entirely when the development module is off", () => {
     const { container } = renderWithProviders(
-      <DevelopmentPlanCard player={player()} canEdit />,
+      <DevelopmentPlanCard player={player()} />,
       {
         team: {
           team: baseTeam({ disabledFeatures: ["development"] }),
-          currentRole: "head",
           ...actions(),
         },
       },

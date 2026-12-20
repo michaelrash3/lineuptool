@@ -30,7 +30,7 @@ const stubFeed = (ics: string) => {
   return fetchMock;
 };
 
-const renderPage = (teamOver: any = {}, roleOver: any = {}) => {
+const renderPage = (teamOver: any = {}, ctxOver: any = {}) => {
   const updateTeam = jest.fn();
   const updateTeamArrays = jest.fn();
   const utils = renderWithProviders(
@@ -46,10 +46,9 @@ const renderPage = (teamOver: any = {}, roleOver: any = {}) => {
     {
       team: {
         team: { games: [], ...teamOver },
-        currentRole: "head",
         updateTeam,
         updateTeamArrays,
-        ...roleOver,
+        ...ctxOver,
       },
     },
   );
@@ -88,11 +87,6 @@ describe("GameChangerImportPage", () => {
     window.history.replaceState({ idx: 0 }, "");
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: /back/i }));
-    expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
-  });
-
-  it("redirects assistants to the schedule", () => {
-    renderPage({}, { currentRole: "assistant" });
     expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
   });
 

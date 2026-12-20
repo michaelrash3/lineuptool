@@ -1,41 +1,11 @@
-import React, {
-  useState,
-  useEffect,
-  useMemo,
-  useCallback,
-  useRef,
-  memo,
-  lazy,
-  Suspense,
-} from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 import {
-  signInWithCustomToken,
-  type User,
-  onAuthStateChanged,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
-  getRedirectResult,
   sendSignInLinkToEmail,
-  isSignInWithEmailLink,
-  signInWithEmailLink,
 } from "firebase/auth";
-import {
-  doc,
-  setDoc,
-  getDoc,
-  getDocs,
-  collection,
-  query,
-  where,
-  onSnapshot,
-  deleteDoc,
-  updateDoc,
-  arrayRemove,
-  DocumentSnapshot,
-  FirestoreError,
-} from "firebase/firestore";
 import { Icons } from "./icons";
 import { ToastProvider } from "./providers/ToastProvider";
 import { UIProvider } from "./providers/UIProvider";
@@ -48,36 +18,10 @@ import {
   redirectAttemptsExceeded,
 } from "./auth/googleRedirect";
 import { featureEnabled } from "./constants/features";
-import type {
-  ToastInput,
-  Team,
-  Game,
-  Inning,
-  SlimPlayer,
-  TournamentPlan,
-  GradeMap,
-  EvaluationEvent,
-  Player,
-  TryoutSignup,
-} from "./types";
-import { auth, db, appId } from "./firebase";
-import {
-  ToastContext,
-  TeamContext,
-  UIContext,
-  useToast,
-  useTeam,
-  useUI,
-  useConfirm,
-} from "./contexts";
+import { auth } from "./firebase";
+import { useTeam, useUI, useConfirm } from "./contexts";
 import { ConfirmProvider } from "./components/ConfirmDialog";
-import { downscaleImageToDataURL } from "./components/shared";
-import {
-  AppMotionProvider,
-  AnimatePresence,
-  m,
-  FadeSlideIn,
-} from "./components/motion";
+import { AppMotionProvider, m, FadeSlideIn } from "./components/motion";
 import { OnboardingTutorial } from "./components/OnboardingTutorial";
 import {
   useLocation,
@@ -92,56 +36,9 @@ import { RouteAlias } from "./components/RouteAlias";
 import { ScrollRestoration } from "./components/ScrollRestoration";
 import { LoginScreen, AppHeader, OfflineBanner } from "./components/Chrome";
 import { AppLoadingScreen, ScreenLoader } from "./components/LoadingScreens";
-import {
-  slimGame,
-  scrubUndefined,
-  blankStats,
-  emailPromptStatus,
-  restampEvalDueDates,
-  evalRoundRecency,
-  buildPreseasonSeedRound,
-  dateToIsoLocal,
-  isReturning,
-  isGameFinalized,
-  countsTowardStats,
-  buildPublicMirror,
-  revertOptimisticUpdate,
-  estimateDocSizeBytes,
-  mergeTeamEntries,
-  blockedRosterWipeReason,
-  isPlayerScheduledOut,
-  financeSummary,
-  formatCurrency,
-  rollFinancesForNewSeason,
-  dedupePlayerInfoSubmissions,
-  genId,
-  FIRESTORE_DOC_LIMIT_BYTES,
-  DOC_SIZE_WARN_RATIO,
-} from "./utils/helpers";
-import { applyLineupSwap } from "./utils/lineupSwap";
-import { buildEvalReminderDraft, buildMailtoUrl } from "./utils/reminderDraft";
 import { useMainShellRouting } from "./hooks/useMainShellRouting";
-import { useTeamMembership } from "./hooks/useTeamMembership";
-import { useInviteFlows } from "./hooks/useInviteFlows";
-import { useImportExportFlows } from "./hooks/useImportExportFlows";
 import { useScheduleReminders } from "./hooks/useScheduleReminders";
-import { useGameCrud } from "./hooks/useGameCrud";
 import { applyTeamInkVars } from "./utils/contrast";
-import { usePracticeCrud } from "./hooks/usePracticeCrud";
-import { usePlayerCrud } from "./hooks/usePlayerCrud";
-import { usePastSeasonCrud } from "./hooks/usePastSeasonCrud";
-import { useTryoutFlows } from "./hooks/useTryoutFlows";
-import { useEvaluationCrud } from "./hooks/useEvaluationCrud";
-import { useLineupActions } from "./hooks/useLineupActions";
-import {
-  getLocalDateString,
-  bumpAgeTier,
-  computeNextSeason,
-  DEFAULT_TEAM_DATA,
-  EVAL_SCHEMA_VERSION,
-  isKidPitchFormat,
-  APP_NAME,
-} from "./constants/ui";
 
 // Pure-function lineup engine. Lives in ./lineupEngine.js next to this file.
 
@@ -183,11 +80,6 @@ const EvaluationTab = lazy(() =>
 );
 const SettingsTab = lazy(() =>
   import("./screens/SettingsTab").then((m) => ({ default: m.SettingsTab })),
-);
-const AssistantEvalTab = lazy(() =>
-  import("./screens/AssistantEvalTab").then((m) => ({
-    default: m.AssistantEvalTab,
-  })),
 );
 const TryoutsTab = lazy(() =>
   import("./screens/TryoutsTab").then((m) => ({ default: m.TryoutsTab })),
@@ -451,7 +343,6 @@ const TryoutAddPage = lazy(() =>
 const MainShell = () => {
   const {
     team,
-    teams,
     user,
     authReady,
     loading,
@@ -460,11 +351,8 @@ const MainShell = () => {
     regenerateLineup,
     regenerateBatting,
     regenerateDefense,
-    currentRole,
-    roleResolved,
     needsWelcomeChooser,
     createTeam,
-    joinTeamByCode,
   } = useTeam();
   const {
     activeTab,
@@ -476,7 +364,6 @@ const MainShell = () => {
   } = useUI();
   const location = useLocation();
   const navigate = useNavigate();
-  const isAssistant = currentRole === "assistant";
   const { tabOrder } = useMainShellRouting({
     activeTab,
     setActiveTab,
@@ -484,13 +371,12 @@ const MainShell = () => {
     setInGameId,
     selectedGameId,
     setSelectedGameId,
-    isAssistant,
     disabledFeatures: team?.disabledFeatures,
     location,
     navigate,
   });
-  // Settings-driven feature switches: a module the head turned off loses its
-  // tab AND its routes (direct URLs bounce home) for every member.
+  // Settings-driven feature switches: a module that is turned off loses its
+  // tab AND its routes (direct URLs bounce home).
   const featureOff = (id: string) => !featureEnabled(team, id);
 
   // Client-side game-day reminders while the app is open (opt-in via Settings).
@@ -514,7 +400,7 @@ const MainShell = () => {
   }, [user]);
 
   // The orientation tour no longer opens by itself on first sign-in (15
-  // steps, and any tap closed it for good). A new head coach gets the Getting
+  // steps, and any tap closed it for good). A new coach gets the Getting
   // started checklist on Home instead; the tour replays from Help anytime.
 
   // Global keyboard shortcuts. Disabled while typing in form fields. Active
@@ -606,18 +492,6 @@ const MainShell = () => {
   }, [team?.primaryColor, team?.secondaryColor, team?.tertiaryColor]);
 
   if (!authReady || loading) {
-    return <AppLoadingScreen />;
-  }
-
-  // After the auth + teams + active-team-doc gates clear, there's still
-  // a brief window where teamData has just become non-default but the
-  // role-resolution memo hasn't seen ownerId/coachRoles yet. During that
-  // window realRole falls through to the "head" branch via the legacy
-  // sole-member claim path — that's why assistant coaches reported
-  // seeing the Head Coach Dashboard flash on first sign-in across the
-  // whole app (not just /evaluation). Hold the shell behind the same
-  // loader until role is trustworthy.
-  if (user && teams.length > 0 && !roleResolved) {
     return <AppLoadingScreen />;
   }
 
@@ -772,14 +646,14 @@ const MainShell = () => {
   }
 
   // First-run: a signed-in user with zero teams lives on the full-screen
-  // /welcome page — every other path redirects there until they join or
-  // create a team, and the wildcard route bounces /welcome home once a team
-  // exists (needsWelcomeChooser flips false).
+  // /welcome page — every other path redirects there until they create a
+  // team, and the wildcard route bounces /welcome home once a team exists
+  // (needsWelcomeChooser flips false).
   if (needsWelcomeChooser) {
     if (location.pathname !== "/welcome") {
       return <Navigate to="/welcome" replace />;
     }
-    return <WelcomePage onCreate={createTeam} onJoin={joinTeamByCode} />;
+    return <WelcomePage onCreate={createTeam} />;
   }
 
   const tryoutsButton = {
@@ -787,63 +661,35 @@ const MainShell = () => {
     icon: Icons.Users,
     label: "Tryouts",
   };
-  // Head-only "Families": ONE entry for the parent-form inboxes (Interest,
-  // Player Info, Availability) instead of three. It stays lit on each inbox
-  // page (`matches`), and shows while any of the three modules is on.
-  const familiesButton =
-    !isAssistant &&
-    ["interest", "playerInfo", "availability"].some((id) =>
-      featureEnabled(team, id),
-    )
-      ? {
-          id: "families",
-          icon: Icons.Users,
-          label: "Families",
-          matches: ["interest", "playerInfo", "availability"],
-        }
-      : null;
-  const navButtons = (
-    isAssistant
-      ? [
-          { id: "home", icon: Icons.HomePlate, label: "Dashboard" },
-          { id: "roster", icon: Icons.Users, label: "Roster" },
-          { id: "schedule", icon: Icons.Calendar, label: "Schedule" },
-          { id: "practices", icon: Icons.Clock, label: "Practices" },
-          { id: "stats", icon: Icons.Chart, label: "Stats" },
-          { id: "depthChart", icon: Icons.Glove, label: "Depth Chart" },
-          tryoutsButton,
-          { id: "evaluation", icon: Icons.Clipboard, label: "Evaluation" },
-        ]
-      : [
-          { id: "home", icon: Icons.HomePlate, label: "Dashboard" },
-          { id: "roster", icon: Icons.Users, label: "Roster" },
-          { id: "schedule", icon: Icons.Calendar, label: "Schedule" },
-          { id: "practices", icon: Icons.Clock, label: "Practices" },
-          { id: "stats", icon: Icons.Chart, label: "Stats" },
-          { id: "depthChart", icon: Icons.Glove, label: "Depth Chart" },
-          tryoutsButton,
-          ...(familiesButton ? [familiesButton] : []),
-          { id: "evaluation", icon: Icons.Clipboard, label: "Evaluation" },
-          // Money is the head coach's business alone — assistants never see
-          // the Finances tab (mirrors the Settings route gate below).
-          { id: "finances", icon: Icons.Wallet, label: "Finances" },
-          // Settings intentionally absent: it lives in the AppHeader next to
-          // theme/sign-out (account-level controls), not in the tab bar.
-        ]
+  // "Families": ONE entry for the parent-form inboxes (Interest, Player Info,
+  // Availability) instead of three. It stays lit on each inbox page
+  // (`matches`), and shows while any of the three modules is on.
+  const familiesButton = ["interest", "playerInfo", "availability"].some((id) =>
+    featureEnabled(team, id),
   )
-    // Settings-driven feature switches hide their tabs for everyone.
+    ? {
+        id: "families",
+        icon: Icons.Users,
+        label: "Families",
+        matches: ["interest", "playerInfo", "availability"],
+      }
+    : null;
+  const navButtons = [
+    { id: "home", icon: Icons.HomePlate, label: "Dashboard" },
+    { id: "roster", icon: Icons.Users, label: "Roster" },
+    { id: "schedule", icon: Icons.Calendar, label: "Schedule" },
+    { id: "practices", icon: Icons.Clock, label: "Practices" },
+    { id: "stats", icon: Icons.Chart, label: "Stats" },
+    { id: "depthChart", icon: Icons.Glove, label: "Depth Chart" },
+    tryoutsButton,
+    ...(familiesButton ? [familiesButton] : []),
+    { id: "evaluation", icon: Icons.Clipboard, label: "Evaluation" },
+    { id: "finances", icon: Icons.Wallet, label: "Finances" },
+    // Settings intentionally absent: it lives in the AppHeader next to
+    // theme/sign-out (account-level controls), not in the tab bar.
+  ]
+    // Settings-driven feature switches hide their tabs.
     .filter((b) => featureEnabled(team, b.id));
-
-  // Shared by /evaluation and its /evaluation/round/:roundId page so the
-  // assistant's read-only past-round view is a real, deep-linkable route
-  // (back button closes it) rather than local-state-only.
-  const evalElement = !roleResolved ? (
-    <ScreenLoader />
-  ) : isAssistant ? (
-    <AssistantEvalTab />
-  ) : (
-    <EvaluationTab />
-  );
 
   return (
     <div className="min-h-screen bg-app print:bg-surface relative">
@@ -996,7 +842,7 @@ const MainShell = () => {
                 <Route
                   path="/interest/letter/:leadId"
                   element={
-                    isAssistant || featureOff("interest") ? (
+                    featureOff("interest") ? (
                       <Navigate to="/" replace />
                     ) : (
                       <InterestLetterPage />
@@ -1100,10 +946,10 @@ const MainShell = () => {
                   }
                 />
                 <Route path="/schedule/*" element={<ScheduleTab />} />
-                <Route path="/evaluation" element={evalElement} />
+                <Route path="/evaluation" element={<EvaluationTab />} />
                 <Route
                   path="/evaluation/round/:roundId"
-                  element={evalElement}
+                  element={<EvaluationTab />}
                 />
                 <Route path="/evaluation/rounds" element={<EvalRoundsPage />} />
                 <Route
@@ -1134,16 +980,11 @@ const MainShell = () => {
                     )
                   }
                 />
-                <Route
-                  path="/families"
-                  element={
-                    isAssistant ? <Navigate to="/" replace /> : <FamiliesPage />
-                  }
-                />
+                <Route path="/families" element={<FamiliesPage />} />
                 <Route
                   path="/interest"
                   element={
-                    isAssistant || featureOff("interest") ? (
+                    featureOff("interest") ? (
                       <Navigate to="/" replace />
                     ) : (
                       <InterestTab />
@@ -1153,7 +994,7 @@ const MainShell = () => {
                 <Route
                   path="/player-info"
                   element={
-                    isAssistant || featureOff("playerInfo") ? (
+                    featureOff("playerInfo") ? (
                       <Navigate to="/" replace />
                     ) : (
                       <PlayerInfoTab />
@@ -1163,7 +1004,7 @@ const MainShell = () => {
                 <Route
                   path="/availability"
                   element={
-                    isAssistant || featureOff("availability") ? (
+                    featureOff("availability") ? (
                       <Navigate to="/" replace />
                     ) : (
                       <AvailabilityTab />
@@ -1173,58 +1014,30 @@ const MainShell = () => {
                 <Route
                   path="/finances"
                   element={
-                    isAssistant || featureOff("finances") ? (
+                    featureOff("finances") ? (
                       <Navigate to="/" replace />
                     ) : (
                       <FinancesTab />
                     )
                   }
                 />
-                <Route
-                  path="/settings"
-                  element={
-                    isAssistant ? <Navigate to="/" replace /> : <SettingsTab />
-                  }
-                />
+                <Route path="/settings" element={<SettingsTab />} />
                 {/* Each Settings category is its own URL, so it can be
                     linked, bookmarked, and backed out of. Static siblings
                     below (/settings/advance-season, …) out-rank this
                     dynamic segment in the router's ranking. */}
-                <Route
-                  path="/settings/:section"
-                  element={
-                    isAssistant ? <Navigate to="/" replace /> : <SettingsTab />
-                  }
-                />
+                <Route path="/settings/:section" element={<SettingsTab />} />
                 <Route
                   path="/settings/advance-season"
-                  element={
-                    isAssistant ? (
-                      <Navigate to="/" replace />
-                    ) : (
-                      <AdvanceSeasonPage />
-                    )
-                  }
+                  element={<AdvanceSeasonPage />}
                 />
                 <Route
                   path="/settings/logo-colors"
-                  element={
-                    isAssistant ? (
-                      <Navigate to="/" replace />
-                    ) : (
-                      <LogoColorPage />
-                    )
-                  }
+                  element={<LogoColorPage />}
                 />
                 <Route
                   path="/settings/import/past-season"
-                  element={
-                    isAssistant ? (
-                      <Navigate to="/" replace />
-                    ) : (
-                      <PastSeasonImportPage />
-                    )
-                  }
+                  element={<PastSeasonImportPage />}
                 />
                 {/* In-Game renders standalone below; the
               route just hides the main tab content while In-Game is active. */}

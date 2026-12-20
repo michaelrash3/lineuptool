@@ -13,7 +13,6 @@ import { HelpTip } from "../components/help/HelpTip";
 import {
   calculateBaseballAge,
   evalStatHint,
-  evalRoundRecency,
   headEvalRounds,
   isRosterPlayer,
 } from "../utils/helpers";
@@ -51,13 +50,7 @@ import { EmptyState } from "../components/shared";
 import { evalRoundCsv, evalRoundCsvFilename } from "../utils/evalExport";
 import { downloadEvalRoundPdf } from "../evaluation/evalRoundPdf";
 import { RosterDecisionsPanel } from "./evaluation/RosterDecisionsPanel";
-import {
-  AssistantSubmissionsPanel,
-  GradeChipRow,
-  InsightsPanel,
-  PlayerAssistantEvals,
-  RoundComparisonView,
-} from "./evaluation/panels";
+import { GradeChipRow, InsightsPanel } from "./evaluation/panels";
 import { evalPromptStatus } from "../utils/helpers";
 import type {
   Player,
@@ -96,21 +89,16 @@ import {
 // RosterDecisionsPanel was extracted to ./evaluation/RosterDecisionsPanel
 // (docs/EVALUATIONS-AUDIT.md finding 3.4). Re-exported for backward compat.
 export { RosterDecisionsPanel } from "./evaluation/RosterDecisionsPanel";
-// The eval sub-panels (InsightsPanel, RoundComparisonView,
-// AssistantSubmissionsPanel, PlayerAssistantEvals, GradeChipRow) were
+// The eval sub-panels (InsightsPanel, RoundComparisonView, GradeChipRow) were
 // extracted to ./evaluation/panels. Re-exported for backward compat.
 export {
   InsightsPanel,
   RoundComparisonView,
-  AssistantSubmissionsPanel,
-  PlayerAssistantEvals,
   GradeChipRow,
 } from "./evaluation/panels";
 export const EvaluationTab = memo(() => {
-  const { team, user, saveTeamEvaluation, deleteEvaluation, currentRole } =
-    useTeam();
+  const { team, user, saveTeamEvaluation, deleteEvaluation } = useTeam();
   const toast = useToast();
-  const isAssistant = currentRole === "assistant";
   const {
     teamEvalGrades,
     setTeamEvalGrades,
@@ -125,8 +113,8 @@ export const EvaluationTab = memo(() => {
     pitchingFormat,
     teamAge,
   } = team;
-  // Sort eval cards by jersey number so the head can scan in the same
-  // order coaches call kids on the field. Numeric sort; unnumbered
+  // Sort eval cards by jersey number so the coach can scan in the same
+  // order kids are called on the field. Numeric sort; unnumbered
   // players sink to the bottom with name as the tie-break.
   const players = useMemo<Player[]>(() => {
     // Departed players are excluded everywhere but the Roster tab.
@@ -147,15 +135,15 @@ export const EvaluationTab = memo(() => {
   }, [rawPlayers]);
 
   // Eval cadence: "Start new Eval" is gated until a preseason / biweekly
-  // window opens for this head coach. Past rounds stay viewable + editable.
+  // window opens. Past rounds stay viewable + editable.
   const promptStatus = useMemo(
-    () => evalPromptStatus(team, user?.uid, "Head"),
+    () => evalPromptStatus(team, user?.uid),
     [team, user],
   );
 
   const [saveState, setSaveState] = useState("idle");
   const [activeGroup, setActiveGroup] = useState("Hitting");
-  // Two-tap confirm for the head's own round delete — arms the trash
+  // Two-tap confirm for the round delete — arms the trash
   // button on first tap, commits on second. Replaces window.confirm.
   const [pendingRoundDelete, setPendingRoundDelete] = useState(false);
   // Two-tap confirm for overwriting an existing round — first tap names the
@@ -242,31 +230,12 @@ export const EvaluationTab = memo(() => {
     setPendingRoundDelete(false);
   }, [selectedRoundId]);
 
-  // Eval rounds belonging to this head coach, newest first (createdAt breaks
-  // same-date ties so the genuinely newest round leads).
+  // The coach's eval rounds, newest first (createdAt breaks same-date ties so
+  // the genuinely newest round leads).
   const myRounds = useMemo(
     () => headEvalRounds((evaluationEvents || []) as EvalRound[], user?.uid),
     [evaluationEvents, user],
   );
-
-  // Each assistant's most-recent submission (newest first), surfaced inline
-  // under every player so the head sees their grades + all assistant grades
-  // together. Same selection rule getCombinedGrades uses: latest per evaluator.
-  const assistantRounds = useMemo(() => {
-    const m = new Map<string, EvalRound>();
-    for (const e of (evaluationEvents || []) as EvalRound[]) {
-      if (
-        e.tryoutSignupId ||
-        e.tryoutSessionId ||
-        e.coachRole !== "Assistant" ||
-        !e.evaluatorId
-      )
-        continue;
-      const cur = m.get(e.evaluatorId);
-      if (!cur || evalRoundRecency(e, cur) < 0) m.set(e.evaluatorId, e);
-    }
-    return [...m.values()].sort(evalRoundRecency);
-  }, [evaluationEvents]);
 
   // What Save actually does is driven purely by whether a saved round is
   // selected — NOT by the cadence window:
@@ -585,7 +554,7 @@ export const EvaluationTab = memo(() => {
                 Player Evaluation{" "}
                 <HelpTip topicId="eval-rounds" label="About evaluations" />
               </h2>
-              <p className="t-eyebrow mt-1">Head Coach Dashboard</p>
+              <p className="t-eyebrow mt-1">Coach Dashboard</p>
             </div>
           </div>
           <div className="flex items-center gap-3 w-full sm:w-auto flex-wrap">
@@ -658,7 +627,7 @@ export const EvaluationTab = memo(() => {
 
         {/* Desktop control-panel: 3-column workspace.
             Left rail (col-span-3): round/player selector + save explanation.
-            Middle (col-span-6): insights, assistant submissions, quick-set, grading cards.
+            Middle (col-span-6): insights, quick-set, grading cards.
             Right rail (col-span-3): live Complete Ranking.
             Section order is unchanged, so on mobile/tablet the columns stack in
             the exact same order as before — only lg:+ gets the grid. */}
@@ -825,7 +794,7 @@ export const EvaluationTab = memo(() => {
           </div>
           {/* end left rail */}
 
-          {/* Middle column: insights, assistant submissions, quick-set, grading cards */}
+          {/* Middle column: insights, quick-set, grading cards */}
           <div className="lg:col-span-6 space-y-4 min-w-0">
             {/* Round-over-round auto-flags (standouts / regressions / category drops) */}
             <InsightsPanel
@@ -836,15 +805,6 @@ export const EvaluationTab = memo(() => {
               onPlayerClick={(id: string) =>
                 navigate(`/evaluation/trend/${playerSlugFromId(id, players)}`)
               }
-            />
-
-            {/* Head-only: read-only view of every assistant's most recent eval
-            submission so the head can see their suggested positions + notes
-            alongside the combined grade. */}
-            <AssistantSubmissionsPanel
-              evaluationEvents={evaluationEvents}
-              players={players}
-              onDelete={deleteEvaluation}
             />
 
             {/* Quick-set toolbar */}
@@ -882,8 +842,7 @@ export const EvaluationTab = memo(() => {
             </div>
 
             {/* Per-player grading cards — single column inside the col-span-6
-            middle. Same chip rows as the assistant flow so head + assistant
-            inputs match. */}
+            middle. */}
             <div className="px-1 py-3">
               <div className="space-y-2">
                 {players.length > 0 && (
@@ -1163,11 +1122,6 @@ export const EvaluationTab = memo(() => {
                                 rows={1}
                                 className="w-full text-xs font-medium border border-line bg-surface text-ink px-2 py-1.5 outline-none rounded-md focus:ring-2 focus:ring-[var(--team-primary)] resize-y"
                               />
-                              <PlayerAssistantEvals
-                                player={player}
-                                playerCats={playerCats}
-                                assistantRounds={assistantRounds}
-                              />
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1250,9 +1204,8 @@ export const EvaluationTab = memo(() => {
       </div>
 
       {/* Roster Decisions panel — advisory recommendations based on
-          eval trends, current performance, and age eligibility.
-          Head-coach-only; assistants don't make roster decisions. */}
-      {!isAssistant && <RosterDecisionsPanel />}
+          eval trends, current performance, and age eligibility. */}
+      <RosterDecisionsPanel />
     </div>
   );
 });

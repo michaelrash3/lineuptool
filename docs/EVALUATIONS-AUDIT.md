@@ -1,7 +1,7 @@
 # Evaluations & Tryout Grades — Audit & Feature-Gap Analysis
 
 _Audited 2026-07-05 against `main` (#504). Feature dispositions in §4 are the
-auditor's **recommendations**, pending head-coach sign-off — unlike
+auditor's **recommendations**, pending the coach's sign-off — unlike
 `FINANCES-AUDIT.md`, they have not yet been reviewed with the coach._
 
 Companion to `docs/FINANCES-AUDIT.md`, same shape: (1) what the Evaluations
@@ -10,10 +10,13 @@ coach-centered feature-gap check against comparable products (TeamSnap,
 GameChanger, SportsEngine, scouting tools). Each gap carries an explicit
 disposition so follow-up PRs can cite this doc.
 
+_Updated Dec 2026: a team now has one coach. Assistant coaches, their grading
+screen and the head/assistant blending this audit originally described are
+gone, and §1–§3 below describe the app as it stands._
+
 The concurrency-clobber class that dominated the finances audit (finding 3.2)
-is **already fixed here** — `saveTeamEvaluation` / `saveAssistantEvaluation` /
-`deleteEvaluation` route through `updateTeamArrays` (append / mapEntries /
-removeById) as of #502, and the tryout arrays followed in #503. This audit is
+is **already fixed here** — `saveTeamEvaluation` / `deleteEvaluation` write one
+doc per round, and tryout grades are written one leaf per kid. This audit is
 therefore lighter on data-loss findings and leans on server-side authorization,
 legacy-data hygiene, maintainability, and test coverage.
 
@@ -21,64 +24,66 @@ legacy-data hygiene, maintainability, and test coverage.
 
 ## 1. Scope and architecture constraints
 
-Like the rest of the app, evaluations live client-side on the single team doc
-(`artifacts/{appId}/public/data/teams/{teamId}`):
+Like the rest of the app, evaluations are assembled client-side under the team
+doc (`artifacts/{appId}/public/data/teams/{teamId}`):
 
-- **`evaluationEvents`** — the roster-eval rounds array. Each round:
-  `{ id, date, createdAt, coachRole: "Head"|"Assistant", evaluatorId,
+- **`evaluationEvents`** — the roster-eval rounds, one doc each in the
+  `evalRounds` subcollection, assembled into this array by `TeamProvider`.
+  Each round: `{ id, date, createdAt, coachRole: "Head", evaluatorId,
 evaluatorName, grades: { [playerId]: GradeMap }, label? }`. Types at
   `src/types.ts` (`EvaluationEvent`, `GradeMap`).
 - **`tryoutSessions`** — date-grouped tryout grades, separate from roster
   rounds: `{ id, date, signupIds[], gradesByEvaluator: { [uid]: { coachRole,
-grades: { [signupId]: GradeMap } } } }`. Legacy tryout grades also live as
-  `evaluationEvents` carrying a `tryoutSignupId` and are folded in on read by
-  `normalizeTryoutSessions` (`src/utils/tryouts.ts:190`).
-- Two authenticated roles only (`head` / `assistant`); no player/parent users.
+grades: { [signupId]: GradeMap } } } }`, folded on read from the team doc's
+  `tryoutGradeEntries` map (one leaf per kid). Legacy tryout grades that lived
+  as `evaluationEvents` carrying a `tryoutSignupId` were moved into sessions by
+  the v11 schema step.
+- One authenticated role: the team's coach. No player/parent users. Data
+  written by older versions can still hold evaluations filed by assistant
+  coaches; they are left out wherever stored data enters the app and deleted by
+  the owner's app (`src/utils/coachEvaluations.ts`, and **One coach per team**
+  in `docs/ARCHITECTURE.md`).
 
 **Core files**
 
-| File                                           | Role                                                      |
-| ---------------------------------------------- | --------------------------------------------------------- |
-| `src/screens/EvaluationTab.tsx` (~2,920 lines) | Head-coach eval dashboard + 7 inline sub-components       |
-| `src/screens/AssistantEvalTab.tsx` (~350)      | Assistant grading surface (own rounds only)               |
-| `src/hooks/useEvaluationCrud.ts` (~180)        | save/delete round persistence (concurrency-safe)          |
-| `src/utils/evaluations.ts` (~500)              | Cadence, seeding, reminder-email gate (pure, unit-tested) |
-| `src/utils/tryouts.ts` (~310)                  | Tryout-session normalize + grade blending (pure)          |
-| `src/components/EvalGradeCard.tsx` (~300)      | Shared per-player grade card                              |
+| File                                      | Role                                              |
+| ----------------------------------------- | ------------------------------------------------- |
+| `src/screens/EvaluationTab.tsx`           | Eval dashboard                                    |
+| `src/hooks/useEvaluationCrud.ts`          | save/delete round persistence (one doc per round) |
+| `src/utils/evaluations.ts`                | Cadence, seeding (pure, unit-tested)              |
+| `src/utils/tryouts.ts`                    | Tryout-session normalize + grades (pure)          |
+| `src/utils/coachEvaluations.ts`           | Which stored evaluations are the coach's (pure)   |
+| `src/components/EvalGradeCard.tsx` (~300) | Shared per-player grade card                      |
 
 ## 2. What the Evaluations area does today
 
-Substantially complete for a multi-coach, cadence-driven eval workflow:
+Substantially complete for a cadence-driven eval workflow:
 
-- **Head dashboard** (`EvaluationTab`) — create/edit rounds, per-player grade
+- **Dashboard** (`EvaluationTab`) — create/edit rounds, per-player grade
   cards grouped by category tab (Hitting/Fielding/… + Kid-Pitch Pitching/
   Catching add-ons), round picker, objective stat hints per category
   (`evalStatHint`, `evaluations.ts:21`), "Save as New Round" vs a two-tap
   overwrite confirm (`EvaluationTab.tsx:1648`), and per-round delete.
 - **Sub-panels** (inline in EvaluationTab): `RosterDecisionsPanel`
   (strong/fit/watch/younger buckets + pitcher-premium scoring),
-  `InsightsPanel`, `RoundComparisonView` (two-round diff),
-  `AssistantSubmissionsPanel` + `PlayerAssistantEvals` (head sees each
-  assistant's grades inline under a player), `GradeChipRow`, `EvalTrendPage`
-  (per-player trend across rounds).
-- **Assistant surface** (`AssistantEvalTab`) — grade the roster; see only your
-  own past rounds; Submit appends via `saveAssistantEvaluation` (arrayUnion —
-  simultaneous submitters no longer clobber, #502).
-- **Cadence + reminders** — `evalPromptStatus` (Feb 1 preseason + monthly
-  first-of-month, ±3-day window) drives the "eval due" badge;
-  `emailPromptStatus` gates automated reminder emails (7-day cool-off,
-  per-assistant due flags).
-- **Tryout grades** — date-grouped sessions, per-evaluator grades keyed by
-  signup id; `combinedTryoutGradeForSignup` blends head + assistant averages.
+  `InsightsPanel`, `RoundComparisonView` (two-round diff), `GradeChipRow`,
+  `EvalTrendPage` (per-player trend across rounds).
+- **Cadence** — `evalPromptStatus(team, uid)` (Feb 1 preseason + monthly
+  first-of-month, ±3-day window) drives the "eval due" badge.
+- **Tryout grades** — date-grouped sessions, grades keyed by signup id;
+  `combinedTryoutGradeForSignup` is the coach's grades for a signup at one
+  tryout, `unifiedTryoutGradeForSignup` averages a kid's tryouts.
+- **Scoring** — `getCombinedGrades` (`src/lineupEngine/grades.ts`) reads the
+  coach's most recent roster round and overlays the stat-derived grades.
 - **Migrations / seeding** — `restampEvalDueDates` snaps existing rounds onto
-  cadence due dates and de-dupes per (role, coach, date); the
+  cadence due dates and de-dupes per (evaluator, date); the
   `EVAL_SCHEMA_VERSION` ladder (v1→v3 wipe, v2→v3 halve 1–10→1–5, v3→v4
   positive positions) runs on read (see `docs/ARCHITECTURE.md`);
   `buildPreseasonSeedRound` seeds the new season from returning players' latest
-  grades + promoted tryouts' blended tryout grade.
+  grades + promoted tryouts' tryout grade.
 
 - **Per-team categories** — the default catalog is a starting point, not a
-  cage: the head coach renames any category, hides one this team doesn't grade,
+  cage: the coach renames any category, hides one this team doesn't grade,
   and adds its own from Settings → Evaluations. Resolution + the back-compat
   contract live in `src/utils/evalCategories.ts`; the team doc carries
   `evalCategoryOverrides` + `evalCustomCategories` (absent = the stock catalog,
@@ -91,42 +96,25 @@ parent/player-facing eval view, no external scout sharing.
 
 | #   | Severity   | Area            | Finding                                                                                                                                       |
 | --- | ---------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Medium** | Security        | `evaluationEvents` is member-writable server-side; assistants can read/rewrite/delete ALL rounds, not just their own                          |
+| 1   | **Medium** | Security        | `evaluationEvents` was one array any account listed on the team could read, rewrite or delete whole                                           |
 | 2   | Low        | Data hygiene    | Legacy tryout grades on `evaluationEvents` are folded into sessions on every read but never migrated off — permanent dual storage + doc bloat |
-| 3   | Low        | Correctness     | Compounding `Math.round` in tryout-grade blending                                                                                             |
+| 3   | Low        | Correctness     | Compounding `Math.round` in the tryout grade                                                                                                  |
 | 4   | Low        | Maintainability | `EvaluationTab.tsx` is a ~2,920-line file with 7 inline sub-components + 8 module-level helpers                                               |
-| 5   | Low        | Test coverage   | 5 of the 8 eval components are untested (RosterDecisions, Insights, RoundComparison, AssistantSubmissions, EvalTrendPage)                     |
+| 5   | Low        | Test coverage   | Most eval components were untested (RosterDecisions, Insights, RoundComparison, EvalTrendPage)                                                |
 
 ### 3.1 `evaluationEvents` is not authorization-scoped — Medium (fixed)
 
-The UI presents assistant visibility as "you only see your own rounds"
-(`AssistantEvalTab` filters on `coachRole === "Assistant" && evaluatorId ===
-uid`), and the head dashboard is gated behind `currentRole !== "assistant"`
-(`EvaluationTab.tsx:1425`, `2449`). But `firestore.rules` field-gates only
-`ownerId`, `members`, `finances`, and `coachRoles` — **nothing constrains
-`evaluationEvents`**, so any member can read every round (including the head's
-private roster decisions and other assistants' grades) and can rewrite or
-delete the whole array directly through the SDK. The per-assistant visibility
-is cosmetic — the same class as finances finding 3.1 before its fix.
+Rounds lived in one `evaluationEvents` array on the team doc, and
+`firestore.rules` put no constraint on that field: every account listed on the
+team could read every round and rewrite or delete the whole array directly
+through the SDK, whatever the UI showed them.
 
-**The catch that makes this hard:** assistants must legitimately _append_ their
-own rounds (`saveAssistantEvaluation`), so a blanket `isCurrentOwner()` gate —
-the finances fix — would break the assistant flow. Firestore rules cannot
-cheaply express "append, or modify only array entries whose `evaluatorId`
-equals `auth.uid`" over a single array. Realistic mitigations, in order of
-effort: (a) accept read exposure but constrain writes to arrayUnion-append +
-self-authored edits via a rules helper that diffs the array (complex, and the
-granular write path already only appends/maps — a rewrite is the exposure); (b)
-move assistant submissions to a per-uid subcollection the head reconciles
-(schema change); (c) document the residual and rely on the trusted-coach threat
-model. **Recommend (c) + a rules test that pins current behavior**, and revisit
-if eval access ever widens.
-
-**Resolved:** option (b) shipped, taken further than sketched — ALL rounds
-(head and assistant) moved off the shared doc into the per-author `evalRounds`
-subcollection, with reads and writes authorization-scoped in `firestore.rules`
-and the legacy `evaluationEvents` array dropped and ratcheted so it can never
-come back. Design + rollout: `docs/eval-authz-design.md` (status COMPLETE).
+**Resolved**, in two steps. Rounds first moved off the shared doc into the
+`evalRounds` subcollection, one doc each, with the legacy array dropped and
+ratcheted so it can never come back (`docs/eval-authz-design.md`). Then teams
+became single-coach: only the coach can read or write a team's private data at
+all, rounds included. A new round must still carry the writer's own uid as
+`evaluatorId`.
 
 ### 3.2 Legacy tryout-grade dual storage — Low (fixed)
 
@@ -145,25 +133,23 @@ events into `tryoutSessions` once and drops them from the events list, guarded
 by the `EVAL_SCHEMA_VERSION` bump to 11 (see the migration ladder in
 `docs/ARCHITECTURE.md`; unit-tested in `src/utils/tryouts.test.ts`).
 
-### 3.3 Compounding rounding in tryout blending — Low
+### 3.3 Compounding rounding in the tryout grade — Low (fixed)
 
-`combinedTryoutGradeForSignup` (`tryouts.ts:235`) rounds each evaluator's
-average, then rounds the head+assistant average again — two rounding passes over
-integer 1–5/1–10 grades. Display-only and within one grade point, but a
-single-pass mean over all raw grades would be truer. Bundle into any PR that
-touches the blend.
+`combinedTryoutGradeForSignup` rounded an intermediate average and then
+rounded again — two rounding passes over integer grades, which could drift a
+grade point from the true average.
 
-**Resolved:** per-group means are now kept raw and rounded exactly once, at the
-final blend, so the value no longer drifts a grade point from the true average.
-The deliberate head/assistant 50/50 weighting is preserved (only the compounding
-rounding was removed), and the function is now unit-tested.
+**Resolved:** means are kept raw and rounded exactly once, at the end
+(unit-tested in `src/utils/tryouts.test.ts`). A signup's tryout grade is now
+the coach's grades alone; `src/utils/tryouts.coachOnly.test.ts` pins that a
+tryout which only ever held the coach's grades scores exactly as before.
 
 ### 3.4 EvaluationTab monolith — Low (maintainability)
 
-`EvaluationTab.tsx` is ~2,920 lines: the main component (~1,190 lines) plus 7
+`EvaluationTab.tsx` was ~2,920 lines: the main component (~1,190 lines) plus
 `memo`'d sub-components (`RosterDecisionsPanel`, `InsightsPanel`,
-`RoundComparisonView`, `AssistantSubmissionsPanel`, `PlayerAssistantEvals`,
-`GradeChipRow`, `EvalTrendPage`) and 8 module-level helpers (`pitcherPremium`,
+`RoundComparisonView`, `GradeChipRow`, `EvalTrendPage`, …) and 8 module-level
+helpers (`pitcherPremium`,
 `avgUniversal`, `computeFlags`, `sanitizeGrades`, `formatRoundName`,
 `DEFAULT_GRADES`, …). The sub-components have clean seams (each is `memo`'d with
 an explicit props interface), so an extraction into `screens/evaluation/*` +
@@ -172,11 +158,10 @@ subject of the split PR that follows this audit.**
 
 ### 3.5 Test coverage gaps — Low
 
-`EvaluationTab.test.tsx` (5 cases) covers the dashboard shell, assistant-grade
-inline display, save labeling, and the two-tap overwrite. `AssistantEvalTab` was
-covered in #504. Untested: `RosterDecisionsPanel` (the bucketing + pitcher-
+`EvaluationTab.test.tsx` covered the dashboard shell, save labeling, and the
+two-tap overwrite. Untested: `RosterDecisionsPanel` (the bucketing + pitcher-
 premium math is the highest-value untested logic), `InsightsPanel`,
-`RoundComparisonView`, `AssistantSubmissionsPanel`, `EvalTrendPage`.
+`RoundComparisonView`, `EvalTrendPage`.
 Extracting the scoring helpers (3.4) makes them unit-testable without rendering
 the whole tab.
 
@@ -184,8 +169,7 @@ the whole tab.
 (`screens/evaluation/panels.test.tsx`, `RosterDecisionsPanel.test.tsx`,
 `EvalTrendPage.test.tsx`) covering the four roster-decision buckets + card→trend
 wiring, the round-over-round Insights flags, the side-by-side comparison deltas,
-assistant-submission display + two-tap delete, and the trend modal's empty /
-single-eval / own-rounds-only states. The scoring math itself was unit-tested in
+and the trend modal's empty / single-eval / own-rounds-only states. The scoring math itself was unit-tested in
 `utils/evalScoring.test.ts` (#507).
 
 ### 3.6 Roster-decision eval cutoffs on the wrong scale — Medium (fixed)
@@ -241,13 +225,13 @@ staff/board handout (lazy `jspdf`, mirroring `feeSheetPdf`).
 
 ### 4.1 Per-team categories — what shipped, and what was cut
 
-**Shipped.** The head coach edits the team's grading list in Settings →
-Evaluations: rename any category into the staff's own words, hide one this team
+**Shipped.** The coach edits the team's grading list in Settings →
+Evaluations: rename any category into their own words, hide one this team
 doesn't grade, add its own (capped at 8), and delete an added one that no round
 has graded yet. Stored as two optional team-doc fields —
 `evalCategoryOverrides` (`{ [id]: { label?, hidden? } }`) and
 `evalCustomCategories` (`[{ id, label, group, description? }]`). It flows
-through the head + assistant grading UIs, the per-round and combined scoring
+through the grading UI, the per-round and combined scoring
 (`totalScoreParts` / `currentEvaluationScore100` / `getCombinedGrades`),
 round-over-round insights, comparison and trend views, the development plan and
 report, the season report / awards deltas, and both exports (CSV + PDF).
@@ -255,7 +239,7 @@ report, the season report / awards deltas, and both exports (CSV + PDF).
 **The back-compat contract** is written out at the top of
 `src/utils/evalCategories.ts` and pinned by
 `src/utils/evalCategories.backcompat.test.ts` against a rich legacy fixture
-(schema-v7 grade keys, head + two assistants, a seeded Preseason round, a
+(schema-v7 grade keys, the coach's latest round, a seeded Preseason round, a
 tryout round, pitcher / catcher / dual-role / never-graded kids) with FROZEN
 expected numbers. In short:
 
@@ -331,11 +315,11 @@ Recommended order (each an independent PR); all five have since shipped:
    `src/utils/evalScoring.ts`. Pure refactor, no behavior change. **Done** —
    both live at those paths.
 3. **Rules test pinning `evaluationEvents` behavior** (finding 3.1) — assert
-   the current member-write reality and the assistant-append path, so any
-   future tightening is a deliberate, tested change. **Done, then overtaken**
-   — the tightening itself shipped (the `evalRounds` subcollection, see 3.1's
+   what the rules allowed at the time, so any future tightening is a
+   deliberate, tested change. **Done, then overtaken** — the tightening itself
+   shipped (the `evalRounds` subcollection and coach-only access, see 3.1's
    resolved note), and `firestore-tests/rules.test.ts` now pins the fixed
-   behavior: the per-author scoping plus the legacy-array ratchet.
+   behavior, including the legacy-array ratchet.
 4. **Legacy tryout-grade migration** (finding 3.2) — schema-versioned one-time
    move off `evaluationEvents`. **Done** — the v11 `migrateLegacyTryoutGrades`
    step (see 3.2's resolved note).
@@ -345,15 +329,15 @@ Recommended order (each an independent PR); all five have since shipped:
    years of saved rounds keep their exact numbers. **Done** — see §4.1 for what
    shipped and what was deliberately cut.
 
-Opportunistic (bundle when touching the code): single-pass tryout blend (3.3) —
-**done**, rounds once at the final blend. The `sanitizeGrades` mph-clamp bug
+Opportunistic (bundle when touching the code): single-pass tryout rounding
+(3.3) — **done**, rounds once at the end. The `sanitizeGrades` mph-clamp bug
 noted at the end of §4.1 is **done**. Still open: editable per-category weights.
 
 Everything in "not planning" stays out of scope until a coach reopens it.
 
 ## 6. Hitting recalibration (Nov 2026)
 
-**Why.** The head coach flagged a disconnect: OBP is the biggest hitting
+**Why.** The coach flagged a disconnect: OBP is the biggest hitting
 signal in youth baseball, but it barely moved the score. It was one fifth of
 a 1–10 offensive score that was rounded to a whole number, so two kids with
 .350 and .550 OBP over 60 PA scored the same. Walks weren't imported at all,

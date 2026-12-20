@@ -24,7 +24,7 @@ import { evalRoundRecency } from "../../utils/helpers";
 import type { EvalRound } from "../../utils/evalScoring";
 import type { Player } from "../../types";
 
-// Per-player evaluation trend: one line per category across the head coach's
+// Per-player evaluation trend: one line per category across the coach's
 // rounds. Lives at /evaluation/trend/:playerId (see EvalTrendPage below) —
 // converted from an A11yDialog overlay per the app-wide modals→pages rule.
 // This is the only eval surface that pulls in recharts.
@@ -48,7 +48,7 @@ export const EvalTrendView = memo(
   }) => {
     if (!player) return null;
 
-    // Collect this user's head-coach evals, oldest first
+    // Collect the coach's evals, oldest first
     const myEvals = (evaluationEvents || [])
       .filter(
         (e: EvalRound) =>
@@ -314,17 +314,13 @@ export const EvalTrendView = memo(
   },
 );
 
-// /evaluation/trend/:playerId — the routed page. Head-coach surface (the
-// chart plots the head's own rounds); assistants and unknown players land
-// back on the evaluation tab.
+// /evaluation/trend/:playerId — the routed page. Unknown players land back
+// on the evaluation tab.
 export const EvalTrendPage = memo(() => {
   const { playerId } = useParams();
-  const { team, user, currentRole, playersReady } = useTeam();
+  const { team, user, playersReady } = useTeam();
   const back = useBackOrFallback("/evaluation");
   const player = findPlayerByParam(playerId, (team.players || []) as Player[]);
-  if (currentRole === "assistant") {
-    return <Navigate to="/evaluation" replace />;
-  }
   if (!player) {
     // The roster arrives on its own listener after the app's loading gate
     // clears — an id missing from a list that hasn't landed isn't unknown yet.

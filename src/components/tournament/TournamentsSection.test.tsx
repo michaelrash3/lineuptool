@@ -30,7 +30,7 @@ const renderSection = (teamValue: any) =>
 
 describe("TournamentsSection", () => {
   it("offers an unclaimed weekend cluster as a link into the creation page", () => {
-    renderSection({ team: baseTeam(), currentRole: "head" });
+    renderSection({ team: baseTeam() });
     const chip = screen.getByRole("link", { name: /Name this tournament/ });
     expect(chip).toHaveAttribute(
       "href",
@@ -45,7 +45,6 @@ describe("TournamentsSection", () => {
           { id: "t1", name: "Memorial Bash", gameIds: ["g1", "g2"] },
         ],
       }),
-      currentRole: "head",
     });
     const row = screen.getByRole("link", { name: /Memorial Bash/ });
     expect(row).toHaveAttribute("href", "/schedule/tournaments/t1");
@@ -68,28 +67,10 @@ describe("TournamentsSection", () => {
           },
         ],
       }),
-      currentRole: "head",
     });
     expect(
       screen.getByRole("link", { name: /Memorial Bash/ }),
     ).toHaveTextContent(/16 teams · top 6/);
-  });
-
-  it("assistants see tournament rows but no suggestion links", () => {
-    renderSection({
-      team: baseTeam({
-        tournaments: [
-          { id: "t1", name: "Memorial Bash", gameIds: ["g1", "g2"] },
-        ],
-      }),
-      currentRole: "assistant",
-    });
-    expect(
-      screen.getByRole("link", { name: /Memorial Bash/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /Name this tournament/ }),
-    ).not.toBeInTheDocument();
   });
 
   it("renders nothing when the tournaments module is toggled off", () => {
@@ -100,7 +81,6 @@ describe("TournamentsSection", () => {
           { id: "t1", name: "Memorial Bash", gameIds: ["g1", "g2"] },
         ],
       }),
-      currentRole: "head",
     });
     expect(container).toBeEmptyDOMElement();
   });
@@ -108,7 +88,6 @@ describe("TournamentsSection", () => {
   it("renders nothing when there are no tournaments and no clusters", () => {
     const { container } = renderSection({
       team: baseTeam({ games: [{ id: "solo", date: "2099-06-05" }] }),
-      currentRole: "head",
     });
     expect(container).toBeEmptyDOMElement();
   });

@@ -18,8 +18,7 @@ import type { Game, Tournament } from "../../types";
 // suggestion links into the creation page. Hidden entirely when the team
 // turned the module off or there is nothing to show.
 export const TournamentsSection = memo(() => {
-  const { team, currentRole } = useTeam();
-  const canEdit = currentRole !== "assistant";
+  const { team } = useTeam();
   const games: Game[] = useMemo(() => team.games || [], [team.games]);
   const tournaments: Tournament[] = useMemo(
     () => team.tournaments || [],
@@ -92,7 +91,7 @@ export const TournamentsSection = memo(() => {
             </Link>
           );
         })}
-        {canEdit && suggestions.length > 0 && (
+        {suggestions.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {suggestions.map((s) => (
               <Link

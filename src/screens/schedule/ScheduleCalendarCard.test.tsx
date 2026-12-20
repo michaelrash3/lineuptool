@@ -19,7 +19,6 @@ const played = [
 ];
 
 const renderCard = ({
-  role = "head",
   token = null as string | null,
   games = upcoming as any[],
   confirm = makeConfirm(true),
@@ -34,7 +33,6 @@ const renderCard = ({
       team: {
         team: { name: "Hawks", calendarFeedToken: token, players: [], games },
         activeTeamId: "team-1",
-        currentRole: role as "head" | "assistant",
         enableCalendarFeed,
         disableCalendarFeed,
       },
@@ -44,7 +42,7 @@ const renderCard = ({
 };
 
 describe("ScheduleCalendarCard", () => {
-  it("lets a head coach create the subscription link", () => {
+  it("creates the subscription link", () => {
     const { enableCalendarFeed } = renderCard();
     fireEvent.click(
       screen.getByRole("button", { name: /create calendar link/i }),
@@ -53,20 +51,6 @@ describe("ScheduleCalendarCard", () => {
     // Says who can see what before the coach creates it.
     expect(
       screen.getByText(/anyone with\s+the link can see opponents/i),
-    ).toBeInTheDocument();
-  });
-
-  it("tells an assistant the head coach creates it, with nothing to press", () => {
-    renderCard({ role: "assistant" });
-    expect(
-      screen.queryByRole("button", { name: /create calendar link/i }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/your head coach can create a link/i),
-    ).toBeInTheDocument();
-    // The one-time download is still theirs.
-    expect(
-      screen.getByRole("button", { name: /download calendar/i }),
     ).toBeInTheDocument();
   });
 
@@ -82,15 +66,7 @@ describe("ScheduleCalendarCard", () => {
     ).toHaveAttribute("href", expected.replace(/^https?:/, "webcal:"));
   });
 
-  it("gives an assistant the link but not the off switch", () => {
-    renderCard({ role: "assistant", token: TOKEN });
-    expect(screen.getByLabelText("Subscription link")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /turn off link/i }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("turns the link off only after the head coach confirms", async () => {
+  it("turns the link off only after the coach confirms", async () => {
     const declined = renderCard({ token: TOKEN, confirm: makeConfirm(false) });
     fireEvent.click(screen.getByRole("button", { name: /turn off link/i }));
     await waitFor(() => expect(declined.confirm).toHaveBeenCalled());

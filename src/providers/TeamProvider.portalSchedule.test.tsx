@@ -4,7 +4,7 @@ import { render, act, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // The availability form's game/practice DAYS (portalSchedules/{slug}). Only
-// published while the head coach has it on, only under a confirmed link doc,
+// published while the coach has it on, only under a confirmed link doc,
 // and taken down when turned off. Harness copied from
 // TeamProvider.mapDeletes.test.tsx (real provider tree, mocked Firestore).
 

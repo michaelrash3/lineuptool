@@ -89,13 +89,7 @@ interface UpcomingGameCardProps {
 }
 const UpcomingGameCard = memo(
   ({ primaryColor, tertiaryColor }: UpcomingGameCardProps) => {
-    const { team, currentRole } = useTeam();
-    // Assistants can't author a lineup, so swap the dual-state CTA for a
-    // single read-only "Gameplan" view-button that only appears once the
-    // head has set the lineup. When no lineup exists yet, hide the CTA
-    // entirely — pointing them at a Schedule screen they can't act on
-    // would be misleading.
-    const isAssistant = currentRole === "assistant";
+    const { team } = useTeam();
     const {
       setActiveTab,
       setSelectedGameId,
@@ -162,7 +156,7 @@ const UpcomingGameCard = memo(
       </div>
     );
 
-    const addGameBtn = !isAssistant ? (
+    const addGameBtn = (
       <button
         onClick={() => {
           setActiveTab("schedule");
@@ -173,7 +167,7 @@ const UpcomingGameCard = memo(
       >
         <Icons.Plus className="w-4 h-4" /> Add Game
       </button>
-    ) : null;
+    );
 
     const upcoming = useMemo(() => {
       const eligible = (games || [])
@@ -215,20 +209,15 @@ const UpcomingGameCard = memo(
         subtitle: `Next: vs ${game.opponent} · ${formatGameDateDisplay(
           game.date,
         )} · in ${dayDiff} days`,
-        // Mirror the Schedule list's `(canEdit || game.lineup)` guard: an
-        // assistant can only open a game once the head has set a lineup.
-        // Without this, the View CTA would deep-link them into the game
-        // editor's ungated setup controls before any lineup exists.
-        cta:
-          !isAssistant || game.lineup ? (
-            <button
-              onClick={() => goToGame(game)}
-              className="tap-h flex-1 sm:flex-none text-xs px-6 py-3 font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-transform hover:-translate-y-0.5 rounded-xl shadow-md"
-              style={{ backgroundColor: primaryColor, color: tertiaryColor }}
-            >
-              <Icons.Clipboard className="w-4 h-4" /> View
-            </button>
-          ) : null,
+        cta: (
+          <button
+            onClick={() => goToGame(game)}
+            className="tap-h flex-1 sm:flex-none text-xs px-6 py-3 font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-transform hover:-translate-y-0.5 rounded-xl shadow-md"
+            style={{ backgroundColor: primaryColor, color: tertiaryColor }}
+          >
+            <Icons.Clipboard className="w-4 h-4" /> View
+          </button>
+        ),
       });
     }
 
@@ -450,21 +439,7 @@ const UpcomingGameCard = memo(
             </div>
           </div>
           <div className="flex items-center gap-3 w-full sm:w-auto flex-wrap">
-            {isAssistant ? (
-              // Assistants can't author or run a game — only peek at the plan.
-              game.lineup && (
-                <button
-                  onClick={openInSchedule}
-                  className="tap-h flex-1 sm:flex-none text-xs px-6 py-3 font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-transform hover:-translate-y-0.5 rounded-xl shadow-md"
-                  style={{
-                    backgroundColor: primaryColor,
-                    color: tertiaryColor,
-                  }}
-                >
-                  <Icons.Clipboard className="w-4 h-4" /> Gameplan
-                </button>
-              )
-            ) : isGameDay ? (
+            {isGameDay ? (
               <>
                 {game.lineup ? (
                   // Headline gameday CTA — straight into live In-Game mode.
@@ -1504,8 +1479,6 @@ const UpcomingWeekSection = memo(
    (next-game lineup, attendance, evaluation cadence) and adds Team Fees
    (deposit + full-fee due dates), each row deep-linking to where the work
    happens. Rows are sorted by urgency; the panel hides itself when empty.
-   Head coaches see the full set; assistants only ever see the eval nudge
-   (they can't author lineups or see finances).
 =========================================================================== */
 const UP_NEXT_ACCENTS: Record<string, { bg: string; fg: string }> = {
   danger: { bg: "var(--loss-bg)", fg: "var(--loss-ink)" },
@@ -1516,7 +1489,6 @@ const UP_NEXT_ACCENTS: Record<string, { bg: string; fg: string }> = {
 };
 
 interface UpNextPanelProps {
-  isHead: boolean;
   promptStatus: {
     active: boolean;
     kind?: string | null;
@@ -1525,7 +1497,7 @@ interface UpNextPanelProps {
   todayStr: string;
 }
 export const UpNextPanel = memo(
-  ({ isHead, promptStatus, todayStr }: UpNextPanelProps) => {
+  ({ promptStatus, todayStr }: UpNextPanelProps) => {
     const { team } = useTeam();
     const {
       setActiveTab,
@@ -1597,16 +1569,14 @@ export const UpNextPanel = memo(
       }
       const out: UpNextItem[] = [];
 
-      // ----- Eval cadence (both roles) -----
+      // ----- Eval cadence -----
       if (promptStatus?.active) {
         out.push({
           id: "eval",
           priority: 60,
           accent: "info",
           icon: Icons.Clipboard,
-          title: isHead
-            ? "Start this round's evaluations"
-            : "Send your evaluations to the head coach",
+          title: "Start this round's evaluations",
           sub: `${promptStatus.kind === "preseason" ? "Preseason" : "Monthly"} round${
             promptStatus.nextDueDate
               ? ` · due ${formatGameDateDisplay(promptStatus.nextDueDate)}`
@@ -1618,212 +1588,209 @@ export const UpNextPanel = memo(
         });
       }
 
-      // The rest are head-coach actions only.
-      if (isHead) {
-        // ----- Next game: lineup + attendance -----
-        const next = (games || [])
-          .filter((g: Game) => (g.status || "scheduled") !== "postponed")
-          .filter((g: Game) => !isGameFinalized(g))
-          .filter((g: Game) => g.date && g.date >= todayStr)
-          .sort((a: Game, b: Game) =>
-            (a.date ?? "").localeCompare(b.date ?? ""),
-          )[0];
-        if (next) {
-          const dd = daysUntil(next.date) ?? 99;
-          const when =
-            dd === 0 ? "today" : dd === 1 ? "tomorrow" : `in ${dd} days`;
-          if (dd <= 7 && !next.lineup) {
-            out.push({
-              id: "lineup",
-              priority: dd <= 1 ? 100 : 82,
-              accent: dd <= 1 ? "danger" : "warn",
-              icon: Icons.Clipboard,
-              title: `Build the lineup vs ${next.opponent}`,
-              sub: `${formatGameDateDisplay(next.date)} · ${when}`,
-              tag: "Lineup",
-              ctaLabel: "Build",
-              onClick: () => goToGame(next),
-            });
-          }
-          const attMarked = Object.keys(next.attendance || {}).length;
-          if (dd <= 2 && attMarked === 0) {
-            out.push({
-              id: "attendance",
-              priority: 68,
-              accent: "warn",
-              icon: Icons.Users,
-              title: `Confirm who's coming vs ${next.opponent}`,
-              sub: `Attendance not set · game ${when}`,
-              tag: "Attendance",
-              ctaLabel: "Set",
-              onClick: () => goToGame(next),
-            });
-          }
+      // ----- Next game: lineup + attendance -----
+      const next = (games || [])
+        .filter((g: Game) => (g.status || "scheduled") !== "postponed")
+        .filter((g: Game) => !isGameFinalized(g))
+        .filter((g: Game) => g.date && g.date >= todayStr)
+        .sort((a: Game, b: Game) =>
+          (a.date ?? "").localeCompare(b.date ?? ""),
+        )[0];
+      if (next) {
+        const dd = daysUntil(next.date) ?? 99;
+        const when =
+          dd === 0 ? "today" : dd === 1 ? "tomorrow" : `in ${dd} days`;
+        if (dd <= 7 && !next.lineup) {
+          out.push({
+            id: "lineup",
+            priority: dd <= 1 ? 100 : 82,
+            accent: dd <= 1 ? "danger" : "warn",
+            icon: Icons.Clipboard,
+            title: `Build the lineup vs ${next.opponent}`,
+            sub: `${formatGameDateDisplay(next.date)} · ${when}`,
+            tag: "Lineup",
+            ctaLabel: "Build",
+            onClick: () => goToGame(next),
+          });
         }
+        const attMarked = Object.keys(next.attendance || {}).length;
+        if (dd <= 2 && attMarked === 0) {
+          out.push({
+            id: "attendance",
+            priority: 68,
+            accent: "warn",
+            icon: Icons.Users,
+            title: `Confirm who's coming vs ${next.opponent}`,
+            sub: `Attendance not set · game ${when}`,
+            tag: "Attendance",
+            ctaLabel: "Set",
+            onClick: () => goToGame(next),
+          });
+        }
+      }
 
-        // ----- Tournament weekend: pitch plan missing / rule conflicts -----
-        // Only where pitch plans exist at all (Kid Pitch 9U+, module on). The
-        // soonest not-yet-finished tournament drives one row: no arms planned
-        // anywhere → prompt to plan; planned but rule-breaking → surface the
-        // conflicts. A set, clean plan earns no row — Up Next is for work.
-        if (
-          featureEnabled(team, "tournaments") &&
-          pitchLimitsApply(team.pitchingFormat, team.teamAge)
-        ) {
-          const upcomingTournament = (team.tournaments || [])
-            .map((t: any) => ({
-              t,
-              ordered: orderedTournamentGames(t, games || []),
-            }))
-            .filter(({ ordered }: any) => ordered.length > 0)
-            .filter(
-              ({ ordered }: any) =>
-                (ordered[ordered.length - 1].date ?? "") >= todayStr,
-            )
-            .sort((a: any, b: any) =>
-              (a.ordered[0].date ?? "").localeCompare(b.ordered[0].date ?? ""),
-            )[0];
-          if (upcomingTournament) {
-            const { t, ordered } = upcomingTournament;
-            const dd = daysUntil(ordered[0].date ?? null) ?? 99;
-            // Resolve through planForGame over the tournament's REAL games, so
-            // a pitchPlan entry left behind for a deleted/unlinked game can't
-            // count as "planned" and silently suppress the nudge.
-            const hasPlan = ordered.some(
-              (g: Game) => planForGame(g, team.tournaments || []).length > 0,
-            );
-            if (!hasPlan && dd <= 7) {
+      // ----- Tournament weekend: pitch plan missing / rule conflicts -----
+      // Only where pitch plans exist at all (Kid Pitch 9U+, module on). The
+      // soonest not-yet-finished tournament drives one row: no arms planned
+      // anywhere → prompt to plan; planned but rule-breaking → surface the
+      // conflicts. A set, clean plan earns no row — Up Next is for work.
+      if (
+        featureEnabled(team, "tournaments") &&
+        pitchLimitsApply(team.pitchingFormat, team.teamAge)
+      ) {
+        const upcomingTournament = (team.tournaments || [])
+          .map((t: any) => ({
+            t,
+            ordered: orderedTournamentGames(t, games || []),
+          }))
+          .filter(({ ordered }: any) => ordered.length > 0)
+          .filter(
+            ({ ordered }: any) =>
+              (ordered[ordered.length - 1].date ?? "") >= todayStr,
+          )
+          .sort((a: any, b: any) =>
+            (a.ordered[0].date ?? "").localeCompare(b.ordered[0].date ?? ""),
+          )[0];
+        if (upcomingTournament) {
+          const { t, ordered } = upcomingTournament;
+          const dd = daysUntil(ordered[0].date ?? null) ?? 99;
+          // Resolve through planForGame over the tournament's REAL games, so
+          // a pitchPlan entry left behind for a deleted/unlinked game can't
+          // count as "planned" and silently suppress the nudge.
+          const hasPlan = ordered.some(
+            (g: Game) => planForGame(g, team.tournaments || []).length > 0,
+          );
+          if (!hasPlan && dd <= 7) {
+            out.push({
+              id: "tournament-plan",
+              priority: dd <= 1 ? 85 : 72,
+              accent: dd <= 1 ? "danger" : "warn",
+              icon: Icons.Pitch,
+              title: `Set the pitch plan for ${t.name}`,
+              sub: `First game ${formatGameDateDisplay(ordered[0].date)} · ${
+                ordered.length
+              } game${ordered.length === 1 ? "" : "s"}`,
+              tag: "Tournament",
+              ctaLabel: "Plan",
+              onClick: () => setActiveTab("schedule"),
+            });
+          } else if (hasPlan) {
+            const violations = assessTournamentPlan({
+              tournament: t,
+              games: games || [],
+              players: players || [],
+              teamAge: team.teamAge,
+              ruleSet: resolvePitchRuleSet(team),
+            }).flatMap((a) => a.violations);
+            if (violations.length > 0) {
               out.push({
-                id: "tournament-plan",
-                priority: dd <= 1 ? 85 : 72,
-                accent: dd <= 1 ? "danger" : "warn",
+                id: "tournament-conflicts",
+                priority: 78,
+                accent: "danger",
                 icon: Icons.Pitch,
-                title: `Set the pitch plan for ${t.name}`,
-                sub: `First game ${formatGameDateDisplay(ordered[0].date)} · ${
-                  ordered.length
-                } game${ordered.length === 1 ? "" : "s"}`,
+                title: `${violations.length} rest conflict${
+                  violations.length === 1 ? "" : "s"
+                } in the ${t.name} pitch plan`,
+                sub: violations[0].message,
                 tag: "Tournament",
-                ctaLabel: "Plan",
+                ctaLabel: "Review",
                 onClick: () => setActiveTab("schedule"),
               });
-            } else if (hasPlan) {
-              const violations = assessTournamentPlan({
-                tournament: t,
-                games: games || [],
-                players: players || [],
-                teamAge: team.teamAge,
-                ruleSet: resolvePitchRuleSet(team),
-              }).flatMap((a) => a.violations);
-              if (violations.length > 0) {
-                out.push({
-                  id: "tournament-conflicts",
-                  priority: 78,
-                  accent: "danger",
-                  icon: Icons.Pitch,
-                  title: `${violations.length} rest conflict${
-                    violations.length === 1 ? "" : "s"
-                  } in the ${t.name} pitch plan`,
-                  sub: violations[0].message,
-                  tag: "Tournament",
-                  ctaLabel: "Review",
-                  onClick: () => setActiveTab("schedule"),
-                });
-              }
             }
           }
         }
+      }
 
-        // ----- Injured players (Development module) -----
-        // One row, however many are out: a lone kid links straight to their
-        // profile (clear the status / set a return date); several link to the
-        // roster's injured view.
-        if (featureEnabled(team, "development")) {
-          const outInjured = (players || []).filter(
-            (p: Player) => p.health?.status === "out" && isRosterPlayer(p),
-          );
-          if (outInjured.length === 1) {
-            const p = outInjured[0];
-            const back = p.health?.expectedReturn;
-            out.push({
-              id: "injured",
-              priority: 45,
-              accent: back ? "info" : "warn",
-              icon: Icons.Alert,
-              title: `${p.name} is out injured`,
-              sub: back
-                ? `Expected back ${formatGameDateDisplay(back)}`
-                : "No return date — clear the status when they're ready",
-              tag: "Health",
-              ctaLabel: "Open",
-              onClick: () => openPlayerProfile(p.id),
-            });
-          } else if (outInjured.length > 1) {
-            out.push({
-              id: "injured",
-              priority: 45,
-              accent: "warn",
-              icon: Icons.Alert,
-              title: `${outInjured.length} players are out injured`,
-              sub: outInjured
-                .map(
-                  (p: Player) =>
-                    `${p.name}${
-                      p.health?.expectedReturn
-                        ? ` (back ${formatGameDateDisplay(p.health.expectedReturn)})`
-                        : ""
-                    }`,
-                )
-                .join(" · "),
-              tag: "Health",
-              ctaLabel: "Roster",
-              onClick: () => setActiveTab("roster"),
-            });
-          }
-        }
-
-        // ----- Team Fees: deposit + full fee -----
-        // Suppressed when the Finances feature is switched off in Settings —
-        // the card's "Collect" CTA targets a tab that no longer exists, and a
-        // coach who turned money-tracking off doesn't want money nags.
-        const fees = featureEnabled(team, "finances")
-          ? teamFeesStatus(finances, players)
-          : teamFeesStatus(undefined, players);
-        if (
-          fees.depositAmount > 0 &&
-          fees.depositOwedCount > 0 &&
-          feeIsPressing(fees.depositDueDate)
-        ) {
-          const m = dueMeta(fees.depositDueDate);
+      // ----- Injured players (Development module) -----
+      // One row, however many are out: a lone kid links straight to their
+      // profile (clear the status / set a return date); several link to the
+      // roster's injured view.
+      if (featureEnabled(team, "development")) {
+        const outInjured = (players || []).filter(
+          (p: Player) => p.health?.status === "out" && isRosterPlayer(p),
+        );
+        if (outInjured.length === 1) {
+          const p = outInjured[0];
+          const back = p.health?.expectedReturn;
           out.push({
-            id: "fees-deposit",
-            priority: 50 + m.bump,
-            accent: m.accent,
-            icon: Icons.Wallet,
-            title: `${fees.depositOwedCount} famil${
-              fees.depositOwedCount === 1 ? "y" : "ies"
-            } owe the team-fee deposit`,
-            sub: `${formatCurrency(fees.depositOutstanding)} in deposits outstanding`,
-            tag: m.tag || "Deposit",
-            ctaLabel: "Collect",
-            onClick: () => setActiveTab("finances"),
+            id: "injured",
+            priority: 45,
+            accent: back ? "info" : "warn",
+            icon: Icons.Alert,
+            title: `${p.name} is out injured`,
+            sub: back
+              ? `Expected back ${formatGameDateDisplay(back)}`
+              : "No return date — clear the status when they're ready",
+            tag: "Health",
+            ctaLabel: "Open",
+            onClick: () => openPlayerProfile(p.id),
+          });
+        } else if (outInjured.length > 1) {
+          out.push({
+            id: "injured",
+            priority: 45,
+            accent: "warn",
+            icon: Icons.Alert,
+            title: `${outInjured.length} players are out injured`,
+            sub: outInjured
+              .map(
+                (p: Player) =>
+                  `${p.name}${
+                    p.health?.expectedReturn
+                      ? ` (back ${formatGameDateDisplay(p.health.expectedReturn)})`
+                      : ""
+                  }`,
+              )
+              .join(" · "),
+            tag: "Health",
+            ctaLabel: "Roster",
+            onClick: () => setActiveTab("roster"),
           });
         }
-        if (fees.stillOwed > 0 && feeIsPressing(fees.feeDueDate)) {
-          const m = dueMeta(fees.feeDueDate);
-          out.push({
-            id: "fees-full",
-            priority: 40 + m.bump,
-            accent: m.accent,
-            icon: Icons.Wallet,
-            title: `${formatCurrency(fees.stillOwed)} in team fees outstanding`,
-            sub: `${fees.fullOwedCount} famil${
-              fees.fullOwedCount === 1 ? "y" : "ies"
-            } still owe`,
-            tag: m.tag || "Team Fees",
-            ctaLabel: "Collect",
-            onClick: () => setActiveTab("finances"),
-          });
-        }
+      }
+
+      // ----- Team Fees: deposit + full fee -----
+      // Suppressed when the Finances feature is switched off in Settings —
+      // the card's "Collect" CTA targets a tab that no longer exists, and a
+      // coach who turned money-tracking off doesn't want money nags.
+      const fees = featureEnabled(team, "finances")
+        ? teamFeesStatus(finances, players)
+        : teamFeesStatus(undefined, players);
+      if (
+        fees.depositAmount > 0 &&
+        fees.depositOwedCount > 0 &&
+        feeIsPressing(fees.depositDueDate)
+      ) {
+        const m = dueMeta(fees.depositDueDate);
+        out.push({
+          id: "fees-deposit",
+          priority: 50 + m.bump,
+          accent: m.accent,
+          icon: Icons.Wallet,
+          title: `${fees.depositOwedCount} famil${
+            fees.depositOwedCount === 1 ? "y" : "ies"
+          } owe the team-fee deposit`,
+          sub: `${formatCurrency(fees.depositOutstanding)} in deposits outstanding`,
+          tag: m.tag || "Deposit",
+          ctaLabel: "Collect",
+          onClick: () => setActiveTab("finances"),
+        });
+      }
+      if (fees.stillOwed > 0 && feeIsPressing(fees.feeDueDate)) {
+        const m = dueMeta(fees.feeDueDate);
+        out.push({
+          id: "fees-full",
+          priority: 40 + m.bump,
+          accent: m.accent,
+          icon: Icons.Wallet,
+          title: `${formatCurrency(fees.stillOwed)} in team fees outstanding`,
+          sub: `${fees.fullOwedCount} famil${
+            fees.fullOwedCount === 1 ? "y" : "ies"
+          } still owe`,
+          tag: m.tag || "Team Fees",
+          ctaLabel: "Collect",
+          onClick: () => setActiveTab("finances"),
+        });
       }
 
       return out.sort((a, b) => b.priority - a.priority);
@@ -1831,7 +1798,6 @@ export const UpNextPanel = memo(
       games,
       players,
       finances,
-      isHead,
       promptStatus,
       todayStr,
       team,
@@ -1943,7 +1909,7 @@ export const UpNextPanel = memo(
 );
 
 export const HomeTab = memo(() => {
-  const { team, teams, activeTeamId, record, user, currentRole } = useTeam();
+  const { team, teams, activeTeamId, record, user } = useTeam();
   const {
     openPlayerProfile,
     setActiveTab,
@@ -1951,15 +1917,13 @@ export const HomeTab = memo(() => {
     setIsAddingGame,
     openAddPlayer,
   } = useUI();
-  const isHead = currentRole !== "assistant";
   const navigate = useNavigate();
   const promptStatus = useMemo(
-    () => evalPromptStatus(team, user?.uid, isHead ? "Head" : "Assistant"),
-    [team, user, isHead],
+    () => evalPromptStatus(team, user?.uid),
+    [team, user],
   );
   const {
     players,
-    coaches,
     games,
     practices,
     evaluationEvents,
@@ -1971,20 +1935,11 @@ export const HomeTab = memo(() => {
     tertiaryColor,
   } = team;
   const stripped = team.statDisplay === "stripped";
-  // teams/coaches come from TeamContextValue which carries [key:string]:any;
-  // cast to typed arrays so callbacks don't need per-element `: any`.
+  // teams comes from TeamContextValue which carries [key:string]:any; cast to
+  // a typed array so callbacks don't need per-element `: any`.
   const typedTeams = teams as Array<{ id: string; name?: string }>;
   const activeTeamName =
     typedTeams.find((t) => t.id === activeTeamId)?.name || "TEAM";
-  interface CoachEntry {
-    role?: string;
-    name?: string;
-  }
-  const typedCoaches = coaches as CoachEntry[];
-  const headCoaches = typedCoaches.filter((c) => c.role === "Head Coach");
-  const assistantCoaches = typedCoaches.filter(
-    (c) => c.role === "Assistant Coach",
-  );
 
   const todayStr = useToday();
 
@@ -2040,23 +1995,17 @@ export const HomeTab = memo(() => {
         key={activeTeamId || "no-team"}
         team={team}
         teamId={activeTeamId}
-        isHead={isHead}
         onAddPlayers={() => openAddPlayer()}
         onAddGame={() => {
           setActiveTab("schedule");
           setIsAddingGame(true);
         }}
         onOpenSchedule={() => setActiveTab("schedule")}
-        onInviteCoaches={() => navigate("/settings/staff")}
       />
-      <UpNextPanel
-        isHead={isHead}
-        promptStatus={promptStatus}
-        todayStr={todayStr}
-      />
+      <UpNextPanel promptStatus={promptStatus} todayStr={todayStr} />
 
       {/* Desktop control-panel region: the next-game hero (main column) sits
-          beside a status rail (season record + coaches). Below lg it collapses
+          beside a status rail (season record). Below lg it collapses
           back to the normal vertical stack, preserving the mobile experience. */}
       <div className="space-y-8 lg:space-y-0 lg:flex lg:items-start lg:gap-6">
         <div className="lg:flex-1 lg:min-w-0">
@@ -2247,32 +2196,6 @@ export const HomeTab = memo(() => {
               </div>
             )}
           </div>
-
-          {/* Coaches */}
-          {(headCoaches.length > 0 || assistantCoaches.length > 0) && (
-            <div className="space-y-3 pb-7 border-b border-line lg:pb-5 lg:border lg:border-line lg:rounded-2xl lg:bg-surface lg:p-5">
-              {headCoaches.length > 0 && (
-                <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-ink-3 sm:w-32 shrink-0 sm:pt-0.5">
-                    Head Coach
-                  </span>
-                  <span className="text-sm font-bold text-ink">
-                    {headCoaches.map((c) => c.name).join(", ")}
-                  </span>
-                </div>
-              )}
-              {assistantCoaches.length > 0 && (
-                <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-ink-3 sm:w-32 shrink-0 sm:pt-0.5">
-                    Assistant Coaches
-                  </span>
-                  <span className="text-sm font-bold text-ink">
-                    {assistantCoaches.map((c) => c.name).join(", ")}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
         </aside>
       </div>
 

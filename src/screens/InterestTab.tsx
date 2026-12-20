@@ -13,10 +13,8 @@ import { PortalShareCard } from "../components/PortalShareCard";
 // active tryout cycle. Schema: see InterestSignup in types.ts.
 export const InterestTab = memo(() => {
   const navigate = useNavigate();
-  const { team, currentRole, deleteInterestSignup, convertInterestToTryout } =
-    useTeam();
+  const { team, deleteInterestSignup, convertInterestToTryout } = useTeam();
   const toast = useToast();
-  const isHead = currentRole !== "assistant";
   // Copyable "interest / tryout invite" draft for a selected lead.
   // Invite drafts live at /interest/letter/:leadId (routed page).
   const leads = useMemo(() => {
@@ -39,16 +37,6 @@ export const InterestTab = memo(() => {
       return blob.includes(q);
     });
   }, [leads, search]);
-
-  if (!isHead) {
-    // Assistants don't need the standing interest list; the head-coach
-    // owns outreach to interested players.
-    return (
-      <div className="max-w-3xl mx-auto py-12 text-center text-ink-3 italic">
-        Interest survey leads are only visible to the head coach.
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">

@@ -11,9 +11,9 @@ import { effectivePlayingTimeMode, leagueRuleSetLabel } from "../constants/ui";
 // the players currently marked PRESENT on the roster. It runs the same engine
 // the Schedule screen uses (competitive for Tournament games, fairness for Rec),
 // for the next game's DATE — so the starting pitcher it picks is one who's
-// rested under the age rules (last-thrown date + pitches thrown). Head-coach only.
+// rested under the age rules (last-thrown date + pitches thrown).
 export const OptimalLineupPanel = memo(() => {
-  const { team, currentRole } = useTeam();
+  const { team } = useTeam();
   const {
     players,
     games,
@@ -96,7 +96,7 @@ export const OptimalLineupPanel = memo(() => {
     tournamentPlayingTime,
   ]);
 
-  if (currentRole !== "head" || !nextGame) return null;
+  if (!nextGame) return null;
 
   // Map each player to their first-inning defensive position.
   const inn0 = (result?.lineup && result.lineup[0]) || {};

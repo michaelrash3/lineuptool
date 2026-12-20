@@ -40,10 +40,7 @@ const baseTeam = {
   currentSeason: "Spring 2099",
 };
 
-const render = (
-  over: Record<string, unknown> = {},
-  role: "head" | "assistant" = "head",
-) =>
+const render = (over: Record<string, unknown> = {}) =>
   renderWithProviders(
     <MemoryRouter>
       <WhatIfLineupPage />
@@ -51,8 +48,6 @@ const render = (
     {
       team: {
         team: { ...baseTeam, ...over },
-        currentRole: role,
-        realRole: role,
       },
     },
   );
@@ -63,11 +58,6 @@ describe("WhatIfLineupPage", () => {
     expect(
       screen.getByText(/Add an upcoming game on the Schedule/),
     ).toBeInTheDocument();
-  });
-
-  it("redirects an assistant away from the sandbox", () => {
-    render({}, "assistant");
-    expect(screen.queryByText("What-If Sandbox")).not.toBeInTheDocument();
   });
 
   it("renders the game picker and toggles availability", async () => {
@@ -97,8 +87,6 @@ describe("WhatIfLineupPage", () => {
       {
         team: {
           team: baseTeam,
-          currentRole: "head",
-          realRole: "head",
           updateGame,
         } as any,
       },

@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Icons } from "../../icons";
 import { useTeam } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
@@ -13,9 +13,8 @@ import { isReturning } from "../../utils/season";
 import { rosterOnly } from "../../utils/subPlayers";
 
 // /settings/advance-season — the two-step "Advance to next season" wizard as
-// a routed page per the app-wide modals→pages rule. The head marks every
-// player Returning / Released in one
-// pass (with bulk affordances), checks which tryout signups ride onto the new
+// a routed page per the app-wide modals→pages rule. The coach marks every
+// player Returning / Released in one pass (with bulk affordances), checks which tryout signups ride onto the new
 // roster, and confirms to kick off the actual advanceSeason() write.
 //
 // The Returning Y/N answers persist to the team doc as they're toggled, but
@@ -43,14 +42,8 @@ const effectiveStatus = (p: any) => {
 };
 
 export const AdvanceSeasonPage = memo(() => {
-  const {
-    team,
-    user,
-    currentRole,
-    advanceSeason,
-    updateFinances,
-    setPlayerReturning,
-  } = useTeam();
+  const { team, user, advanceSeason, updateFinances, setPlayerReturning } =
+    useTeam();
   const navigate = useNavigate();
   const back = useBackOrFallback("/settings");
 
@@ -174,10 +167,6 @@ export const AdvanceSeasonPage = memo(() => {
       );
     });
   }, [tryoutSignups]);
-
-  if (currentRole === "assistant") {
-    return <Navigate to="/" replace />;
-  }
 
   // Bulk-set the Returning Y/N answer via the explicit boolean writer;
   // isReturning() handles legacy playerStatus reads at read-time.

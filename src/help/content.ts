@@ -1,9 +1,8 @@
 // Single source of truth for the in-app Help Center: category taxonomy,
-// topic articles, search ranking, and role/feature visibility. Pure data +
-// pure functions — no React. The HelpCenter overlay renders from this, and
-// content.test.ts enforces the
-// referential integrity rules (related ids resolve, CTA tabs are real,
-// head-only/feature gates match their CTA targets).
+// topic articles, search ranking, and feature visibility. Pure data + pure
+// functions — no React. The HelpCenter overlay renders from this, and
+// content.test.ts enforces the referential integrity rules (related ids
+// resolve, CTA tabs are real, feature gates match their CTA targets).
 
 import { fuzzyScore } from "../utils/fuzzy";
 import { featureEnabled, TeamFeatureId } from "../constants/features";
@@ -56,8 +55,6 @@ export interface HelpTopic {
   sections: HelpSection[];
   related?: string[];
   cta?: HelpCta;
-  // Hidden from assistant coaches (required when cta targets a head-only tab).
-  headOnly?: boolean;
   // Hidden when the team has this feature toggled off in Settings.
   featureId?: TeamFeatureId;
 }
@@ -133,7 +130,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
   {
     id: "settings-team",
     label: "Settings & Team",
-    blurb: "Identity, rules, coaches, feature toggles, and rollover.",
+    blurb: "Identity, rules, feature toggles, and rollover.",
     icon: "Settings",
   },
   {
@@ -164,37 +161,31 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "The Bench Coach builds inning-by-inning lineups with season-long fairness, runs game day with tap-to-swap and injury handling, and keeps evaluations, tryouts, practices, stats, and team finances in one team workspace.",
       },
       {
-        heading: "Built for the whole staff",
-        body: "Every coach on the team sees the same live data — changes sync in real time. Head coaches control settings, finances, and parent portals; assistant coaches get the roster, schedule, lineups, and their own evaluation submissions.",
+        heading: "Your team, on every device",
+        body: "Sign in on your phone, tablet, or laptop and you see the same live data — changes sync in real time.",
       },
       {
         heading: "Works at the field",
         body: "It's a PWA: install it to your phone's home screen and it behaves like a native app. Everything you need on game day works from your pocket.",
       },
     ],
-    related: ["first-season-checklist", "create-or-join-team"],
+    related: ["first-season-checklist", "create-team"],
   },
   {
-    id: "create-or-join-team",
+    id: "create-team",
     category: "getting-started",
-    title: "Create a team vs. join one",
-    summary:
-      "Start a new team, or join an existing one with the 6-character code from your head coach.",
-    keywords: "new team join code invite signup rec tournament nkb usssa",
+    title: "Creating a team",
+    summary: "Name your team and pick its type, age group, and who pitches.",
+    keywords: "new team create signup rec tournament nkb usssa",
     sections: [
       {
-        heading: "Joining",
-        body: "If your head coach already set the team up, ask for the 6-character join code and enter it on the welcome screen (or pick “Join a team with a code” from the team menu at the top). You'll come in as an assistant coach.",
+        body: "Name your team and pick a type. Rec: everybody plays — fairness across the season. Tournament: competitive — best lineup, with a minimum-play floor. Both the name and the type can be changed later in Settings.",
       },
       {
-        heading: "Creating",
-        body: "Starting fresh? Name your team and pick a type. Rec: everybody plays — fairness across the season. Tournament: competitive — best lineup, with a minimum-play floor. Both the name and the type can be changed later in Settings.",
-      },
-      {
-        body: "One coach can belong to several teams; switch between them from the team dropdown in the header.",
+        body: "You can run several teams; add one with “New team” in the team dropdown in the header, and switch between them there.",
       },
     ],
-    related: ["invite-coaches", "first-season-checklist"],
+    related: ["first-season-checklist"],
   },
   {
     id: "first-season-checklist",
@@ -227,7 +218,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     sections: [
       {
         heading: "Help Center",
-        body: "Press ? (Shift+/) to open this Help Center. Browse by category or search; matching your exact words in a title ranks highest. Topics are filtered to what you can actually see — assistant coaches and teams with features switched off won't find articles about tabs they don't have.",
+        body: "Press ? (Shift+/) to open this Help Center. Browse by category or search; matching your exact words in a title ranks highest. Topics are filtered to what you can actually see — a team with features switched off won't find articles about tabs it doesn't have.",
       },
     ],
     related: ["keyboard-shortcuts"],
@@ -267,7 +258,6 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
     ],
     related: ["add-players", "gamechanger-import"],
-    headOnly: true,
     cta: { label: "Open Settings", tab: "settings" },
   },
   {
@@ -404,11 +394,11 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "A link that stays current",
-        body: "The head coach can create a calendar link. A calendar that subscribes to it follows the schedule on its own: move or add a game and it shows up there, usually within a few hours (each calendar app decides how often it checks). Any coach can copy the link to send to families. A game you postpone or cancel stays on subscribed calendars marked as cancelled, so families see it was called off instead of it silently vanishing.",
+        body: "You can create a calendar link. A calendar that subscribes to it follows the schedule on its own: move or add a game and it shows up there, usually within a few hours (each calendar app decides how often it checks). Copy the link to send to families. A game you postpone or cancel stays on subscribed calendars marked as cancelled, so families see it was called off instead of it silently vanishing.",
       },
       {
         heading: "Who can see it",
-        body: "Anyone who has the link can see opponents, dates, times and fields — nothing about players. The head coach can turn the link off at any time; it stops working for everyone within a few minutes, and a link created later is a different one.",
+        body: "Anyone who has the link can see opponents, dates, times and fields — nothing about players. You can turn the link off at any time; it stops working for everyone within a few minutes, and a link created later is a different one.",
       },
     ],
     related: ["add-games"],
@@ -518,7 +508,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "It saves itself",
-        body: "Every build, re-roll, swap, batting-order move and attendance tap saves on its own a moment later — switching games or closing the app won't lose it. If another coach changes the same game while you're editing, autosave pauses and you choose: Save Game Data keeps yours, reopening the game loads theirs.",
+        body: "Every build, re-roll, swap, batting-order move and attendance tap saves on its own a moment later — switching games or closing the app won't lose it. If the same game is changed on another device while you're editing, autosave pauses and you choose: Save Game Data keeps this device's version, reopening the game loads the other one.",
       },
     ],
     related: [
@@ -610,7 +600,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: "print pdf export lineup card dugout share paper",
     sections: [
       {
-        body: "From a game's lineup view, export the lineup card as a PDF — batting order plus the inning-by-inning defensive grid, ready to print or text to your assistants for the dugout fence.",
+        body: "From a game's lineup view, export the lineup card as a PDF — batting order plus the inning-by-inning defensive grid, ready to print for the dugout fence.",
       },
     ],
     related: ["batting-order", "in-game-mode"],
@@ -656,7 +646,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "Tap to swap",
-        body: "Tap any defensive cell, then tap the player to swap in — a highlight ring marks the pending swap until you confirm. Changes sync instantly to every coach's device.",
+        body: "Tap any defensive cell, then tap the player to swap in — a highlight ring marks the pending swap until you confirm. Changes sync instantly to your other devices.",
       },
       {
         heading: "Your change is what happened",
@@ -668,7 +658,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "Closing and resuming",
-        body: "Close whenever you need the rest of the app — the lineup is saved and the inning is remembered. Home then shows Resume · Inning N, and Undo still works when you come back. An assistant watching the game follows your inning.",
+        body: "Close whenever you need the rest of the app — the lineup is saved and the inning is remembered. Home then shows Resume · Inning N, and Undo still works when you come back.",
       },
       {
         heading: "Finishing up",
@@ -729,25 +719,7 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "Rounds are due on a calendar cadence so grading stays a habit, not a year-end scramble. Home nudges you when a round is due, and consistent rounds are what make the trend lines meaningful.",
       },
     ],
-    related: ["assistant-evals", "eval-trends"],
-    cta: { label: "Open Evaluation", tab: "evaluation" },
-  },
-  {
-    id: "assistant-evals",
-    category: "evaluations",
-    title: "Assistant coach evaluations",
-    summary:
-      "Assistants submit their own rounds; the head coach reviews and finalizes.",
-    keywords: "assistant submit review finalize second opinion grading staff",
-    sections: [
-      {
-        body: "Assistant coaches grade with the same 1–5 rounds from their own Evaluation view. Their submissions queue for the head coach, who reviews and finalizes before anything lands in the team's canonical evaluation history.",
-      },
-      {
-        body: "More graders means less bias — an average across the staff is a fairer read on a kid than one coach's game-day mood.",
-      },
-    ],
-    related: ["eval-rounds", "invite-coaches"],
+    related: ["eval-trends"],
     cta: { label: "Open Evaluation", tab: "evaluation" },
   },
   {
@@ -800,7 +772,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       "showcase station grade rank board projection offer accept number",
     sections: [
       {
-        body: "On tryout day, take attendance and grade kids station by station — each signup gets a tryout number so graders don't need names. Scores roll up into the ranking board.",
+        body: "On tryout day, take attendance and grade kids station by station — each signup gets a tryout number so you don't need names. Scores roll up into the ranking board.",
       },
       {
         heading: "Roster projection",
@@ -825,7 +797,6 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     related: ["tryout-setup", "share-links-qr"],
     featureId: "interest",
-    headOnly: true,
     cta: { label: "Open Interest", tab: "interest" },
   },
 
@@ -983,7 +954,6 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     related: ["ledger-treasurer", "season-rollover"],
     featureId: "finances",
-    headOnly: true,
     cta: { label: "Open Finances", tab: "finances" },
   },
   {
@@ -1004,7 +974,6 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     related: ["budget-fees"],
     featureId: "finances",
-    headOnly: true,
     cta: { label: "Open Finances", tab: "finances" },
   },
 
@@ -1030,7 +999,6 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     related: ["absences-departed", "share-links-qr"],
     featureId: "availability",
-    headOnly: true,
     cta: { label: "Open Availability", tab: "availability" },
   },
   {
@@ -1047,7 +1015,6 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     related: ["share-links-qr"],
     featureId: "playerInfo",
-    headOnly: true,
     cta: { label: "Open Player Info", tab: "playerInfo" },
   },
   {
@@ -1092,7 +1059,6 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
     ],
     related: ["lineup-generator", "tournament-playing-time", "feature-toggles"],
-    headOnly: true,
     cta: { label: "Open Settings", tab: "settings" },
   },
   {
@@ -1115,7 +1081,6 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
     ],
     related: ["share-links-qr", "team-identity-rules"],
-    headOnly: true,
     cta: { label: "Open Settings", tab: "settings" },
   },
   {
@@ -1134,32 +1099,10 @@ export const HELP_TOPICS: HelpTopic[] = [
         body: "Words in [brackets] fill in for each family: [Player Name], [Team Fees], [Deposit Amount], [Deposit Due Date], [Venmo Link] and more. Tap a field to add it where your cursor is, and use Preview to see the letter as a family will.",
       },
       {
-        body: "Your wording is used for every letter you draft from then on. When you open one family's letter you can still change it just for them before you copy or email it. 'Use the standard letter instead' brings back the built-in wording. Only head coaches can change the wording, because these letters tell families where to pay.",
+        body: "Your wording is used for every letter you draft from then on. When you open one family's letter you can still change it just for them before you copy or email it. 'Use the standard letter instead' brings back the built-in wording.",
       },
     ],
     related: ["feature-toggles"],
-    headOnly: true,
-    cta: { label: "Open Settings", tab: "settings" },
-  },
-  {
-    id: "invite-coaches",
-    category: "settings-team",
-    title: "Inviting coaches",
-    summary:
-      "Share the 6-character join code; assistants get everything except money, portals, and settings.",
-    keywords:
-      "invite assistant coach join code staff add coach roles permission",
-    sections: [
-      {
-        body: "Share your team's 6-character join code and any coach who enters it joins as an assistant. The code is durable — one code works for your whole staff.",
-      },
-      {
-        heading: "What assistants can do",
-        body: "Assistants see the roster, schedule, lineups, stats, and tryouts, and submit their own evaluation rounds. Settings, Finances, and the parent-portal inboxes stay head-coach-only.",
-      },
-    ],
-    related: ["assistant-evals", "create-or-join-team"],
-    headOnly: true,
     cta: { label: "Open Settings", tab: "settings" },
   },
   {
@@ -1184,7 +1127,6 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
     ],
     related: ["tryout-grading", "development-view"],
-    headOnly: true,
     cta: { label: "Open Settings", tab: "settings" },
   },
 
@@ -1260,17 +1202,12 @@ const TOPICS_BY_ID = new Map(HELP_TOPICS.map((t) => [t.id, t]));
 export const getHelpTopic = (id: string): HelpTopic | undefined =>
   TOPICS_BY_ID.get(id);
 
-// The topics a given viewer should see: assistants lose headOnly topics,
-// and a feature toggled off in Settings takes its articles with it.
+// The topics the coach should see: a feature toggled off in Settings takes
+// its articles with it.
 export const visibleHelpTopics = (
   team: { disabledFeatures?: string[] } | null | undefined,
-  role: string | null | undefined,
 ): HelpTopic[] =>
-  HELP_TOPICS.filter(
-    (t) =>
-      !(t.headOnly && role === "assistant") &&
-      (!t.featureId || featureEnabled(team, t.featureId)),
-  );
+  HELP_TOPICS.filter((t) => !t.featureId || featureEnabled(team, t.featureId));
 
 // Contextual help: which category the Help Center opens to for each tab.
 export const TAB_TO_HELP_CATEGORY: Record<string, HelpCategoryId> = {

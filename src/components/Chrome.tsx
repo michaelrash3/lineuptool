@@ -207,10 +207,9 @@ export const OfflineBanner = memo(() => {
   );
 });
 
-// Sentinel values for the team picker's action entries. Team ids are
-// Firestore auto-ids, so these can never collide with a real team.
+// Sentinel value for the team picker's action entry. Team ids are Firestore
+// auto-ids, so this can never collide with a real team.
 const NEW_TEAM_OPTION = "__bench_new_team__";
-const JOIN_TEAM_OPTION = "__bench_join_team__";
 
 export const AppHeader = memo(({ navButtons = [] }: any) => {
   const {
@@ -221,11 +220,6 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
     switchTeam,
     createTeam,
     record,
-    currentRole,
-    realRole,
-    viewAsRole,
-    setViewAsRole,
-    joinTeamByCode,
   } = useTeam();
   const {
     isAddingTeam,
@@ -234,8 +228,6 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
     setNewTeamName,
     activeTab,
   } = useUI();
-  const [isJoiningTeam, setIsJoiningTeam] = React.useState(false);
-  const [joinCodeInput, setJoinCodeInput] = React.useState("");
   // New teams must explicitly pick a type (Rec vs Tournament) — no default.
   const [newTeamType, setNewTeamType] = React.useState<"" | "NKB" | "USSSA">(
     "",
@@ -285,13 +277,7 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
   };
   const activeTeamName =
     teams.find((t: any) => t.id === activeTeamId)?.name || "TEAM";
-  const subtitle =
-    currentRole === "assistant"
-      ? "Assistant Coach View"
-      : "Head Coach Dashboard";
-  // Persistent chip when the head coach is previewing the assistant view.
-  // Only the real head sees this — assistants can never toggle it on.
-  const showViewAsChip = realRole === "head" && viewAsRole === "assistant";
+  const subtitle = "Coach Dashboard";
 
   return (
     <header className="print:hidden w-full relative z-20 glass border-b border-line shadow-lg">
@@ -303,10 +289,9 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
         }}
       />
       {/* One compact row. On a phone the old header (80px logo, stacked
-          team picker, then a second bar of New/Join buttons) ate a fifth of
-          the screen before any lineup showed; New Team and Join Team now live
-          in the team picker itself, and their form bar only appears while
-          one of them is open. */}
+          team picker, then a second bar for adding a team) ate a fifth of
+          the screen before any lineup showed; New Team now lives in the team
+          picker itself, and its form bar only appears while it is open. */}
       <div className="w-full px-3 sm:px-6 lg:px-8 py-2 md:py-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div className="flex items-center gap-2 sm:gap-3 md:gap-4 min-w-0">
           <NavDrawer
@@ -314,7 +299,6 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
             activeTab={activeTab}
             teamName={activeTeamName}
             subtitle={subtitle}
-            showSettings={currentRole !== "assistant"}
             themeToggle={<ThemeToggle />}
             onSignOut={doSignOut}
           />
@@ -350,33 +334,15 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
           </div>
         </div>
         <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto">
-          {showViewAsChip && (
-            <div className="flex items-center gap-2 bg-warn-bg border border-line rounded-xl px-3 py-2 shadow-sm">
-              <span className="text-[10px] font-black uppercase tracking-widest text-warnfg whitespace-nowrap">
-                Viewing as Assistant
-              </span>
-              <button
-                type="button"
-                onClick={() => setViewAsRole?.(null)}
-                className="text-[10px] font-black uppercase tracking-widest text-warnfg underline hover:no-underline"
-              >
-                Revert
-              </button>
-            </div>
-          )}
           <select
             aria-label="Switch team"
             value={activeTeamId}
             onChange={(e) => {
               const v = e.target.value;
-              // The two action entries open their form; the picker itself
-              // stays on the current team (it's controlled by activeTeamId).
+              // The action entry opens its form; the picker itself stays on
+              // the current team (it's controlled by activeTeamId).
               if (v === NEW_TEAM_OPTION) {
-                setIsJoiningTeam(false);
                 setIsAddingTeam(true);
-              } else if (v === JOIN_TEAM_OPTION) {
-                setIsAddingTeam(false);
-                setIsJoiningTeam(true);
               } else {
                 switchTeam(v);
               }
@@ -390,142 +356,87 @@ export const AppHeader = memo(({ navButtons = [] }: any) => {
             ))}
             <option disabled>──────────</option>
             <option value={NEW_TEAM_OPTION}>＋ New team…</option>
-            <option value={JOIN_TEAM_OPTION}>Join a team with a code…</option>
           </select>
           <SyncStatusPill syncStatus={syncStatus} className="shrink-0" />
           {/* Theme, Settings and Sign Out live in the hamburger nav drawer
               (top-left), pinned at its foot alongside the navigation. Sign Out
-              stays reachable for everyone — including a head who got demoted
-              by the ownership-race bug — because the drawer trigger is always
-              present in the header. */}
+              stays reachable because the drawer trigger is always present in
+              the header. */}
         </div>
       </div>
 
-      {(isJoiningTeam || isAddingTeam) && (
+      {isAddingTeam && (
         <div className="bg-surface-2 text-ink print:hidden relative z-10 border-t border-line shadow-inner">
           <div className="w-full px-3 sm:px-6 lg:px-8 py-2 flex items-center gap-2 sm:max-w-xl">
-            {isJoiningTeam ? (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  // joinTeamByCode returns { ok, retryable } — the previous
-                  // check was on the object itself (always truthy) so the
-                  // form closed and cleared on failure too, hiding the
-                  // "Couldn't join" toast behind the join button reappearing
-                  // as if nothing happened. Now we only close on success.
-                  const result = await joinTeamByCode?.(joinCodeInput);
-                  if (result?.ok) {
-                    setJoinCodeInput("");
-                    setIsJoiningTeam(false);
-                  }
-                }}
-                className="flex items-center gap-2 w-full"
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newTeamType || !newTeamAge) return;
+                createTeam(newTeamName, newTeamType, {
+                  teamAge: newTeamAge,
+                  pitchingFormat: allowedPitchingFormats(
+                    newTeamType,
+                    newTeamAge,
+                  )[0],
+                });
+              }}
+              className="flex flex-wrap items-center gap-2 w-full"
+            >
+              <input
+                autoFocus
+                type="text"
+                value={newTeamName}
+                onChange={(e) => setNewTeamName(e.target.value)}
+                aria-label="New team name"
+                placeholder="NEW TEAM NAME"
+                className="p-2 text-xs outline-none focus:ring-2 focus:ring-[var(--team-primary)] flex-1 min-w-[9rem] uppercase bg-surface border border-line text-ink rounded-lg shadow-inner"
+              />
+              <select
+                value={newTeamType}
+                onChange={(e) =>
+                  setNewTeamType(e.target.value as "" | "NKB" | "USSSA")
+                }
+                title="Team type"
+                aria-label="Team type"
+                className="p-2 text-xs bg-surface border border-line text-ink rounded-lg shadow-inner outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
               >
-                <input
-                  autoFocus
-                  type="text"
-                  value={joinCodeInput}
-                  onChange={(e) =>
-                    setJoinCodeInput(e.target.value.toUpperCase())
-                  }
-                  aria-label="Team code"
-                  placeholder="TEAM CODE"
-                  maxLength={8}
-                  className="p-2 text-xs outline-none focus:ring-2 focus:ring-[var(--team-primary)] flex-1 uppercase tracking-widest font-mono bg-surface border border-line text-ink rounded-lg shadow-inner"
-                />
-                <button
-                  type="submit"
-                  className="tap inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-white rounded-lg shadow-sm hover:opacity-90 transition-opacity"
-                  style={{
-                    backgroundColor: "var(--team-primary)",
-                    color: "var(--team-on-primary)",
-                  }}
-                  title="Join team"
-                >
-                  <Icons.Check className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsJoiningTeam(false);
-                    setJoinCodeInput("");
-                  }}
-                  className="tap inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface border border-line text-ink-2 hover:text-ink rounded-lg"
-                >
-                  <Icons.X className="w-4 h-4" />
-                </button>
-              </form>
-            ) : isAddingTeam ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!newTeamType || !newTeamAge) return;
-                  createTeam(newTeamName, newTeamType, {
-                    teamAge: newTeamAge,
-                    pitchingFormat: allowedPitchingFormats(
-                      newTeamType,
-                      newTeamAge,
-                    )[0],
-                  });
-                }}
-                className="flex flex-wrap items-center gap-2 w-full"
+                <option value="">Type…</option>
+                <option value="NKB">Rec</option>
+                <option value="USSSA">Tournament</option>
+              </select>
+              <select
+                value={newTeamAge}
+                onChange={(e) => setNewTeamAge(e.target.value)}
+                title="Age group"
+                aria-label="Age group"
+                className="p-2 text-xs bg-surface border border-line text-ink rounded-lg shadow-inner outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
               >
-                <input
-                  autoFocus
-                  type="text"
-                  value={newTeamName}
-                  onChange={(e) => setNewTeamName(e.target.value)}
-                  aria-label="New team name"
-                  placeholder="NEW TEAM NAME"
-                  className="p-2 text-xs outline-none focus:ring-2 focus:ring-[var(--team-primary)] flex-1 min-w-[9rem] uppercase bg-surface border border-line text-ink rounded-lg shadow-inner"
-                />
-                <select
-                  value={newTeamType}
-                  onChange={(e) =>
-                    setNewTeamType(e.target.value as "" | "NKB" | "USSSA")
-                  }
-                  title="Team type"
-                  aria-label="Team type"
-                  className="p-2 text-xs bg-surface border border-line text-ink rounded-lg shadow-inner outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
-                >
-                  <option value="">Type…</option>
-                  <option value="NKB">Rec</option>
-                  <option value="USSSA">Tournament</option>
-                </select>
-                <select
-                  value={newTeamAge}
-                  onChange={(e) => setNewTeamAge(e.target.value)}
-                  title="Age group"
-                  aria-label="Age group"
-                  className="p-2 text-xs bg-surface border border-line text-ink rounded-lg shadow-inner outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
-                >
-                  <option value="">Age…</option>
-                  {TEAM_AGE_OPTIONS.map((age) => (
-                    <option key={age} value={age}>
-                      {age}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="submit"
-                  disabled={!newTeamType || !newTeamAge}
-                  className="tap inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-white rounded-lg shadow-sm hover:opacity-90 transition-opacity disabled:opacity-40"
-                  style={{
-                    backgroundColor: "var(--team-primary)",
-                    color: "var(--team-on-primary)",
-                  }}
-                >
-                  <Icons.Check className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsAddingTeam(false)}
-                  className="tap inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface border border-line text-ink-2 hover:text-ink rounded-lg"
-                >
-                  <Icons.X className="w-4 h-4" />
-                </button>
-              </form>
-            ) : null}
+                <option value="">Age…</option>
+                {TEAM_AGE_OPTIONS.map((age) => (
+                  <option key={age} value={age}>
+                    {age}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={!newTeamType || !newTeamAge}
+                className="tap inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-white rounded-lg shadow-sm hover:opacity-90 transition-opacity disabled:opacity-40"
+                style={{
+                  backgroundColor: "var(--team-primary)",
+                  color: "var(--team-on-primary)",
+                }}
+              >
+                <Icons.Check className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAddingTeam(false)}
+                className="tap inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface border border-line text-ink-2 hover:text-ink rounded-lg"
+              >
+                <Icons.X className="w-4 h-4" />
+              </button>
+            </form>
           </div>
         </div>
       )}
@@ -545,8 +456,8 @@ const activeTabStyle = {
 // The hamburger drawer is the app's sole navigation surface — it replaced the
 // old horizontal tab bar on every screen size. The trigger lives top-left in
 // the header; tapping it slides a panel in from the left over a dimmed,
-// tap-away scrim. Every destination the current role can reach is listed, and
-// the drawer auto-closes the instant one is picked. Account-level actions
+// tap-away scrim. Every destination is listed, and the drawer auto-closes the
+// instant one is picked. Account-level actions
 // (Settings, theme, Sign Out) sit pinned at the bottom, where they used to
 // live in the header's right rail.
 const navRowClass = (isActive: boolean) =>
@@ -610,7 +521,6 @@ export const NavDrawer = memo(
     activeTab,
     teamName,
     subtitle,
-    showSettings,
     themeToggle,
     onSignOut,
   }: any) => {
@@ -724,15 +634,13 @@ export const NavDrawer = memo(
                     state={{ from: activeTab }}
                     onClick={close}
                   />
-                  {showSettings && (
-                    <NavRow
-                      icon={Icons.Settings}
-                      label="Settings"
-                      to="/settings"
-                      isActive={activeTab === "settings"}
-                      onClick={close}
-                    />
-                  )}
+                  <NavRow
+                    icon={Icons.Settings}
+                    label="Settings"
+                    to="/settings"
+                    isActive={activeTab === "settings"}
+                    onClick={close}
+                  />
                   <div className="flex items-center gap-2">
                     {themeToggle}
                     <button

@@ -24,7 +24,7 @@ export interface OfferLetterViewProps {
     nextDepositAmount?: number;
     nextDepositDueDate?: string;
   }) => void;
-  // The head coach's saved wording for this letter (team.letterTemplates),
+  // The coach's saved wording for this letter (team.letterTemplates),
   // when they've reworded it in Settings › Letters.
   template?: LetterTemplate | null;
   // Opens Settings › Letters. Left out where leaving would lose work (the

@@ -6,12 +6,11 @@ import { InGameView } from "./InGameView";
 import { renderWithProviders } from "../test-utils";
 import { DEFAULT_TEAM_DATA } from "../constants/ui";
 import { generateLineup, generateTournamentLineup } from "../lineupEngine";
-import type { CoachRole } from "../types";
 
 // The in-game swap *engine* (applySwap, fillVacatedSpot, …) is covered by
 // src/lineup/inGameSwap.test.ts. These tests cover the component wiring that
-// sits on top of it: what renders for each role, how a tap maps to a selection,
-// that a committed swap persists, and the score / inning / close controls.
+// sits on top of it: what renders, how a tap maps to a selection, that a
+// committed swap persists, and the score / inning / close controls.
 
 const slim = (id: string, name: string, number: string) => ({
   id,
@@ -50,12 +49,10 @@ const makeGame = (over: Record<string, unknown> = {}) => ({
 });
 
 const renderInGame = ({
-  role = "head",
   game = makeGame(),
   ui = {},
   team: teamOver = {},
 }: {
-  role?: CoachRole;
   game?: ReturnType<typeof makeGame>;
   ui?: Record<string, unknown>;
   team?: Record<string, unknown>;
@@ -72,8 +69,6 @@ const renderInGame = ({
     {
       team: {
         team: { ...DEFAULT_TEAM_DATA, players, games: [game], ...teamOver },
-        currentRole: role,
-        realRole: role,
         updateGame,
         updatePlayer,
         finalizeGame,
@@ -116,16 +111,14 @@ describe("InGameView", () => {
     expect(uiValue.setInGameId).toHaveBeenCalledWith(null);
   });
 
-  it("renders the live lineup and the head-coach controls", () => {
+  it("renders the live lineup and the game controls", () => {
     renderInGame();
-    // Players can appear in more than one panel (the field cell plus the head
-    // coach's Pitchers list), so match all occurrences rather than exactly one.
+    // Players can appear in more than one panel (the field cell plus the
+    // Pitchers list), so match all occurrences rather than exactly one.
     expect(screen.getAllByText("Alice").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Bob").length).toBeGreaterThan(0);
-    // Head coaches get the destructive / scoring controls.
     expect(screen.getByText(/End Game/i)).toBeInTheDocument();
     expect(screen.getByLabelText("Edit live score")).toBeInTheDocument();
-    expect(screen.queryByText(/View only/i)).not.toBeInTheDocument();
   });
 
   it("closes in-game mode from the header", () => {
@@ -180,18 +173,6 @@ describe("InGameView", () => {
     }
   });
 
-  it("lets an assistant view the game read-only", () => {
-    const { uiValue } = renderInGame({ role: "assistant" });
-    expect(screen.getByText("Alice")).toBeInTheDocument();
-    expect(screen.getByText(/View only/i)).toBeInTheDocument();
-    // Head-only controls are gone.
-    expect(screen.queryByText(/End Game/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Edit live score")).not.toBeInTheDocument();
-    // Taps do nothing for an assistant.
-    fireEvent.click(screen.getByRole("button", { name: /1B/ }));
-    expect(uiValue.setInGameSelection).not.toHaveBeenCalled();
-  });
-
   it("steps to the next inning", () => {
     const twoInnings = makeGame({ lineup: [oneInning(), oneInning()] });
     const { uiValue } = renderInGame({ game: twoInnings });
@@ -199,7 +180,7 @@ describe("InGameView", () => {
     expect(uiValue.setInGameInning).toHaveBeenCalled();
   });
 
-  it("adjusts the live score for the head coach", () => {
+  it("adjusts the live score", () => {
     const { updateGame } = renderInGame();
     fireEvent.click(screen.getByLabelText("Edit live score"));
     fireEvent.click(screen.getByLabelText("Increase Us score"));
@@ -668,22 +649,12 @@ describe("InGameView edits are facts, and the rest of the game re-plans", () => 
 });
 
 describe("InGameView — inning memory, closing, pitch counts", () => {
-  it("saves the inning on the game as the head coach steps through it", () => {
+  it("saves the inning on the game as the coach steps through it", () => {
     const twoInnings = makeGame({ lineup: [oneInning(), oneInning()] });
     const { updateGame, uiValue } = renderInGame({ game: twoInnings });
     fireEvent.click(screen.getByLabelText("Next inning"));
     expect(uiValue.setInGameInning).toHaveBeenCalledWith(1);
     expect(updateGame).toHaveBeenCalledWith("g1", { liveInning: 1 });
-  });
-
-  it("an assistant's view follows the head coach's saved inning", () => {
-    const game = makeGame({
-      lineup: [oneInning(), oneInning(), oneInning()],
-      liveInning: 2,
-    });
-    const { uiValue, updateGame } = renderInGame({ role: "assistant", game });
-    expect(uiValue.setInGameInning).toHaveBeenCalledWith(2);
-    expect(updateGame).not.toHaveBeenCalled();
   });
 
   it("closing keeps the undo history (it survives until another game opens)", () => {

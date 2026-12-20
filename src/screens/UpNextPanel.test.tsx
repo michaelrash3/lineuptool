@@ -48,7 +48,6 @@ const renderPanel = (overrides: any = {}) => {
     <TeamContext.Provider value={{ team } as any}>
       <UIContext.Provider value={ui as any}>
         <UpNextPanel
-          isHead={overrides.isHead ?? true}
           promptStatus={
             overrides.promptStatus ?? {
               active: true,
@@ -65,7 +64,7 @@ const renderPanel = (overrides: any = {}) => {
 };
 
 describe("UpNextPanel", () => {
-  it("surfaces lineup, eval and team-fee actions for a head coach", () => {
+  it("surfaces lineup, eval and team-fee actions", () => {
     renderPanel();
     expect(
       screen.getByText(/build the lineup vs thunder/i),
@@ -124,17 +123,6 @@ describe("UpNextPanel", () => {
     );
     expect(
       screen.queryByText(/build the lineup vs thunder/i),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows only the eval nudge for assistants (no lineup or finances)", () => {
-    renderPanel({ isHead: false });
-    expect(
-      screen.getByText(/send your evaluations to the head coach/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/build the lineup/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/team fees outstanding/i),
     ).not.toBeInTheDocument();
   });
 

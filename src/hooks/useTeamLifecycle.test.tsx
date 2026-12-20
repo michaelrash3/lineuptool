@@ -1,12 +1,6 @@
 import { vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import {
-  setDoc,
-  getDoc,
-  getDocs,
-  deleteDoc,
-  updateDoc,
-} from "firebase/firestore";
+import { setDoc, getDoc, getDocs, deleteDoc } from "firebase/firestore";
 import { downloadTeamBackup } from "../utils/teamBackup";
 import { saveEvalRound, deleteEvalRound } from "../utils/evalRounds";
 import {
@@ -78,14 +72,6 @@ vi.mock("firebase/firestore", () => {
         },
       };
     }),
-    arrayRemove: vi.fn((v) => ({ __arrayRemove: v })),
-    deleteField: vi.fn(() => ({ __deleteField: true })),
-    FieldPath: class {
-      segments: string[];
-      constructor(...segments: string[]) {
-        this.segments = segments;
-      }
-    },
   };
 });
 vi.mock("../utils/teamBackup", () => ({ downloadTeamBackup: vi.fn() }));
@@ -111,7 +97,6 @@ const mockSetDoc = setDoc as unknown as ReturnType<typeof vi.fn>;
 const mockGetDoc = getDoc as unknown as ReturnType<typeof vi.fn>;
 const mockGetDocs = getDocs as unknown as ReturnType<typeof vi.fn>;
 const mockDeleteDoc = deleteDoc as unknown as ReturnType<typeof vi.fn>;
-const mockUpdateDoc = updateDoc as unknown as ReturnType<typeof vi.fn>;
 const mockBackup = downloadTeamBackup as unknown as ReturnType<typeof vi.fn>;
 const mockSaveRound = saveEvalRound as unknown as ReturnType<typeof vi.fn>;
 const mockDeleteRound = deleteEvalRound as unknown as ReturnType<typeof vi.fn>;
@@ -408,9 +393,9 @@ describe("deleteTeamCmd", () => {
     ).toBe(false);
   });
 
-  it("takes the invite, the parent-form link and its schedule down in the same commit — seven writes", async () => {
+  it("takes the parent-form link and its schedule down in the same commit — six writes", async () => {
     // Each of these is public (or resolves a secret to this team), and each
-    // one's delete rule reads membership off the team doc: after the team is
+    // one's delete rule reads the coach off the team doc: after the team is
     // gone nobody could ever remove them.
     const token = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4";
     const { result } = setup({
@@ -418,8 +403,7 @@ describe("deleteTeamCmd", () => {
         current: {
           ...makeFixture(),
           calendarFeedToken: token,
-          joinCode: " abc123 ",
-          tryoutShareId: "hawks-forms",
+          tryoutShareId: " hawks-forms ",
         },
       } as Args["teamDataRef"],
     });
@@ -430,39 +414,36 @@ describe("deleteTeamCmd", () => {
       [
         `artifacts/test-app/public/data/calendarFeeds/t1.${token}`,
         MIRROR_PATH,
-        // The spelling the provider publishes the invite under.
-        "artifacts/test-app/public/data/teamInvites/ABC123",
+        // The spelling the provider publishes the link under.
         "artifacts/test-app/public/data/portalLinks/hawks-forms",
         "artifacts/test-app/public/data/portalSchedules/hawks-forms",
         TEAM_PATH,
       ],
     ]);
     expect(batchSets.map((s) => s.path)).toEqual([TOMBSTONE_PATH]);
-    // Six deletes + the tombstone: the shape the rules were tested with.
-    expect(batchCommits[0].length + batchSets.length).toBe(7);
+    // Five deletes + the tombstone: the shape the rules were tested with.
+    expect(batchCommits[0].length + batchSets.length).toBe(6);
   });
 
   it("leaves a link that belongs to ANOTHER team alone", async () => {
     // A team that came to hold another team's share id (an old backup of team
     // A restored into team B carried it) must not take A's live parent-form
-    // link down with it. The same coach is on both teams, so the rules would
+    // link down with it. The same coach has both teams, so the rules would
     // let it through — this check is the only thing in the way.
-    mockGetDoc.mockImplementation((ref: { path: string }) =>
-      Promise.resolve(
+    mockGetDoc.mockImplementation((ref: { path: string }) => {
+      const linked =
         ref.path.includes("/portalLinks/") ||
-          ref.path.includes("/portalSchedules/")
-          ? { exists: () => true, data: () => ({ teamId: "other-team" }) }
-          : ref.path.includes("/teamInvites/")
-            ? { exists: () => true, data: () => ({ teamId: "t1" }) }
-            : { exists: () => false },
-      ),
-    );
+        ref.path.includes("/portalSchedules/");
+      return Promise.resolve({
+        exists: () => linked,
+        data: () => (linked ? { teamId: "other-team" } : undefined),
+      });
+    });
     try {
       const { result } = setup({
         teamDataRef: {
           current: {
             ...makeFixture(),
-            joinCode: "ABC123",
             tryoutShareId: "shared-slug",
           },
         } as Args["teamDataRef"],
@@ -470,13 +451,7 @@ describe("deleteTeamCmd", () => {
       await act(async () => {
         await result.current.deleteTeamCmd();
       });
-      expect(batchCommits).toEqual([
-        [
-          MIRROR_PATH,
-          "artifacts/test-app/public/data/teamInvites/ABC123",
-          TEAM_PATH,
-        ],
-      ]);
+      expect(batchCommits).toEqual([[MIRROR_PATH, TEAM_PATH]]);
     } finally {
       mockGetDoc.mockImplementation(() =>
         Promise.resolve({ exists: () => false }),
@@ -515,7 +490,7 @@ describe("deleteTeamCmd", () => {
         current: {
           ...makeFixture(),
           calendarFeedToken: token,
-          joinCode: "ABC123",
+          tryoutShareId: "hawks-forms",
         },
       } as Args["teamDataRef"],
     });
@@ -566,17 +541,15 @@ describe("deleteTeamCmd", () => {
   });
 
   it("refuses outright for anyone but the owner — BEFORE any sweep runs", async () => {
-    // The sweeps are member-level deletes and they run first; only the last
-    // step (the team doc) is owner-only in the rules. A co-head who pressed
-    // Delete used to wipe the roster, the schedule and every signup and THEN
-    // be told "Delete failed".
+    // The sweeps run first and the team doc — the one write the rules keep
+    // for the owner — goes last. Without the check, a refused delete would
+    // already have wiped the roster, the schedule and every signup.
     const { result, confirm, toast } = setup({
       teamDataRef: {
         current: {
           ...makeFixture(),
           ownerId: "someone-else",
           members: ["someone-else", "u1"],
-          coachRoles: { u1: "head" },
         },
       } as Args["teamDataRef"],
     });
@@ -592,7 +565,7 @@ describe("deleteTeamCmd", () => {
     expect(toast.push).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "error",
-        title: "Only the team owner can delete this team",
+        title: "This team can't be deleted from this account",
       }),
     );
   });
@@ -750,157 +723,6 @@ describe("deleteTeamCmd", () => {
       await single.result.current.deleteTeamCmd();
     });
     expect(single.confirm).not.toHaveBeenCalled();
-  });
-});
-
-describe("leaveTeamCmd", () => {
-  it("confirms, removes only this uid via arrayRemove, and repoints settings", async () => {
-    const { result, confirm, toast } = setup();
-    await act(async () => {
-      await result.current.leaveTeamCmd();
-    });
-    expect(confirm).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Leave this team?", danger: true }),
-    );
-    expect(mockUpdateDoc).toHaveBeenCalledTimes(1);
-    const [teamRef, patch] = mockUpdateDoc.mock.calls[0];
-    expect(teamRef.path).toBe("artifacts/test-app/public/data/teams/t1");
-    expect(patch).toEqual({ members: { __arrayRemove: "u1" } });
-    const [settingsRef, payload] = mockSetDoc.mock.calls[0];
-    expect(settingsRef.path).toBe(SETTINGS_PATH);
-    expect(payload).toEqual({
-      teams: [{ id: "t2", name: "Owls" }],
-      activeTeamId: "t2",
-    });
-    expect(toast.push).toHaveBeenCalledWith({
-      kind: "success",
-      title: "Left team",
-    });
-  });
-
-  it("takes the leaver's own role entry with them — one key, never the roles map", async () => {
-    // Left behind, a co-head who walked away still read as "head" in the
-    // roles map. The write names exactly two things: this uid out of
-    // `members`, and this uid's key out of coachRoles.
-    const { result, toast } = setup({
-      teamDataRef: {
-        current: {
-          ...makeFixture(),
-          ownerId: "owner",
-          members: ["owner", "u1", "u9"],
-          coachRoles: { u1: "assistant", u9: "head" },
-        },
-      } as Args["teamDataRef"],
-    });
-    await act(async () => {
-      await result.current.leaveTeamCmd();
-    });
-    expect(mockUpdateDoc).toHaveBeenCalledTimes(1);
-    const [teamRef, ...fields] = mockUpdateDoc.mock.calls[0];
-    expect(teamRef.path).toBe(TEAM_PATH);
-    expect(fields).toHaveLength(4);
-    expect(fields[0]).toBe("members");
-    expect(fields[1]).toEqual({ __arrayRemove: "u1" });
-    expect((fields[2] as { segments: string[] }).segments).toEqual([
-      "coachRoles",
-      "u1",
-    ]);
-    expect(fields[3]).toEqual({ __deleteField: true });
-    expect(toast.push).toHaveBeenCalledWith({
-      kind: "success",
-      title: "Left team",
-    });
-  });
-
-  it("falls back to the members-only write when the rules refuse the role cleanup", async () => {
-    // Rules that predate the allowance let an assistant change nothing in
-    // coachRoles. Leaving must still work: one retry, in the old shape.
-    mockUpdateDoc.mockRejectedValueOnce(denied());
-    const { result, toast } = setup({
-      teamDataRef: {
-        current: {
-          ...makeFixture(),
-          ownerId: "owner",
-          members: ["owner", "u1"],
-          coachRoles: { u1: "assistant" },
-        },
-      } as Args["teamDataRef"],
-    });
-    await act(async () => {
-      await result.current.leaveTeamCmd();
-    });
-    expect(mockUpdateDoc).toHaveBeenCalledTimes(2);
-    expect(mockUpdateDoc.mock.calls[1].slice(1)).toEqual([
-      { members: { __arrayRemove: "u1" } },
-    ]);
-    expect(mockSetDoc).toHaveBeenCalledTimes(1);
-    expect(toast.push).toHaveBeenCalledWith({
-      kind: "success",
-      title: "Left team",
-    });
-  });
-
-  it("does not retry — or touch the team list — when leaving fails for any other reason", async () => {
-    mockUpdateDoc.mockRejectedValueOnce(
-      Object.assign(new Error("offline"), { code: "unavailable" }),
-    );
-    const { result, toast } = setup({
-      teamDataRef: {
-        current: { ...makeFixture(), coachRoles: { u1: "assistant" } },
-      } as Args["teamDataRef"],
-    });
-    await act(async () => {
-      await result.current.leaveTeamCmd();
-    });
-    expect(mockUpdateDoc).toHaveBeenCalledTimes(1);
-    expect(mockSetDoc).not.toHaveBeenCalled();
-    expect(toast.push).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "error", title: "Could not leave" }),
-    );
-  });
-
-  it("rebuilds the settings list from the SERVER's list, not from local state", async () => {
-    mockGetDoc.mockResolvedValueOnce({
-      exists: () => true,
-      data: () => ({
-        teams: [
-          { id: "t1", name: "Hawks" },
-          { id: "t2", name: "Owls" },
-          { id: "t3", name: "Jays" },
-        ],
-      }),
-    });
-    const { result } = setup();
-    await act(async () => {
-      await result.current.leaveTeamCmd();
-    });
-    expect(mockGetDoc.mock.calls[0][0].path).toBe(SETTINGS_PATH);
-    const [, payload] = mockSetDoc.mock.calls[0];
-    expect(payload).toEqual({
-      teams: [
-        { id: "t2", name: "Owls" },
-        { id: "t3", name: "Jays" },
-      ],
-      activeTeamId: "t2",
-    });
-  });
-
-  it("keeps the local list when the settings read fails", async () => {
-    // A failed read must not wipe the selector — fall back to local state.
-    mockGetDoc.mockRejectedValueOnce(new Error("offline"));
-    const { result, toast } = setup();
-    await act(async () => {
-      await result.current.leaveTeamCmd();
-    });
-    const [, payload] = mockSetDoc.mock.calls[0];
-    expect(payload).toEqual({
-      teams: [{ id: "t2", name: "Owls" }],
-      activeTeamId: "t2",
-    });
-    expect(toast.push).toHaveBeenCalledWith({
-      kind: "success",
-      title: "Left team",
-    });
   });
 });
 
@@ -1592,7 +1414,6 @@ describe("callback identity across snapshots (the teamDataRef refactor)", () => 
     expect(result.current.createTeam).toBe(first.createTeam);
     expect(result.current.uploadLogo).toBe(first.uploadLogo);
     expect(result.current.deleteTeamCmd).toBe(first.deleteTeamCmd);
-    expect(result.current.leaveTeamCmd).toBe(first.leaveTeamCmd);
     // And the STALE-closure trap is actually avoided: the same advanceSeason
     // instance sees the swapped-in season.
     await act(async () => {

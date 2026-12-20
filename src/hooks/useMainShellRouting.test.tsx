@@ -12,7 +12,7 @@ import { useMainShellRouting } from "./useMainShellRouting";
 
 // The tab order + feature-switch behavior of the main shell's router glue.
 // Feature toggles (team.disabledFeatures, set in Settings) remove a module's
-// tab for the whole staff and bounce an active/deep-linked tab back home.
+// tab and bounce an active/deep-linked tab back home.
 
 const baseArgs = (over: any = {}) => ({
   activeTab: "home",
@@ -21,14 +21,13 @@ const baseArgs = (over: any = {}) => ({
   setInGameId: jest.fn(),
   selectedGameId: null,
   setSelectedGameId: jest.fn(),
-  isAssistant: false,
   location: { pathname: "/" },
   navigate: jest.fn(),
   ...over,
 });
 
 describe("useMainShellRouting — feature switches", () => {
-  it("includes every module by default (head)", () => {
+  it("includes every module by default", () => {
     const { result } = renderHook(() => useMainShellRouting(baseArgs()));
     expect(result.current.tabOrder).toEqual([
       "home",
@@ -61,12 +60,13 @@ describe("useMainShellRouting — feature switches", () => {
     expect(all.result.current.tabOrder).not.toContain("families");
   });
 
-  it("drops disabled features from the tab order for head AND assistant", () => {
-    const disabled = ["tryouts", "finances", "practices"];
-    const head = renderHook(() =>
-      useMainShellRouting(baseArgs({ disabledFeatures: disabled })),
+  it("drops disabled features from the tab order", () => {
+    const { result } = renderHook(() =>
+      useMainShellRouting(
+        baseArgs({ disabledFeatures: ["tryouts", "finances", "practices"] }),
+      ),
     );
-    expect(head.result.current.tabOrder).toEqual([
+    expect(result.current.tabOrder).toEqual([
       "home",
       "roster",
       "schedule",
@@ -75,19 +75,6 @@ describe("useMainShellRouting — feature switches", () => {
       "families",
       "evaluation",
       "settings",
-    ]);
-    const assistant = renderHook(() =>
-      useMainShellRouting(
-        baseArgs({ isAssistant: true, disabledFeatures: disabled }),
-      ),
-    );
-    expect(assistant.result.current.tabOrder).toEqual([
-      "home",
-      "roster",
-      "schedule",
-      "stats",
-      "depthChart",
-      "evaluation",
     ]);
   });
 
@@ -169,7 +156,7 @@ describe("useMainShellRouting — standalone (non-tab) pages", () => {
 // setActiveTab and navigate feed back into the next render.
 const mountShell = (
   initialPath: string,
-  { isAssistant = false }: { isAssistant?: boolean } = {},
+  { disabledFeatures }: { disabledFeatures?: string[] } = {},
 ) => {
   const navigations: string[] = [];
   const shell: {
@@ -199,7 +186,7 @@ const mountShell = (
       setInGameId,
       selectedGameId,
       setSelectedGameId,
-      isAssistant,
+      disabledFeatures,
       location,
       navigate,
     });
@@ -214,10 +201,14 @@ const mountShell = (
     });
     return (
       <Routes>
-        {/* The same guard App.tsx puts on the head-only routes. */}
+        {/* The same guard App.tsx puts on a feature's routes. */}
         <Route
-          path="/settings"
-          element={isAssistant ? <Navigate to="/" replace /> : null}
+          path="/finances"
+          element={
+            disabledFeatures?.includes("finances") ? (
+              <Navigate to="/" replace />
+            ) : null
+          }
         />
         <Route path="*" element={null} />
       </Routes>
@@ -270,9 +261,9 @@ describe("useMainShellRouting — opening the app on a page (refresh / deep link
     expect(navigations).toEqual([]);
   });
 
-  it("settles on Home when an assistant opens a head-only page", () => {
-    const { shell, navigations } = mountShell("/settings", {
-      isAssistant: true,
+  it("settles on Home when a switched-off feature's page is opened", () => {
+    const { shell, navigations } = mountShell("/finances", {
+      disabledFeatures: ["finances"],
     });
     expect(shell.pathname).toBe("/");
     expect(shell.activeTab).toBe("home");

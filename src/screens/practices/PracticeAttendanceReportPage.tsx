@@ -1,5 +1,4 @@
 import React, { memo, useMemo } from "react";
-import { Navigate } from "react-router-dom";
 import { Icons } from "../../icons";
 import { useTeam, useToast } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
@@ -16,7 +15,7 @@ import { statusOf } from "../PracticesTab";
 // if attendance was pre-marked; only explicit "out" marks are misses —
 // present (the default) and excused absences are not.
 export const PracticeAttendanceReportPage = memo(() => {
-  const { team, currentRole } = useTeam();
+  const { team } = useTeam();
   const toast = useToast();
   const back = useBackOrFallback("/practices");
 
@@ -53,10 +52,6 @@ export const PracticeAttendanceReportPage = memo(() => {
       );
     return { total: counted.length, rows };
   }, [team.practices, players, today]);
-
-  if (currentRole === "assistant") {
-    return <Navigate to="/practices" replace />;
-  }
 
   // Plain-text CSV export so the coach can "pull" the attendance report.
   const downloadAttendanceCsv = () => {

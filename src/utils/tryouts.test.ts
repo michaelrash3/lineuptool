@@ -6,7 +6,6 @@ import {
   applyMissingTryoutNumbers,
   tryoutGradeWithMeasurements,
   unifiedTryoutGradeForSignup,
-  evaluatorEntriesForSignup,
   buildPublicMirror,
   formatTryoutSignupLabel,
   resolveTryoutTarget,
@@ -133,25 +132,19 @@ describe("combinedTryoutGradeForSignup", () => {
     ...over,
   });
 
-  it("rounds the head+assistant blend once, not twice (finding 3.3)", () => {
-    // Head: one coach grades contact 4 → head group mean 4.0.
-    // Assistants: two coaches grade 5 and 4 → assistant group mean 4.5.
-    // Blend of the raw group means: (4.0 + 4.5) / 2 = 4.25 → rounds to 4.
-    // The old two-pass code rounded assistants to 5 first, then blended
-    // round((4 + 5) / 2) = round(4.5) = 5 — a full grade point too high.
+  it("is the session's grades for the kid, as saved", () => {
     const sessions = [
       session({
-        h1: { coachRole: "Head", grades: { s1: { contact: 4 } } },
-        a1: { coachRole: "Assistant", grades: { s1: { contact: 5 } } },
-        a2: { coachRole: "Assistant", grades: { s1: { contact: 4 } } },
+        h1: { coachRole: "Head", grades: { s1: { contact: 4, power: 5 } } },
       }),
     ];
     expect(combinedTryoutGradeForSignup(sessions, "s1")).toEqual({
       contact: 4,
+      power: 5,
     });
   });
 
-  it("averages a single group with one rounding pass (head only)", () => {
+  it("averages two sets of grades in one session, rounding once (finding 3.3)", () => {
     const sessions = [
       session({
         h1: { coachRole: "Head", grades: { s1: { contact: 4, power: 5 } } },
@@ -165,19 +158,6 @@ describe("combinedTryoutGradeForSignup", () => {
     });
   });
 
-  it("blends assistants only when there is no head grade", () => {
-    const sessions = [
-      session({
-        a1: { coachRole: "Assistant", grades: { s1: { contact: 3 } } },
-        a2: { coachRole: "Assistant", grades: { s1: { contact: 4 } } },
-      }),
-    ];
-    // (3 + 4) / 2 = 3.5 → 4.
-    expect(combinedTryoutGradeForSignup(sessions, "s1")).toEqual({
-      contact: 4,
-    });
-  });
-
   it("carries notes/suggestedPositions through without averaging", () => {
     const sessions = [
       session({
@@ -185,8 +165,8 @@ describe("combinedTryoutGradeForSignup", () => {
           coachRole: "Head",
           grades: { s1: { contact: 4, notes: "strong arm" } },
         },
-        a1: {
-          coachRole: "Assistant",
+        h2: {
+          coachRole: "Head",
           grades: { s1: { contact: 4, suggestedPositions: ["SS"] } },
         },
       }),
@@ -282,23 +262,23 @@ describe("tryoutGradeWithMeasurements — the definitive overlay", () => {
     },
   ];
 
-  it("measured stations OVERRIDE the subjective blend for their categories", () => {
+  it("measured stations OVERRIDE the subjective grades for their categories", () => {
     const grade = tryoutGradeWithMeasurements(
       sessions,
       {
         id: "s1",
         tryoutDate: "2026-08-01",
-        // 10U exit velo 57 → power 5, beating the head's eyeballed 2.
+        // 10U exit velo 57 → power 5, beating the eyeballed 2.
         measurements: { exitVeloMph: 57 },
       },
       "10U",
     );
     expect(grade.power).toBe(5);
-    // Non-measured categories keep the subjective blend.
+    // Non-measured categories keep the subjective grade.
     expect(grade.approach).toBe(4);
   });
 
-  it("returns the plain blend when nothing was measured", () => {
+  it("returns the plain grades when nothing was measured", () => {
     const grade = tryoutGradeWithMeasurements(
       sessions,
       { id: "s1", tryoutDate: "2026-08-01" },
@@ -364,7 +344,7 @@ describe("unifiedTryoutGradeForSignup — the multi-tryout fold", () => {
     );
   });
 
-  it("degrades to the single-session blend when the kid attended one tryout", () => {
+  it("degrades to the single-session grade when the kid attended one tryout", () => {
     const one = [twoSessions[0]];
     expect(unifiedTryoutGradeForSignup(one, "s1")).toEqual(
       combinedTryoutGradeForSignup(one, "s1"),
@@ -392,74 +372,6 @@ describe("unifiedTryoutGradeForSignup — the multi-tryout fold", () => {
 
   it("returns null for an ungraded kid", () => {
     expect(unifiedTryoutGradeForSignup(twoSessions, "nobody")).toBeNull();
-  });
-});
-
-describe("evaluatorEntriesForSignup — cross-coach visibility", () => {
-  const sessions = [
-    {
-      id: "tryout-2026-08-01",
-      date: "2026-08-01",
-      updatedAt: 2,
-      gradesByEvaluator: {
-        ac: {
-          coachRole: "Assistant",
-          evaluatorId: "ac",
-          evaluatorName: "Lee",
-          grades: { s1: { approach: 2 } },
-        },
-        hc: {
-          coachRole: "Head",
-          evaluatorId: "hc",
-          evaluatorName: "Rash",
-          grades: { s1: { approach: 4, notes: "Barrels it" } },
-        },
-        // Graded a DIFFERENT kid only — must not appear for s1.
-        other: {
-          coachRole: "Assistant",
-          evaluatorId: "other",
-          grades: { s2: { approach: 5 } },
-        },
-      },
-    },
-    {
-      id: "tryout-2026-07-01",
-      date: "2026-07-01",
-      updatedAt: 1,
-      gradesByEvaluator: {
-        hc: {
-          coachRole: "Head",
-          evaluatorId: "hc",
-          grades: { s1: { approach: 3 } },
-        },
-      },
-    },
-  ];
-
-  it("lists every evaluator who graded the kid, heads first, newest session first", () => {
-    const entries = evaluatorEntriesForSignup(sessions, "s1");
-    expect(entries.map((e) => [e.evaluatorId, e.coachRole, e.date])).toEqual([
-      ["hc", "Head", "2026-08-01"],
-      ["ac", "Assistant", "2026-08-01"],
-      ["hc", "Head", "2026-07-01"],
-    ]);
-    // The whole recorded read travels — grade AND notes.
-    expect(entries[0].evaluatorName).toBe("Rash");
-    expect(entries[0].grade).toEqual({ approach: 4, notes: "Barrels it" });
-  });
-
-  it("scopes to one tryout date when given", () => {
-    const entries = evaluatorEntriesForSignup(sessions, "s1", "2026-07-01");
-    expect(entries).toHaveLength(1);
-    expect(entries[0].grade).toEqual({ approach: 3 });
-    // Legacy entries saved before name-stamping simply omit the field.
-    expect(entries[0].evaluatorName).toBeUndefined();
-  });
-
-  it("is empty for an ungraded kid or missing inputs", () => {
-    expect(evaluatorEntriesForSignup(sessions, "nobody")).toEqual([]);
-    expect(evaluatorEntriesForSignup(null, "s1")).toEqual([]);
-    expect(evaluatorEntriesForSignup(sessions, null)).toEqual([]);
   });
 });
 

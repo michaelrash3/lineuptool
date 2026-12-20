@@ -1,17 +1,20 @@
 import { describe, it, expect, vi } from "vitest";
 
-// Stub the firestore query primitives so we can assert the role-scoping
-// decision without a real Firestore. Type-only imports (Firestore, Query,
+// Stub the firestore query primitives so we can assert what is read and
+// written without a real Firestore. Type-only imports (Firestore, Query,
 // DocumentData) are erased at compile time, so the mock needn't provide them.
 vi.mock("firebase/firestore", () => ({
   collection: vi.fn((_db, ...path: string[]) => ({ __col: path.join("/") })),
   query: vi.fn((col, ...constraints) => ({ __query: col, constraints })),
-  where: vi.fn((field, op, value) => ({ __where: [field, op, value] })),
   doc: vi.fn((_db, ...path: string[]) => ({ __doc: path.join("/") })),
   setDoc: vi.fn(() => Promise.resolve()),
   deleteDoc: vi.fn(() => Promise.resolve()),
   updateDoc: vi.fn(() => Promise.resolve()),
   deleteField: vi.fn(() => ({ __deleteField: true })),
+  writeBatch: vi.fn(() => ({
+    delete: vi.fn(),
+    commit: vi.fn(() => Promise.resolve()),
+  })),
 }));
 
 import {
@@ -20,14 +23,14 @@ import {
   backfillOwnEvalRounds,
   allLegacyRoundsMigrated,
   dropEvalEventsArray,
+  deleteEvalRoundsById,
 } from "./evalRounds";
 import {
   collection,
-  query,
-  where,
   doc,
   setDoc,
   updateDoc,
+  writeBatch,
 } from "firebase/firestore";
 import type { EvaluationEvent } from "../types";
 
@@ -43,8 +46,8 @@ const mkRound = (over: Partial<EvaluationEvent> = {}): EvaluationEvent =>
   }) as EvaluationEvent;
 
 describe("buildEvalRoundsQuery", () => {
-  it("targets the team's evalRounds subcollection", () => {
-    buildEvalRoundsQuery(db, "app1", "team1", "head", "u1");
+  it("reads every round in the team's evalRounds subcollection", () => {
+    const q = buildEvalRoundsQuery(db, "app1", "team1");
     expect(collection).toHaveBeenCalledWith(
       db,
       "artifacts",
@@ -55,17 +58,13 @@ describe("buildEvalRoundsQuery", () => {
       "team1",
       "evalRounds",
     );
-  });
-
-  it("does NOT filter for a head coach — reads every round", () => {
-    (where as unknown as { mockClear: () => void }).mockClear();
-    buildEvalRoundsQuery(db, "app1", "team1", "head", "u1");
-    expect(where).not.toHaveBeenCalled();
-  });
-
-  it("filters an assistant to their own rounds (the rules require it)", () => {
-    buildEvalRoundsQuery(db, "app1", "team1", "assistant", "asst-1");
-    expect(where).toHaveBeenCalledWith("evaluatorId", "==", "asst-1");
+    // No filter: the query is the whole collection.
+    expect(q).toEqual({
+      __query: {
+        __col: "artifacts/app1/public/data/teams/team1/evalRounds",
+      },
+      constraints: [],
+    });
   });
 });
 
@@ -164,8 +163,7 @@ describe("allLegacyRoundsMigrated (phase 3b drop gate)", () => {
   it("true only when EVERY legacy round id is in the subcollection", () => {
     const legacy = [mkRound({ id: "a" }), mkRound({ id: "b" })];
     expect(allLegacyRoundsMigrated(legacy, ["a", "b", "extra"])).toBe(true);
-    // One round not yet mirrored (e.g. an assistant who hasn't logged in to
-    // backfill theirs) → the drop must wait.
+    // One round not yet mirrored → the drop must wait.
     expect(allLegacyRoundsMigrated(legacy, ["a"])).toBe(false);
   });
 
@@ -207,5 +205,65 @@ describe("dropEvalEventsArray", () => {
     await expect(dropEvalEventsArray(db, "app1", "team1")).rejects.toThrow(
       "offline",
     );
+  });
+});
+
+describe("deleteEvalRoundsById", () => {
+  const batches = () =>
+    (writeBatch as any).mock.results.map((r: any) => r.value) as Array<{
+      delete: { mock: { calls: any[][] } };
+      commit: { mock: { calls: any[][] } };
+    }>;
+
+  it("writes nothing for an empty list", () => {
+    (writeBatch as any).mockClear();
+    expect(deleteEvalRoundsById(db, "app1", "team1", [])).toEqual([]);
+    expect(writeBatch).not.toHaveBeenCalled();
+  });
+
+  it("deletes each round's own doc in ONE batch when they fit", async () => {
+    (writeBatch as any).mockClear();
+    const commits = deleteEvalRoundsById(db, "app1", "team1", ["a", "b"]);
+    expect(commits).toHaveLength(1);
+    await Promise.all(commits);
+    const [batch] = batches();
+    expect(batch.delete.mock.calls.map((c) => c[0])).toEqual([
+      { __doc: "artifacts/app1/public/data/teams/team1/evalRounds/a" },
+      { __doc: "artifacts/app1/public/data/teams/team1/evalRounds/b" },
+    ]);
+    expect(batch.commit.mock.calls).toHaveLength(1);
+  });
+
+  it("never puts more than 400 deletes in a batch", () => {
+    (writeBatch as any).mockClear();
+    const ids = Array.from({ length: 901 }, (_, i) => `r${i}`);
+    const commits = deleteEvalRoundsById(db, "app1", "team1", ids);
+    expect(commits).toHaveLength(3);
+    const sizes = batches().map((b) => b.delete.mock.calls.length);
+    expect(sizes).toEqual([400, 400, 101]);
+    // Every id exactly once, in order.
+    expect(
+      batches().flatMap((b) =>
+        b.delete.mock.calls.map((c) => c[0].__doc.split("/").pop()),
+      ),
+    ).toEqual(ids);
+  });
+
+  it("rejects the batch that was refused and still reports the others", async () => {
+    (writeBatch as any).mockClear();
+    (writeBatch as any)
+      .mockImplementationOnce(() => ({
+        delete: vi.fn(),
+        commit: vi.fn(() => Promise.reject(new Error("denied"))),
+      }))
+      .mockImplementationOnce(() => ({
+        delete: vi.fn(),
+        commit: vi.fn(() => Promise.resolve()),
+      }));
+    const ids = Array.from({ length: 401 }, (_, i) => `r${i}`);
+    const settled = await Promise.allSettled(
+      deleteEvalRoundsById(db, "app1", "team1", ids),
+    );
+    expect(settled.map((r) => r.status)).toEqual(["rejected", "fulfilled"]);
   });
 });

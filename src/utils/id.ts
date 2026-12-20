@@ -5,7 +5,7 @@
 //
 // Lives in its own leaf module (no imports) so utils/finances.ts — which
 // utils/helpers.ts re-exports via `export *` — can use it without an import
-// cycle. For anything that gates access (join codes, share links), use
+// cycle. For anything that gates access (share links), use
 // randomCode() in utils/helpers.ts instead.
 export const genId = (prefix?: string): string => {
   const suffix = Math.random().toString(36).slice(2, 10);

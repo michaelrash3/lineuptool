@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 //
 // Original harness notes follow.
 //
-// Coverage for the "another coach changed this game" warning in UIProvider.
+// Coverage for the "this game changed on another device" warning in UIProvider.
 //
 // The warning used to fire on EVERY save. The editor holds whole player
 // objects straight off the engine; persistTeam slims them to
@@ -191,7 +191,7 @@ const Probe = () => {
   return null;
 };
 
-const WARNING = /another coach changed this game/i;
+const WARNING = /this game changed on another device/i;
 
 const emitGame = (game: Record<string, unknown>) =>
   emitCollection(`${teamPath("ta")}/games`, [
@@ -318,14 +318,14 @@ describe("UIProvider — lineup autosave", () => {
     );
   });
 
-  it("stands down when another coach changes the same game mid-edit", async () => {
+  it("stands down when the same game changes on another device mid-edit", async () => {
     await mount();
     await swapOneTwo();
     const theirs = [roster[2], roster[1], roster[0], ...roster.slice(3)];
     await emitGame(gameWith(slimLineup(theirs), slimBatting(theirs)));
     expect(await screen.findByText(WARNING)).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 900));
-    // Nothing overwrote the other coach's lineup.
+    // Nothing overwrote the other device's lineup.
     expect(writesTo("ta-g1")).toEqual([]);
     // The coach's own work is still on screen to save explicitly.
     expect(uiApi.lineup[0]["1B"].id).toBe(roster[3].id);

@@ -83,7 +83,6 @@ const mount = (over: Record<string, unknown> = {}) => {
       games: [game()],
     } as any,
     gamesReady: true,
-    isHead: true,
     updateTeam,
     toast,
     ...over,
@@ -176,7 +175,7 @@ describe("useCalendarFeed — publishing", () => {
 });
 
 describe("useCalendarFeed — turning the link on and off", () => {
-  it("a head coach creates a link by giving the team a fresh token", () => {
+  it("creates a link by giving the team a fresh token", () => {
     const view = mount({ teamData: { name: "Hawks", games: [] } });
     act(() => view.result.current.enableCalendarFeed());
     expect(view.updateTeam).toHaveBeenCalledTimes(1);
@@ -193,7 +192,7 @@ describe("useCalendarFeed — turning the link on and off", () => {
   });
 
   it("turning it off takes the feed down and clears the token in ONE commit", async () => {
-    // As two writes, another coach's open app could republish in between —
+    // As two writes, the app open on another device could republish in between —
     // the token still current — and strand a public feed nobody can find.
     const view = mount();
     await waitFor(() => expect(published()).toBeDefined());
@@ -224,17 +223,5 @@ describe("useCalendarFeed — turning the link on and off", () => {
     expect(view.toast.push).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "error" }),
     );
-  });
-
-  it("an assistant can neither create nor retire the link", async () => {
-    const view = mount({ isHead: false });
-    await waitFor(() => expect(published()).toBeDefined());
-    act(() => view.result.current.enableCalendarFeed());
-    await act(async () => {
-      await view.result.current.disableCalendarFeed();
-    });
-    expect(view.updateTeam).not.toHaveBeenCalled();
-    expect(published()).toBeDefined();
-    expect(store.docs.get(TEAM_PATH)).toBeUndefined();
   });
 });

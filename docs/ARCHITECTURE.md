@@ -8,27 +8,25 @@ The app uses Firebase Auth (Google + email-link) and three Firestore namespaces 
 
 ### `artifacts/{appId}/public/data/teams/{teamId}`
 
-The team's settings document: identity and access (owner, members, roles, join code), branding, engine settings, and the remaining team-wide state (practices, tournaments, tryout grades, finances, drill library, lineup templates, depth chart, awards). The high-growth data does **not** live here any more — games, players, eval rounds, tryout signups/interest leads and the player-info/availability submissions are one document per entry in subcollections under this doc (see `docs/firestore-data-migration.md`), and `TeamProvider` assembles them back into `teamData.games`, `teamData.players`, … so screens still read one team object. The full shape is defined by `DEFAULT_TEAM_DATA` in `src/constants/ui.ts`.
+The team's settings document: identity and ownership (owner, members), branding, engine settings, and the remaining team-wide state (practices, tournaments, tryout grades, finances, drill library, lineup templates, depth chart, awards). The high-growth data does **not** live here any more — games, players, eval rounds, tryout signups/interest leads and the player-info/availability submissions are one document per entry in subcollections under this doc (see `docs/firestore-data-migration.md`), and `TeamProvider` assembles them back into `teamData.games`, `teamData.players`, … so screens still read one team object. The full shape is defined by `DEFAULT_TEAM_DATA` in `src/constants/ui.ts`.
 
 Key fields:
 
-| Field                                                            | Type                               | Purpose                                                                                                                                                                                                                                                                                                            |
-| ---------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`                                                           | string                             | Display name                                                                                                                                                                                                                                                                                                       |
-| `ownerId`                                                        | string (uid)                       | Head coach who created the team                                                                                                                                                                                                                                                                                    |
-| `members`                                                        | string[]                           | Sign-in uids permitted to read/write                                                                                                                                                                                                                                                                               |
-| `coachRoles`                                                     | `{ [uid]: "head" \| "assistant" }` | Role assignments                                                                                                                                                                                                                                                                                                   |
-| `joinCode`                                                       | string (6 chars, `[A-HJ-NP-Z2-9]`) | Self-join code                                                                                                                                                                                                                                                                                                     |
-| `primaryColor` / `secondaryColor` / `tertiaryColor`              | `#rrggbb`                          | User-customizable team palette (Settings → Team Colors). The active team's triplet is pushed to CSS custom properties at runtime, so every `--team-primary` consumer updates reactively.                                                                                                                           |
-| `logoUrl`                                                        | string                             | Team logo, stored inline as a downscaled/compressed data URL (see Images below). Old teams may still hold a legacy Cloud Storage URL, which keeps rendering.                                                                                                                                                       |
-| `teamAge`, `leagueRuleSet`, `defenseSize`, `pitchingFormat`      | enums                              | Engine inputs                                                                                                                                                                                                                                                                                                      |
-| `players` (subcollection)                                        | one doc per player                 | Roster — each entry carries `stats`, `pitching`, `comfortablePositions`, `restrictions`, `playerStatus` (no photo; see Images below). Also holds tournament subs, flagged `isSub` (see Tournament subs below). Lives in `teams/{teamId}/players/{playerId}` (Phase 3b)                                             |
-| `games` (subcollection)                                          | one doc per game                   | Schedule + lineups + final box scores, in `teams/{teamId}/games/{gameId}` (Phase 3a). Slimmed before persistence (see `slimGame` in `src/utils/helpers.ts`) so embedded player objects stay `{id, name, number}`.                                                                                                  |
-| `evaluationEvents`                                               | object[]                           | **Dropped legacy field.** Eval rounds now live per-author in the `evalRounds` subcollection and are assembled client-side into `teamData.evaluationEvents` by a role-scoped subscription in `TeamProvider`; the rules ratchet the array so it can be removed but never recreated (see `docs/eval-authz-design.md`) |
-| `evalSchemaVersion`                                              | number                             | Bumped when the schema changes; clients migrate on read                                                                                                                                                                                                                                                            |
-| `tryoutsOpen`, `tryoutsPhase`, `tryoutShareId`, `tryoutSessions` | tryouts state                      | Drive the public portal and hold tryout grades. Signups and interest leads are per-entry docs in the `tryoutSignups` / `interestSignups` subcollections (Phase 1)                                                                                                                                                  |
-| `pastSeasons`                                                    | object[]                           | Stat history surviving `advanceSeason`                                                                                                                                                                                                                                                                             |
-| `lineupTemplates`                                                | object[]                           | Saved presets (≤10). Slimmed like games on every write — a template straight off the engine was ~330 KB                                                                                                                                                                                                            |
+| Field                                                            | Type               | Purpose                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                           | string             | Display name                                                                                                                                                                                                                                                                                             |
+| `ownerId`                                                        | string (uid)       | The coach. A team has one; nobody else can read or write its private data                                                                                                                                                                                                                                |
+| `members`                                                        | string[]           | Only ever `[ownerId]`. Kept because the coach's team list is found by querying it                                                                                                                                                                                                                        |
+| `primaryColor` / `secondaryColor` / `tertiaryColor`              | `#rrggbb`          | User-customizable team palette (Settings → Team Colors). The active team's triplet is pushed to CSS custom properties at runtime, so every `--team-primary` consumer updates reactively.                                                                                                                 |
+| `logoUrl`                                                        | string             | Team logo, stored inline as a downscaled/compressed data URL (see Images below). Old teams may still hold a legacy Cloud Storage URL, which keeps rendering.                                                                                                                                             |
+| `teamAge`, `leagueRuleSet`, `defenseSize`, `pitchingFormat`      | enums              | Engine inputs                                                                                                                                                                                                                                                                                            |
+| `players` (subcollection)                                        | one doc per player | Roster — each entry carries `stats`, `pitching`, `comfortablePositions`, `restrictions`, `playerStatus` (no photo; see Images below). Also holds tournament subs, flagged `isSub` (see Tournament subs below). Lives in `teams/{teamId}/players/{playerId}` (Phase 3b)                                   |
+| `games` (subcollection)                                          | one doc per game   | Schedule + lineups + final box scores, in `teams/{teamId}/games/{gameId}` (Phase 3a). Slimmed before persistence (see `slimGame` in `src/utils/helpers.ts`) so embedded player objects stay `{id, name, number}`.                                                                                        |
+| `evaluationEvents`                                               | object[]           | **Dropped legacy field.** Eval rounds now live one doc each in the `evalRounds` subcollection and are assembled client-side into `teamData.evaluationEvents` by a subscription in `TeamProvider`; the rules ratchet the array so it can be removed but never recreated (see `docs/eval-authz-design.md`) |
+| `evalSchemaVersion`                                              | number             | Bumped when the schema changes; clients migrate on read                                                                                                                                                                                                                                                  |
+| `tryoutsOpen`, `tryoutsPhase`, `tryoutShareId`, `tryoutSessions` | tryouts state      | Drive the public portal and hold tryout grades. Signups and interest leads are per-entry docs in the `tryoutSignups` / `interestSignups` subcollections (Phase 1)                                                                                                                                        |
+| `pastSeasons`                                                    | object[]           | Stat history surviving `advanceSeason`                                                                                                                                                                                                                                                                   |
+| `lineupTemplates`                                                | object[]           | Saved presets (≤10). Slimmed like games on every write — a template straight off the engine was ~330 KB                                                                                                                                                                                                  |
 
 ### Tournament playing time
 
@@ -66,43 +64,43 @@ Per-user selector document: which teams this user belongs to and which one is ac
 A **sanitized public mirror** of the team, maintained by the coach client. The
 Tryouts Portal is an anonymous-auth surface, but Firestore rules grant read
 access per _document_, not per field — so letting the portal read the full team
-doc would expose evaluations, other families' contact info, member UIDs, and the
-join code. Instead the portal reads this mirror, which carries only branding +
+doc would expose evaluations, other families' contact info, and member UIDs.
+Instead the portal reads this mirror, which carries only branding +
 tryout config. The projection (the allowlist) is `buildPublicMirror` in
 `src/utils/helpers.ts`: `name`, the color triplet, `logoUrl`, `currentSeason`,
 `teamAge`, `tryoutsOpen`, `tryoutsPhase`, `tryoutShareId`, `tryoutDateSlug`,
 `tryoutDates`. It **never** contains roster, schedule, evaluations, signups,
-members, ownerId, coachRoles, or joinCode.
+members, or ownerId.
 
 Parent-form links resolve through `artifacts/{appId}/public/data/portalLinks/{slug}`
-(`{ teamId }`) — a create-once, get-only doc owned by the team's members — and
+(`{ teamId }`) — a create-once, get-only doc owned by the team's coach — and
 then this mirror **by id**, so another team can't hijack a link by publishing a
 mirror with the same share id (`resolvePortalTeam` in `src/utils/portalLinks.ts`;
 rollout phases in `docs/firebase-rules-rollout.md` §10). The mirror itself is
 **get-only**: it can be fetched by id but never listed or queried.
 
-When the head coach turns on **Show game and practice days on the form**
+When the coach turns on **Show game and practice days on the form**
 (Availability tab, `team.availabilityShowsSchedule`), the coach client also
 publishes `artifacts/{appId}/public/data/portalSchedules/{slug}`:
 `{ teamId, gameDays, practiceDays, updatedAt }`, bare `yyyy-mm-dd` dates for the
 next ~6 months and nothing else (`buildPortalSchedule` in
 `src/utils/portalSchedule.ts`). It is deliberately **not** in the mirror: the
 mirror is fetched by team id, which isn't a secret the way the form link is
-(and the mirror was listable when this shipped). This doc is get-only by its link, writable only by a
-member under the team's current share id **and** its owned `portalLinks` doc
+(and the mirror was listable when this shipped). This doc is get-only by its link, writable only by the
+coach under the team's current share id **and** its owned `portalLinks` doc
 (so a team that copies another's share id can't squat it), and is deleted when
 the coach turns the option off, turns Availability off, or rotates the link.
 
 #### Calendar subscription feed
 
-When the head coach creates a **calendar link** (Schedule tab), the team doc
-gets a `calendarFeedToken` (24 random bytes, head-coach-only in the rules) and
+When the coach creates a **calendar link** (Schedule tab), the team doc
+gets a `calendarFeedToken` (24 random bytes) and
 the coach client publishes
 `artifacts/{appId}/public/data/calendarFeeds/{teamId}.{token}`:
 `{ teamId, ics, updatedAt }`, where `ics` is the finished calendar text for the
 whole season — opponents, dates, times and fields, nothing about players
 (`buildCalendarFeedIcs` in `src/utils/calendarFeed.ts`). `useCalendarFeed`
-republishes it from any coach's open app when the schedule changes, and only
+republishes it from the coach's open app when the schedule changes, and only
 once the games on screen are server-confirmed, so a stale local cache can't
 roll subscribers back.
 
@@ -112,19 +110,19 @@ Firestore's REST API and returns the text as `text/calendar`, cached at the
 edge for five minutes. It holds no credentials: this doc is the **one read in
 the rules that needs no sign-in**, because a calendar app polling a link can't
 sign in. The token stands in for it — `get` only (ids can't be listed), visible
-only to the team's members, and the team id in the doc id means no other team
+only to the team's coach, and the team id in the doc id means no other team
 can publish under it. A token is only ever retired together with its feed:
 turning the link off deletes the doc and clears the token in **one commit**,
 deleting the team deletes the doc and the team doc in one commit, and the
 rules refuse either write while the feed still stands (`retiredFeedGone`). As
-two writes, another coach's open app could republish in between and strand a
+two writes, the app open on another device could republish in between and strand a
 public doc under a token nobody remembers. A link created later is a
 different one. Rollout notes in
 `docs/firebase-rules-rollout.md` §11.
 
 The mirror is upserted by an effect in `TeamProvider`
-(`src/providers/TeamProvider.tsx`) whenever a
-member's active team changes a mirrored field; a JSON guard skips no-op writes,
+(`src/providers/TeamProvider.tsx`) whenever the
+coach's active team changes a mirrored field; a JSON guard skips no-op writes,
 and the first snapshot backfills the doc for teams created before the mirror
 existed. Signups still write to the real team doc by id — those updates don't
 require client read access, so they work without exposing the doc.
@@ -157,7 +155,7 @@ to keep inline bytes small rather than offload them.
 
 ## Client layout
 
-The top level is deliberately concentrated rather than scattered: `src/App.tsx` (~1,300 lines) owns routing, the shell, and role/feature gating, while `src/providers/TeamProvider.tsx` (~3,500 lines) owns top-level state, every team mutation, and the auth/Firestore subscriptions. Three patterns make them readable:
+The top level is deliberately concentrated rather than scattered: `src/App.tsx` (~1,300 lines) owns routing, the shell, and feature gating, while `src/providers/TeamProvider.tsx` (~3,500 lines) owns top-level state, every team mutation, and the auth/Firestore subscriptions. Three patterns make them readable:
 
 1. **Context providers wrap the shell.**
    - `ToastProvider` — at the very top so tryouts portal can post toasts without a team
@@ -166,14 +164,13 @@ The top level is deliberately concentrated rather than scattered: `src/App.tsx` 
    - All three live in `src/providers/` (`TeamProvider.tsx`, `UIProvider.tsx`, `ToastProvider.tsx`) and are composed in `App.tsx`; consumer hooks (`useTeam`, `useUI`, `useToast`) live in `src/contexts.ts` so screens import only the hook.
 
 2. **Screen components live in `src/screens/`** and consume `useTeam()` / `useUI()`. Each tab is a single file:
-   - `HomeTab.tsx`, `RosterTab.tsx`, `ScheduleTab.tsx`, `LineupGrid.tsx`, `EvaluationTab.tsx`, `SettingsTab.tsx`, `TryoutsTab.tsx`, `AssistantEvalTab.tsx`
+   - `HomeTab.tsx`, `RosterTab.tsx`, `ScheduleTab.tsx`, `LineupGrid.tsx`, `EvaluationTab.tsx`, `SettingsTab.tsx`, `TryoutsTab.tsx`
    - `InGameView.tsx` is a full-bleed overlay (not a route) — opened when the user enters game-day mode
-   - Routed schedule sub-pages live in `src/screens/schedule/` — among them `GameLineupViewPage.tsx` (`/schedule/game/:gameId/lineup`), the read-only companion to the Game Command Center: same defense grid and batting order, no control that can rewrite them. `LineupGrid` renders itself inert whenever `onCellClick` is omitted, which is also what an assistant coach sees
+   - Routed schedule sub-pages live in `src/screens/schedule/` — among them `GameLineupViewPage.tsx` (`/schedule/game/:gameId/lineup`), the read-only companion to the Game Command Center: same defense grid and batting order, no control that can rewrite them. `LineupGrid` renders itself inert whenever `onCellClick` is omitted
    - `TryoutsPortal.tsx` is mounted on a separate route that bypasses `TeamProvider` entirely (anonymous-auth public surface)
 
 3. **Hooks under `src/hooks/`** carry extracted concern sets that don't need to live in `App.tsx`:
-   - `useTeamMembership.ts` — head/assistant role plumbing, view-as toggle
-   - `useInviteFlows.ts` — `regenerateJoinCode`, `joinTeamByCode`
+   - `useTeamLifecycle.ts` — create / switch / advance-season / delete team
    - `useImportExportFlows.ts` — CSV import/export, backup JSON
    - `useMainShellRouting.ts` — keeps the active tab, the game editor and the live game in sync with the URL. The URL wins on mount (a refresh or deep link stays where it is); after that a state change navigates, and a value adopted from the URL is never pushed back to it
 
@@ -268,22 +265,34 @@ Screen action     ←useTeam()── action callback ─────→ persistT
 
 - **Reads** stream in via two `onSnapshot` subscriptions in `TeamProvider`: one for the user's team list, one for the active team document.
 - **Writes** go through `persistTeam(updates)` (or `updateTeam` for optimistic UI). It slims `games` first, scrubs `undefined`, sets `syncStatus: "Saving"`, and commits with `{ merge: true }`.
-- **Array writes are concurrency-safe.** Mutations to the team arrays — `players`, `practices`, `tournaments`, `tryoutSessions`, and (as ops) `games` — go through `updateTeamArrays` (op-based: append / removeById / mapEntries resolved from the latest committed state; see `src/utils/teamArrayUpdates.ts`), and finance mutations through the analogous `updateFinances` (`src/utils/financeUpdates.ts`). Two coaches editing near-simultaneously can no longer erase each other's changes. `games` ops are additionally TRANSLATED at the provider (Phase 3a of `docs/firestore-data-migration.md`): the computed next-array is diffed against the assembled union (`src/utils/teamEntityDocs.ts`) into full-entry per-doc `set()`s / `delete()`s on the games subcollection, riding ONE `writeBatch` with the rest of the op list's team-doc payload — cascades like remove-player → strip-from-games stay atomic. Both paths preserve `persistTeam`'s gates (game slimming, `photoUrl` strip, roster-wipe guard) and its optimistic apply + guarded revert. The portal-written families are likewise no longer team arrays — tryout signups, interest leads, player-info and availability submissions each live as per-entry docs in their own subcollection (`src/utils/tryoutSignupDocs.ts`, Phases 1 + 1b), and eval rounds persist per-doc to the `evalRounds` subcollection via `saveEvalRound` / `deleteEvalRound` (`src/utils/evalRounds.ts`, used by `src/hooks/useEvaluationCrud.ts`) — inherently concurrency-safe.
-- **The active-team subscription retries once** on `permission-denied` — that catches the race where a fresh `members` write hasn't propagated to the rules engine yet.
-- **Nothing is written from a team that hasn't loaded.** In the commits between "the team id is known" and "its doc has arrived", `teamData` is still the default placeholder or the previous team's data. `loading` is derived (not set in an effect) so it is already true on that first render, and every write path — `persistTeam`, `updateTeamArrays`, the `teamPublic` mirror, the invite backfill, the legacy-owner auto-claim — refuses until the snapshot for THIS team id has been applied (`loadedTeamIdRef`). The auto-claim additionally waits for a server-confirmed doc and sends `ownerId` only. `gamesReady` / `playersReady` on the context say whether those per-doc lists have been delivered, so a screen can tell "not loaded yet" from "doesn't exist" on a deep link.
-- **Undo puts back the one thing that was removed.** Removing a player, game, practice or tournament offers Undo, and Undo is itself an op against the latest state: it re-adds the removed entry if it is still absent, and restores a field the cascade stripped (a lineup slot, a tournament link, a pitch plan) only where that field is still exactly as the cascade left it. It never writes a pre-delete copy of a whole list back, so anything another coach — or this one — did in the Undo window stays. Deleting a game that counted toward stats re-derives the season totals of the players with a line in it, in the same write.
-- **Deleting a team is one small batch.** `deleteTeamCmd` (owner only) first sweeps the subcollections in chunks, then commits the team doc together with its public siblings (`teamPublic`, the invite code, the portal link + schedule, the calendar feed) and a `deletedTeams/{teamId}` marker that stops the id being re-created. The marker is write-only for clients. Rules that predate it refuse the batch whole, so the command retries once with the old shape (team doc + calendar feed).
-- **GameChanger games get an id derived from the feed UID** (`gcGameIdForUid` in `src/utils/gcSync.ts`), so two coaches auto-syncing the same new event write the same doc instead of creating the game twice. Games already on the schedule keep their ids — matching is by `gcUid`.
+- **Array writes are concurrency-safe.** Mutations to the team arrays — `players`, `practices`, `tournaments`, `tryoutSessions`, and (as ops) `games` — go through `updateTeamArrays` (op-based: append / removeById / mapEntries resolved from the latest committed state; see `src/utils/teamArrayUpdates.ts`), and finance mutations through the analogous `updateFinances` (`src/utils/financeUpdates.ts`). Two devices editing near-simultaneously can no longer erase each other's changes. `games` ops are additionally TRANSLATED at the provider (Phase 3a of `docs/firestore-data-migration.md`): the computed next-array is diffed against the assembled union (`src/utils/teamEntityDocs.ts`) into full-entry per-doc `set()`s / `delete()`s on the games subcollection, riding ONE `writeBatch` with the rest of the op list's team-doc payload — cascades like remove-player → strip-from-games stay atomic. Both paths preserve `persistTeam`'s gates (game slimming, `photoUrl` strip, roster-wipe guard) and its optimistic apply + guarded revert. The portal-written families are likewise no longer team arrays — tryout signups, interest leads, player-info and availability submissions each live as per-entry docs in their own subcollection (`src/utils/tryoutSignupDocs.ts`, Phases 1 + 1b), and eval rounds persist per-doc to the `evalRounds` subcollection via `saveEvalRound` / `deleteEvalRound` (`src/utils/evalRounds.ts`, used by `src/hooks/useEvaluationCrud.ts`) — inherently concurrency-safe.
+- **The active-team subscription retries once** on `permission-denied` — that catches the race where a fresh sign-in or a just-created team hasn't reached the rules engine yet. A second refusal is checked against the server; if the server confirms the account is not on the team, the team comes off the account's list instead of raising an error.
+- **Nothing is written from a team that hasn't loaded.** In the commits between "the team id is known" and "its doc has arrived", `teamData` is still the default placeholder or the previous team's data. `loading` is derived (not set in an effect) so it is already true on that first render, and every write path — `persistTeam`, `updateTeamArrays`, the `teamPublic` mirror, the owner claim and the single-coach cleanup — refuses until the snapshot for THIS team id has been applied (`loadedTeamIdRef`). The claim and the cleanup additionally wait for a server-confirmed doc (see **One coach per team** below). `gamesReady` / `playersReady` on the context say whether those per-doc lists have been delivered, so a screen can tell "not loaded yet" from "doesn't exist" on a deep link.
+- **Undo puts back the one thing that was removed.** Removing a player, game, practice or tournament offers Undo, and Undo is itself an op against the latest state: it re-adds the removed entry if it is still absent, and restores a field the cascade stripped (a lineup slot, a tournament link, a pitch plan) only where that field is still exactly as the cascade left it. It never writes a pre-delete copy of a whole list back, so anything done on another device — or this one — in the Undo window stays. Deleting a game that counted toward stats re-derives the season totals of the players with a line in it, in the same write.
+- **Deleting a team is one small batch.** `deleteTeamCmd` (owner only) first sweeps the subcollections in chunks, then commits the team doc together with its public siblings (`teamPublic`, the portal link + schedule, the calendar feed) and a `deletedTeams/{teamId}` marker that stops the id being re-created. The marker is write-only for clients. Rules that predate it refuse the batch whole, so the command retries once with the old shape (team doc + calendar feed).
+- **GameChanger games get an id derived from the feed UID** (`gcGameIdForUid` in `src/utils/gcSync.ts`), so two devices auto-syncing the same new event write the same doc instead of creating the game twice. Games already on the schedule keep their ids — matching is by `gcUid`.
 
 ## Firestore rules → flows
 
-`firestore.rules` (~370 lines) encodes four overlapping permission lanes on the team doc:
+`firestore.rules` gives a team's private data to exactly one account, its coach:
 
-1. **Owner/member**: full read/write (`allow read, write: if isMember(resource.data)`)
-2. **Bootstrap**: `allow create` when `ownerId` matches the caller and the caller is a coach account (not an anonymous parent-form session) — used by `createTeam` and the `bootstrapDefaultTeam` fallback
-3. **Join by code**: `allow update` when only `members` + `coachRoles` (+ the `lastJoin` proof) change, and `lastJoin.code` equals the team's current `joinCode` — used by `joinTeamByCode` in `src/hooks/useInviteFlows.ts`. Coach accounts only. Codes resolve through `teamInvites/{code}`, which can be fetched one at a time but never listed
+1. **The coach**: the only account that can read or write a team's private data — the team doc's fields, and every subcollection under it. "The coach" is the owner (`ownerId`), with two carve-outs for teams that predate this rule: an account still listed in `members` that an older version recorded as a head coach, and the only account listed on a team with no `ownerId` yet. `isCoachOf` in `src/utils/teamAccess.ts` is the client's copy of the same three cases.
+2. **Reading the team doc itself** stays membership-based (`uid in members`, or the owner), because the team list is found with a `members array-contains uid` query and Firestore has to be able to prove that query against the rule. An account that is only listed gets the doc and nothing else — and the client never loads such a team (below).
+3. **Create**: `allow create` when `ownerId` is the caller, `members` is absent or exactly `[caller]`, the doc carries none of the retired sharing fields, and the caller is a coach account (not an anonymous parent-form session) — used by `createTeam`.
+4. **`members` can never grow** beyond the owner, and only the owner can shrink it. The retired fields (`coachRoles`, `joinCode`, `lastJoin`) can be removed but never set.
 
-Anonymous sessions belong to parents: the portals sign in anonymously and that session persists in the browser. The coach app treats one as signed out (`TeamProvider`'s auth listener), and the rules' `isCoachAccount()` keeps it out of team creation, joining, and invite lookups — it can read the `teamPublic` mirror and submit the forms, nothing else. 4. **Public tryouts**: `allow update` when only `tryoutSignups` changes and `tryoutsOpen == true` (and a sibling lane for `interestSignups`) — used by `TryoutsPortal.tsx` (anonymous-auth). There is deliberately **no** public _read_ of the team doc; the portal reads branding/config from the `teamPublic` mirror instead. The mirror has its own match block: `allow get` (never `list`) for any signed-in caller, `allow write` only for a member of the underlying team (verified via a `get()` on the real team doc).
+Anonymous sessions belong to parents: the portals sign in anonymously and that session persists in the browser. The coach app treats one as signed out (`TeamProvider`'s auth listener), and the rules' `isCoachAccount()` keeps it out of team creation — it can read the `teamPublic` mirror and submit the forms, nothing else. There is deliberately **no** public write to, or read of, the team doc: the parent forms write per-entry docs in their own subcollections and read branding/config from the `teamPublic` mirror. The mirror has its own match block: `allow get` (never `list`) for any signed-in caller, `allow write` only for the coach of the underlying team (verified via a `get()` on the real team doc).
+
+### One coach per team
+
+A team used to be shareable with other coaches. It is not any more, and `TeamProvider` handles what older data can still hold:
+
+- **A team the account is only listed on is never loaded.** When the active team's doc arrives and `isCoachOf` says it is not this account's, none of it is published and it never counts as the loaded team. On the server's word (not a cached copy) it also comes off `teams` and the account's stored list, and the next team becomes active. With more than one team on the list, the others are checked against the server once per session so one that is not the coach's never sits in the switcher. The lost-list recovery only restores teams the account coaches.
+- **Claim.** A team with no `ownerId` whose coach is the signed-in account is claimed with `updateDoc({ ownerId })` and nothing else.
+- **Cleanup (owner only).** If `members` lists anyone else, or the doc still has `coachRoles` / `joinCode` / `lastJoin`, ONE `updateDoc` sets `members: [owner]` and deletes the three fields; the old join code's lookup doc (`teamInvites/{CODE}`) is then deleted, best-effort.
+- **Assistant evaluations.** Evaluations filed by assistant coaches — an eval round marked `coachRole: "Assistant"`, and a tryout grade entry that is someone else's and not marked `"Head"` (`src/utils/coachEvaluations.ts`) — are left out where data enters the app: the eval-rounds subscription, the team-doc snapshot (`tryoutGradeEntries` and the grades inside `tryoutSessions`) and a backup import. Scoring only ever sees the coach's own. The owner's app then deletes them from storage: the rounds in batches of at most 400, the tryout entries with one field-path write that names each key.
+
+The claim, the cleanup and the deletion all wait for the team doc to be delivered **from the server** for the **current** team; the deletion also waits for the eval-rounds subscription to be server-confirmed for that team, and for a claim (if one was needed) to be acknowledged. Each is tried once per team per session and nothing about the attempt is stored: a refusal — for instance from rules that have not caught up with the client yet — is logged, never shown, and tried again on the next load.
 
 User settings docs are uid-scoped: `allow read, write: if request.auth.uid == uid`.
 
@@ -302,11 +311,11 @@ The evaluation system has migrated repeatedly (currently through v11). The migra
 
 ## First-run UX
 
-A brand-new signed-in user has no team yet. Instead of auto-creating "My Team" (which produced throwaway teams for anyone whose intent was to join via a code), `TeamProvider` exposes `needsWelcomeChooser` and `MainShell` redirects every path to the full-screen `/welcome` page (`WelcomePage`) with both Join and Create paths visible. The page is inescapable until one action succeeds; once `teams.length > 0` the wildcard route bounces `/welcome` home. `?join=<code>` URLs still bypass the welcome page entirely — those land in the join redemption effect which can also fall back to `bootstrapDefaultTeam()` on lookup failure.
+A brand-new signed-in user has no team yet. `TeamProvider` exposes `needsWelcomeChooser` (signed in, team list delivered without error, and empty) and `MainShell` redirects every path to the full-screen `/welcome` page (`WelcomePage`), where they create their team. The page is inescapable until that succeeds; once `teams.length > 0` the wildcard route bounces `/welcome` home. An account whose only listed team turns out not to be its own (see **One coach per team**) lands here too.
 
 ## Where things are NOT
 
-- **One subcollection: `evalRounds`.** Roster and schedule live on the single team document, but eval rounds live per-author at `teams/{teamId}/evalRounds/{roundId}` — authorization-scoped in `firestore.rules` (an assistant reads/edits only their own rounds; a head manages all) and assembled client-side into `teamData.evaluationEvents` by a role-scoped subscription in `TeamProvider` (see `docs/eval-authz-design.md`). Adding a subcollection has been considered for `tryoutSignups` (write-heavy on portal opens) but isn't done.
+- **Eval rounds are one doc each** at `teams/{teamId}/evalRounds/{roundId}`, assembled client-side into `teamData.evaluationEvents` by a subscription in `TeamProvider` (see `docs/eval-authz-design.md`). A new round must carry the writer's own uid as `evaluatorId`.
 - **Service worker / PWA.** One worker, one registration. `vite-plugin-pwa` runs in `injectManifest` mode: it builds `src/service-worker.js` into `dist/service-worker.js` and bakes in the precache manifest (every hashed JS/CSS/HTML/PNG/SVG/woff2 the build emitted), but `injectRegister: null` stops it from also injecting a `registerSW.js` — registration happens only in `src/utils/serviceWorker.ts`, called from `src/index.tsx`. The worker serves navigations **network first** (a coach with signal always gets the newest deploy; the precached `index.html` is the offline fallback), precached assets cache-first, and other same-origin GETs stale-while-revalidate; cross-origin, `/api/*` and `/__/*` bypass it. It also owns the `notificationclick` handler behind game-day reminders. Firestore still needs network for live data — the SW covers the app shell only, not data offline. `manifest.json` also enables Add to Home Screen.
 - **No Cloud Functions.** Everything is client + rules. The two files under `api/` are Vercel functions, and neither holds a credential: `gc-schedule.js` proxies GameChanger's calendar feed past CORS, and `calendar.js` serves the team's published calendar feed (see Calendar subscription feed above).
 - **No state management library.** Two React contexts and `useReducer`-free `useState`/`useCallback` patterns carry it.

@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Icons } from "../../icons";
 import { useTeam, useUI } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
@@ -9,11 +9,10 @@ import { formatRoundName, type EvalRound } from "../../utils/evalScoring";
 
 // /evaluation/rounds — every saved round with Select (jump to review/edit)
 // and a two-tap-armed delete. Converted from the "Manage Rounds" A11yDialog
-// per the app-wide modals→pages rule. Head-only: rounds here are the head's
-// own saves.
+// per the app-wide modals→pages rule.
 export const EvalRoundsPage = memo(() => {
   const navigate = useNavigate();
-  const { team, user, deleteEvaluation, currentRole } = useTeam();
+  const { team, user, deleteEvaluation } = useTeam();
   const { selectedRoundId, setSelectedRoundId } = useUI();
   const back = useBackOrFallback("/evaluation");
   // Per-row armed-state id for the two-tap delete confirm.
@@ -24,10 +23,6 @@ export const EvalRoundsPage = memo(() => {
       headEvalRounds((team.evaluationEvents || []) as EvalRound[], user?.uid),
     [team.evaluationEvents, user?.uid],
   );
-
-  if (currentRole === "assistant") {
-    return <Navigate to="/evaluation" replace />;
-  }
 
   return (
     <PageShell eyebrow="Evaluation" title="Your Saved Rounds" onBack={back}>

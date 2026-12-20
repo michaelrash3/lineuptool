@@ -16,7 +16,7 @@ import type { Game, Tournament } from "../../types";
 export const TournamentCreatePage = memo(() => {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { team, currentRole, addTournament } = useTeam();
+  const { team, addTournament } = useTeam();
   const back = useBackOrFallback("/schedule");
 
   const games: Game[] = useMemo(() => team.games || [], [team.games]);
@@ -45,7 +45,7 @@ export const TournamentCreatePage = memo(() => {
     () => new Set(seed?.gameIds || []),
   );
 
-  if (!featureEnabled(team, "tournaments") || currentRole === "assistant") {
+  if (!featureEnabled(team, "tournaments")) {
     return <Navigate to="/schedule" replace />;
   }
 
