@@ -42,7 +42,9 @@ function mergeBeforeSingleCoach(
     if (
       e.tryoutSignupId ||
       e.tryoutSessionId ||
-      e.coachRole !== "Assistant" ||
+      // (The round type no longer admits "Assistant"; the cast is the only
+      // change from the original.)
+      (e.coachRole as string | undefined) !== "Assistant" ||
       !e.evaluatorId
     )
       continue;

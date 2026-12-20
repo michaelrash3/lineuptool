@@ -1,8 +1,7 @@
 // src/hooks/useTeamLifecycle.ts
 // Team lifecycle commands (switch / create / advance-season / upload-logo /
-// delete / leave) extracted from TeamProvider. Pure DI: component state and
-// setters are injected; Firestore + season-rollover utilities are imported
-// directly. Logic is verbatim; the provider destructures the same six commands.
+// delete) extracted from TeamProvider. Pure DI: component state and setters
+// are injected; Firestore + season-rollover utilities are imported directly.
 import { useCallback } from "react";
 import type { User } from "firebase/auth";
 import {
@@ -12,10 +11,6 @@ import {
   getDoc,
   getDocs,
   writeBatch,
-  updateDoc,
-  arrayRemove,
-  deleteField,
-  FieldPath,
 } from "firebase/firestore";
 import type { DocumentReference } from "firebase/firestore";
 import { db, appId } from "../firebase";
@@ -171,8 +166,7 @@ const patchOutcomeWithinReportWindow = async (
 // Delete every doc in a team's evalRounds subcollection (batched). The
 // eval-rounds twin of deleteAllSignupDocs, for team deletion only: rounds
 // hold per-player grades and notes, and — like every subcollection — they do
-// not go when the team doc does. Listing and deleting them all is the head's
-// lane in the rules, which the owner deleting the team always is.
+// not go when the team doc does.
 const EVAL_SWEEP_BATCH_SIZE = 400;
 const deleteAllEvalRounds = async (teamId: string): Promise<number> => {
   const snap = await getDocs(
@@ -197,8 +191,8 @@ const deleteAllEvalRounds = async (teamId: string): Promise<number> => {
   return refs.length;
 };
 
-// A value that can be used as a Firestore doc id as-is (a join code, a share
-// slug). Anything else is skipped rather than allowed to throw mid-delete.
+// A value that can be used as a Firestore doc id as-is (a share slug).
+// Anything else is skipped rather than allowed to throw mid-delete.
 const isPlainDocId = (id: string): boolean =>
   id.length > 0 &&
   id.length <= 200 &&
@@ -207,13 +201,12 @@ const isPlainDocId = (id: string): boolean =>
   id !== ".." &&
   !/^__.*__$/.test(id);
 
-// May team `teamId`'s delete take this sibling doc with it? The invite, the
-// parent-form link and the form schedule are keyed by a VALUE the team holds
-// (its join code, its share id), not by its id — and each stores which team
-// it belongs to. A team that came to hold another team's share id (a backup
-// of team A restored into team B used to carry it) must not take A's live
-// parent-form link down when B is deleted: the same coach is on both teams,
-// so the rules would allow it. Only a positive "this names another team"
+// May team `teamId`'s delete take this sibling doc with it? The parent-form
+// link and the form schedule are keyed by a VALUE the team holds (its share
+// id), not by its id — and each stores which team it belongs to. A team that
+// came to hold another team's share id (a backup of team A restored into
+// team B used to carry it) must not take A's live parent-form link down when
+// B is deleted: the same coach has both teams, so the rules would allow it. Only a positive "this names another team"
 // vetoes the delete; a missing doc is a harmless no-op in the batch, and an
 // unreadable one (offline) is left to the rules, which resolve the doc's own
 // teamId on the server.
@@ -467,7 +460,7 @@ export const useTeamLifecycle = ({
         `\n\n` +
         `A backup file downloads first so you can restore if needed. This cannot be undone.`;
 
-      // The Advance Season page already walked the head through every
+      // The Advance Season page already walked the coach through every
       // marking and showed a full summary, so the confirm here is a
       // duplicate gate when the call came from the wizard. Direct
       // callers (anywhere besides that page) still see the confirm
@@ -813,8 +806,8 @@ export const useTeamLifecycle = ({
       // Everything below DESTROYS data that only the season patch above makes
       // obsolete — last season's eval rounds, tryout signups and games. It
       // used to run unconditionally, straight after the patch was issued:
-      // when the rules rejected the patch (a session whose head role had been
-      // removed, an oversized doc) the season was rolled back on screen while
+      // when the rules rejected the patch (a stale session, an oversized doc)
+      // the season was rolled back on screen while
       // the rounds and signups were already gone, with "restore the backup"
       // unable to bring either back. So the sweeps now WAIT for the patch:
       //   - rejected  → nothing is deleted; say so and stop.
@@ -829,19 +822,18 @@ export const useTeamLifecycle = ({
         toast.push({
           kind: "error",
           title: "Season not advanced",
-          message: `The save was rejected, so ${archivedSeason} is still the current season and nothing was deleted. Check your connection and that you're still a head coach on this team, then try again.`,
+          message: `The save was rejected, so ${archivedSeason} is still the current season and nothing was deleted. Check your connection, then try again.`,
           duration: 0,
         });
 
       const runSweeps = async () => {
         if (!activeTeamId) return;
         // Season reset of eval rounds, per-doc in the evalRounds subcollection:
-        // the closing season's rounds are deleted (the head may delete any
-        // round) and the preseason seed is written as a fresh subcollection
+        // the closing season's rounds are deleted and the preseason seed is written as a fresh subcollection
         // doc — the legacy array key is omitted from updateTeam entirely so the
         // advance never recreates the dropped field (the rules reject that).
         //
-        // Failures are surfaced rather than swallowed so the head knows the
+        // Failures are surfaced rather than swallowed so the coach knows the
         // reset was partial.
         const deletions: Promise<void>[] = [];
         for (const ev of teamData.evaluationEvents || []) {
@@ -896,7 +888,7 @@ export const useTeamLifecycle = ({
         // Deliberately ordered AFTER the season patch is issued so a rejected
         // team-doc write doesn't find the signups already destroyed — the same
         // shrunken-but-open window as the eval-rounds reset above. Failures
-        // are surfaced rather than swallowed so the head knows the reset was
+        // are surfaced rather than swallowed so the coach knows the reset was
         // partial, but only within a bounded window: a coach advancing the
         // season from a dead-zone field would otherwise sit on this await
         // until they reconnect (failuresWithinReportWindow).
@@ -1040,18 +1032,15 @@ export const useTeamLifecycle = ({
   const deleteTeamCmd = useCallback(async () => {
     if (!user || teams.length <= 1) return;
     // Owner only, checked BEFORE anything is destroyed. The rules let only the
-    // owner delete the team doc — but every sweep below is a member-level
-    // delete, and they run first. A co-head (who sees this button too) used to
-    // get as far as wiping the roster, schedule and every family's signup
-    // before the last step was refused: "Delete failed", on a team that had
-    // just been hollowed out. An unloaded team (no ownerId on the placeholder)
-    // is refused the same way.
+    // owner delete the team doc, and it is the LAST write: without this check
+    // every sweep below would already have wiped the roster, schedule and
+    // every family's signup by the time it was refused. An unloaded team (no
+    // ownerId on the placeholder) is refused the same way.
     if (teamDataRef.current?.ownerId !== user.uid) {
       toast.push({
         kind: "error",
-        title: "Only the team owner can delete this team",
-        message:
-          "Nothing was deleted. You can leave the team instead, or ask the coach who created it to delete it.",
+        title: "This team can't be deleted from this account",
+        message: "Nothing was deleted.",
       });
       return;
     }
@@ -1072,7 +1061,7 @@ export const useTeamLifecycle = ({
       // lead, player-info and availability submission (real family names,
       // emails and phone numbers) would outlive the team forever. Swept
       // FIRST, while the team doc still exists: the
-      // subcollection delete rule resolves membership by reading that parent
+      // subcollection delete rule resolves the coach by reading that parent
       // doc, so anything still here after the team doc is gone can never be
       // deleted by a client again.
       //
@@ -1089,7 +1078,7 @@ export const useTeamLifecycle = ({
       // Awaited to COMPLETION, deliberately NOT through
       // failuresWithinReportWindow. This is the one caller that destroys the
       // parent doc the sweep's own delete rule depends on: every
-      // subcollection rule resolves membership via get() on the team doc, so
+      // subcollection rule resolves the coach via get() on the team doc, so
       // a delete enqueued after the parent is gone evaluates get() -> null
       // and is denied PERMANENTLY — unreadable and undeletable by any client,
       // with no Admin-SDK path in this app. deleteAllSignupDocs opens with an
@@ -1116,11 +1105,11 @@ export const useTeamLifecycle = ({
       ).length;
 
       // The team's PUBLIC sibling docs. Each one's delete rule resolves
-      // membership through the team doc, so — like the calendar feed — they
-      // must go in the SAME commit as the team doc: deleted earlier, another
-      // coach's open app republishes them before the team doc goes; left for
-      // later, nobody can ever remove them, and a public tryout page, a join
-      // code and a parent-form link outlive the team they point at.
+      // the coach through the team doc, so — like the calendar feed — they
+      // must go in the SAME commit as the team doc: deleted earlier, the app
+      // open on another device republishes them before the team doc goes;
+      // left for later, nobody can ever remove them, and a public tryout page
+      // and a parent-form link outlive the team they point at.
       const team = teamDataRef.current || {};
       const teamRef = doc(
         db,
@@ -1149,32 +1138,14 @@ export const useTeamLifecycle = ({
         teamId,
       );
       // Keyed by a value the team holds — the same spelling the provider
-      // publishes them under (invite backfill / portal-link backfill).
-      const joinCode = String(team.joinCode || "")
-        .trim()
-        .toUpperCase();
+      // publishes them under (portal-link backfill).
       const shareId = String(team.tryoutShareId || "").trim();
-      const valueKeyed: DocumentReference[] = [
-        ...(isPlainDocId(joinCode)
-          ? [
-              doc(
-                db,
-                "artifacts",
-                appId,
-                "public",
-                "data",
-                "teamInvites",
-                joinCode,
-              ),
-            ]
-          : []),
-        ...(isPlainDocId(shareId)
-          ? [
-              portalLinkRef(db, appId, shareId),
-              portalScheduleRef(db, appId, shareId),
-            ]
-          : []),
-      ];
+      const valueKeyed: DocumentReference[] = isPlainDocId(shareId)
+        ? [
+            portalLinkRef(db, appId, shareId),
+            portalScheduleRef(db, appId, shareId),
+          ]
+        : [];
       const elsewhere = await Promise.all(
         valueKeyed.map((ref) => siblingBelongsElsewhere(ref, teamId)),
       );
@@ -1183,7 +1154,7 @@ export const useTeamLifecycle = ({
         ...valueKeyed.filter((_ref, i) => !elsewhere[i]),
       ];
 
-      // ONE small commit: feed, siblings, tombstone, team doc (7 writes at
+      // ONE small commit: feed, siblings, tombstone, team doc (6 writes at
       // most — every sibling rule reads the team doc, and a commit is capped
       // on those reads, which is why the subcollections are swept above in
       // their own batches rather than here).
@@ -1255,96 +1226,11 @@ export const useTeamLifecycle = ({
     }
   }, [user, teams, activeTeamId, teamDataRef, toast, confirm]);
 
-  const leaveTeamCmd = useCallback(async () => {
-    if (!user || teams.length <= 1) return;
-    const ok = await confirm({
-      title: "Leave this team?",
-      message: "A coach can re-invite you with a join code later.",
-      confirmLabel: "Leave Team",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      const teamRef = doc(
-        db,
-        "artifacts",
-        appId,
-        "public",
-        "data",
-        "teams",
-        activeTeamId!,
-      );
-      // Atomic self-removal: arrayRemove drops only this user without a
-      // read-modify-write of the whole members array, so a concurrent join
-      // can't be clobbered. The selfRemoveOnly() rule permits exactly this.
-      //
-      // The leaver's own coachRoles entry goes with them (one key, by field
-      // path — never the roles map): left behind, a co-head who walked away
-      // still read as "head" in the roles list and in anything that trusted
-      // the map without checking membership. Only when this device knows of
-      // an entry, so the write names nothing that isn't there. Rules that
-      // predate that allowance refuse the two-field write whole, so on a
-      // refusal it is retried ONCE as the members-only write every rules
-      // version accepts — leaving must never be blocked by a pending deploy.
-      const roles = teamDataRef.current?.coachRoles;
-      const hasRole =
-        !!roles &&
-        typeof roles === "object" &&
-        Object.prototype.hasOwnProperty.call(roles, user.uid);
-      if (hasRole) {
-        try {
-          // FieldPath, not "coachRoles.<uid>": a dotted string path would
-          // split on any "." inside the uid.
-          await updateDoc(
-            teamRef,
-            "members",
-            arrayRemove(user.uid),
-            new FieldPath("coachRoles", user.uid),
-            deleteField(),
-          );
-        } catch (e) {
-          if (errCode(e) !== "permission-denied") throw e;
-          await updateDoc(teamRef, { members: arrayRemove(user.uid) });
-        }
-      } else {
-        await updateDoc(teamRef, { members: arrayRemove(user.uid) });
-      }
-      const userRef = doc(
-        db,
-        "artifacts",
-        appId,
-        "users",
-        user.uid,
-        "settings",
-        "teams",
-      );
-      // Same server-merge rule as deleteTeamCmd: leaving one team must never
-      // rewrite the settings list from local state and orphan the others.
-      const remaining = mergeTeamEntries(
-        await readServerTeamList(userRef),
-        teams,
-      ).filter((t) => t.id !== activeTeamId);
-      await setDoc(
-        userRef,
-        { teams: remaining, activeTeamId: remaining[0]?.id || null },
-        { merge: true },
-      );
-      toast.push({ kind: "success", title: "Left team" });
-    } catch (e) {
-      toast.push({
-        kind: "error",
-        title: "Could not leave",
-        message: errMessage(e),
-      });
-    }
-  }, [user, teams, activeTeamId, teamDataRef, toast, confirm]);
-
   return {
     switchTeam,
     createTeam,
     advanceSeason,
     uploadLogo,
     deleteTeamCmd,
-    leaveTeamCmd,
   };
 };

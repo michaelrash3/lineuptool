@@ -1173,7 +1173,7 @@ export const TryoutsTab = memo(() => {
       });
       return;
     }
-    saveTryoutEvaluation?.(signup.id, grades, "Head", signup.tryoutDate);
+    saveTryoutEvaluation?.(signup.id, grades, signup.tryoutDate);
     toast.push({ kind: "success", title: "Tryout eval saved" });
   };
 
@@ -1189,7 +1189,7 @@ export const TryoutsTab = memo(() => {
       toast.push({ kind: "info", title: "Nothing recorded yet" });
       return;
     }
-    saveTryoutEvaluations?.(entries, "Head");
+    saveTryoutEvaluations?.(entries);
     toast.push({
       kind: "success",
       title: `${entries.length} tryout eval${entries.length === 1 ? "" : "s"} saved`,

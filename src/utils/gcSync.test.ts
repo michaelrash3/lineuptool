@@ -48,7 +48,7 @@ describe("mergeGcEventsIntoGames", () => {
     expect(typeof games[0].id).toBe("string");
   });
 
-  // Two coaches open the Schedule tab the morning a game appears in the feed.
+  // Two devices are on the Schedule tab the morning a game appears in the feed.
   // Both auto-sync from a schedule that doesn't have it yet. A random id gave
   // each device its own doc — the same game twice. A derived id makes both
   // writes land on one doc.

@@ -13,6 +13,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  writeBatch,
   type Firestore,
   type Query,
   type DocumentData,
@@ -116,6 +117,27 @@ export const deleteEvalRound = (
   teamId: string,
   roundId: string,
 ): Promise<void> => deleteDoc(evalRoundRef(db, appId, teamId, roundId));
+
+// Delete many rounds by id, in batches (a Firestore batch is capped; 400
+// leaves headroom). Returns one promise per batch, each REJECTING if its
+// batch was refused, so the caller decides what a partial failure means. An
+// empty id list writes nothing.
+const EVAL_ROUND_DELETE_BATCH_SIZE = 400;
+export const deleteEvalRoundsById = (
+  db: Firestore,
+  appId: string,
+  teamId: string,
+  roundIds: readonly string[],
+): Promise<void>[] => {
+  const commits: Promise<void>[] = [];
+  for (let i = 0; i < roundIds.length; i += EVAL_ROUND_DELETE_BATCH_SIZE) {
+    const batch = writeBatch(db);
+    for (const id of roundIds.slice(i, i + EVAL_ROUND_DELETE_BATCH_SIZE))
+      batch.delete(evalRoundRef(db, appId, teamId, id));
+    commits.push(batch.commit());
+  }
+  return commits;
+};
 
 // ---- Migration long tail (docs/eval-authz-design.md) ------------------------
 // The cutover is complete, but a team not opened since it shipped may still

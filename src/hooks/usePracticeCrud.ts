@@ -11,7 +11,7 @@ import type { TeamArrayUpdate } from "../utils/teamArrayUpdates";
 
 // Practice CRUD, mirroring useGameCrud's shape. Practice writes go through the
 // injected updateTeamArrays (narrow per-op Firestore writes so concurrent
-// edits by two coaches can't clobber each other); the drill library — team
+// edits from two devices can't clobber each other); the drill library — team
 // config, not one of the concurrency-safe arrays — stays on updateTeam. No
 // coupling to the lineup engine.
 interface UsePracticeCrudArgs {
@@ -122,7 +122,7 @@ export const usePracticeCrud = ({
           label: "Undo",
           // Undo re-adds THIS practice (an append — arrayUnion on the server)
           // if it is still gone. It used to write the whole pre-delete list
-          // back, which deleted a practice another coach had added while the
+          // back, which deleted a practice added on another device while the
           // toast was up and reverted any attendance saved since.
           onClick: () => {
             const now: Practice[] = teamDataRef.current.practices || [];

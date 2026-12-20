@@ -11,6 +11,10 @@ vi.mock("firebase/firestore", () => ({
   deleteDoc: vi.fn(() => Promise.resolve()),
   updateDoc: vi.fn(() => Promise.resolve()),
   deleteField: vi.fn(() => ({ __deleteField: true })),
+  writeBatch: vi.fn(() => ({
+    delete: vi.fn(),
+    commit: vi.fn(() => Promise.resolve()),
+  })),
 }));
 
 import {
@@ -19,8 +23,15 @@ import {
   backfillOwnEvalRounds,
   allLegacyRoundsMigrated,
   dropEvalEventsArray,
+  deleteEvalRoundsById,
 } from "./evalRounds";
-import { collection, doc, setDoc, updateDoc } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from "firebase/firestore";
 import type { EvaluationEvent } from "../types";
 
 const db = {} as never;
@@ -194,5 +205,65 @@ describe("dropEvalEventsArray", () => {
     await expect(dropEvalEventsArray(db, "app1", "team1")).rejects.toThrow(
       "offline",
     );
+  });
+});
+
+describe("deleteEvalRoundsById", () => {
+  const batches = () =>
+    (writeBatch as any).mock.results.map((r: any) => r.value) as Array<{
+      delete: { mock: { calls: any[][] } };
+      commit: { mock: { calls: any[][] } };
+    }>;
+
+  it("writes nothing for an empty list", () => {
+    (writeBatch as any).mockClear();
+    expect(deleteEvalRoundsById(db, "app1", "team1", [])).toEqual([]);
+    expect(writeBatch).not.toHaveBeenCalled();
+  });
+
+  it("deletes each round's own doc in ONE batch when they fit", async () => {
+    (writeBatch as any).mockClear();
+    const commits = deleteEvalRoundsById(db, "app1", "team1", ["a", "b"]);
+    expect(commits).toHaveLength(1);
+    await Promise.all(commits);
+    const [batch] = batches();
+    expect(batch.delete.mock.calls.map((c) => c[0])).toEqual([
+      { __doc: "artifacts/app1/public/data/teams/team1/evalRounds/a" },
+      { __doc: "artifacts/app1/public/data/teams/team1/evalRounds/b" },
+    ]);
+    expect(batch.commit.mock.calls).toHaveLength(1);
+  });
+
+  it("never puts more than 400 deletes in a batch", () => {
+    (writeBatch as any).mockClear();
+    const ids = Array.from({ length: 901 }, (_, i) => `r${i}`);
+    const commits = deleteEvalRoundsById(db, "app1", "team1", ids);
+    expect(commits).toHaveLength(3);
+    const sizes = batches().map((b) => b.delete.mock.calls.length);
+    expect(sizes).toEqual([400, 400, 101]);
+    // Every id exactly once, in order.
+    expect(
+      batches().flatMap((b) =>
+        b.delete.mock.calls.map((c) => c[0].__doc.split("/").pop()),
+      ),
+    ).toEqual(ids);
+  });
+
+  it("rejects the batch that was refused and still reports the others", async () => {
+    (writeBatch as any).mockClear();
+    (writeBatch as any)
+      .mockImplementationOnce(() => ({
+        delete: vi.fn(),
+        commit: vi.fn(() => Promise.reject(new Error("denied"))),
+      }))
+      .mockImplementationOnce(() => ({
+        delete: vi.fn(),
+        commit: vi.fn(() => Promise.resolve()),
+      }));
+    const ids = Array.from({ length: 401 }, (_, i) => `r${i}`);
+    const settled = await Promise.allSettled(
+      deleteEvalRoundsById(db, "app1", "team1", ids),
+    );
+    expect(settled.map((r) => r.status)).toEqual(["rejected", "fulfilled"]);
   });
 });

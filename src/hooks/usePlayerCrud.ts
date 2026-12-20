@@ -16,7 +16,7 @@ import type { TeamArrayUpdate } from "../utils/teamArrayUpdates";
 // Roster/player CRUD extracted from App.tsx's TeamProvider. Pure persistence
 // (add/update/remove a player) with no engine or UI-bridge coupling — writes
 // through the injected updateTeamArrays (narrow per-op Firestore writes so
-// concurrent edits by two coaches can't clobber each other), mirroring
+// concurrent edits from two devices can't clobber each other), mirroring
 // useGameCrud.
 interface UsePlayerCrudArgs {
   // Ref to the freshest team (see TeamProvider.teamDataRef): callbacks
@@ -304,11 +304,9 @@ export const usePlayerCrud = ({
           : []),
       ]);
       if (db && appId && teamId) {
-        // Per-doc grade strip, best-effort hygiene: the rules let the head
-        // update any round but an assistant only their own, so a failure here
-        // (assistant removing a player graded by someone else) is swallowed —
-        // the orphaned grades are keyed by a now-unused player id and never
-        // surface anywhere.
+        // Per-doc grade strip, best-effort hygiene: a failure here is
+        // swallowed — the orphaned grades are keyed by a now-unused player id
+        // and never surface anywhere.
         for (const ev of prevEvents as EvaluationEvent[]) {
           const stripped = stripFromEvent(ev);
           if (stripped !== ev) {
@@ -329,7 +327,7 @@ export const usePlayerCrud = ({
           // Undo puts back WHAT THIS REMOVAL TOOK OUT, onto the team as it is
           // when the coach taps it — never the pre-delete arrays. It used to
           // write those back whole, and the toast stays up for ten seconds:
-          // a player another coach added in that window was deleted (absent
+          // a player added on another device in that window was deleted (absent
           // from the snapshot reads as "removed"), a score entered since was
           // reverted, a game added since was dropped. So, per entity:
           //   - the roster row is re-added if it is still gone;

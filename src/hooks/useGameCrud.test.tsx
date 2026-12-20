@@ -215,7 +215,7 @@ describe("useGameCrud", () => {
 
   it("Undo of a deleted game never deletes or reverts what happened since", async () => {
     // Undo used to write the pre-delete games array back whole: a game
-    // another coach added while the toast was up was deleted, and a score
+    // added on another device while the toast was up was deleted, and a score
     // entered since went back to blank.
     const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
       games: [

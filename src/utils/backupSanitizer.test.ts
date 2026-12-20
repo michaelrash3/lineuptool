@@ -133,10 +133,10 @@ describe("sanitizeBackup", () => {
       COACH,
     );
     const fin = data.finances as any;
-    expect(fin.incomes[0].date).toBe(TODAY, COACH);
-    expect(fin.incomes[1].date).toBe(TODAY, COACH);
+    expect(fin.incomes[0].date).toBe(TODAY);
+    expect(fin.incomes[1].date).toBe(TODAY);
     expect(fin.incomes[2].date).toBe("2026-04-01");
-    expect(fin.expenses[0].date).toBe(TODAY, COACH);
+    expect(fin.expenses[0].date).toBe(TODAY);
     expect(repairedFinanceDates).toBe(3);
   });
 
@@ -156,7 +156,7 @@ describe("sanitizeBackup", () => {
     );
     const sponsorships = (data.finances as any).sponsorships;
     expect("date" in sponsorships[0]).toBe(false);
-    expect(sponsorships[1].date).toBe(TODAY, COACH);
+    expect(sponsorships[1].date).toBe(TODAY);
     expect(repairedFinanceDates).toBe(1);
   });
 

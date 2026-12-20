@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 //
 // Original harness notes follow.
 //
-// Coverage for the "another coach changed this game" warning in UIProvider.
+// Coverage for the "this game changed on another device" warning in UIProvider.
 //
 // The warning used to fire on EVERY save. The editor holds whole player
 // objects straight off the engine; persistTeam slims them to

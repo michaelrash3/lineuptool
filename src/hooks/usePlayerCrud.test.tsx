@@ -185,7 +185,8 @@ describe("usePlayerCrud", () => {
     });
 
     it("Undo never deletes or reverts what happened since the removal", async () => {
-      // The toast stays up for ten seconds, and other coaches keep working.
+      // The toast stays up for ten seconds, and edits keep arriving from
+      // another device.
       // Undo used to write the pre-delete players and games arrays back
       // whole: a player added since was deleted, a game added since was
       // dropped, and every game went back to how it looked before.
@@ -198,7 +199,7 @@ describe("usePlayerCrud", () => {
       );
       const since = {
         ...afterDelete,
-        // Another coach added a player...
+        // Another device added a player...
         players: [...afterDelete.players, { id: "p3", name: "Zoe" }],
         games: [
           {

@@ -318,20 +318,6 @@ export const buildSampleTeam = () => {
     defenseSize: "9",
     currentSeason: "Fall 2026",
     ownerId: "coach-sample",
-    coaches: [
-      {
-        uid: "coach-sample",
-        name: "Coach Sample",
-        role: "head",
-        email: "coach@example.com",
-      },
-      {
-        uid: "coach-assistant",
-        name: "Assistant Pat",
-        role: "assistant",
-        email: "pat@example.com",
-      },
-    ],
     players,
     games,
     practices,

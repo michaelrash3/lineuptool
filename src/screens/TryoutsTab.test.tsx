@@ -318,7 +318,6 @@ describe("TryoutsTab", () => {
     expect(saveTryoutEvaluation).toHaveBeenCalledWith(
       "s1",
       { approach: 4 },
-      "Head",
       "2026-08-01",
     );
   });
