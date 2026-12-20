@@ -15,7 +15,7 @@ const setup = (team: any = {}) =>
         <Route path="*" element={<Where />} />
       </Routes>
     </MemoryRouter>,
-    { team: { currentRole: "head", team: { currentSeason: "2026", ...team } } },
+    { team: { team: { currentSeason: "2026", ...team } } },
   );
 
 const card = (title: RegExp) =>

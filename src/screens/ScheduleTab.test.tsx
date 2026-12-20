@@ -64,7 +64,6 @@ const renderGameEditor = (
     teamAge?: string;
     players?: any[];
     battingLineup?: any[];
-    role?: "head" | "assistant";
     game?: Record<string, any>;
     attendance?: Record<string, boolean>;
     noLineup?: boolean;
@@ -103,7 +102,6 @@ const renderGameEditor = (
           ...over.team,
         },
         record: { wins: 0, losses: 0, ties: 0 },
-        currentRole: over.role ?? "head",
         updateGame: jest.fn(),
         saveCurrentGame: jest.fn(),
         saveAttendance: jest.fn(),
@@ -159,7 +157,6 @@ describe("ScheduleTab", () => {
         team: {
           team: baseTeam,
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
         },
       },
     );
@@ -200,7 +197,6 @@ describe("ScheduleTab", () => {
             ],
           },
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "assistant",
         },
       },
     );
@@ -234,7 +230,6 @@ describe("ScheduleTab", () => {
             ],
           },
           record: { wins: 1, losses: 0, ties: 0 },
-          currentRole: "head",
         },
       },
     );
@@ -243,7 +238,7 @@ describe("ScheduleTab", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("offers Import Schedule at the bottom for head coaches", () => {
+  it("offers Import Schedule at the bottom", () => {
     renderWithProviders(
       <MemoryRouter>
         <ScheduleTab />
@@ -252,28 +247,11 @@ describe("ScheduleTab", () => {
         team: {
           team: baseTeam,
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
           uploadScheduleCsv: jest.fn(),
         },
       },
     );
     expect(screen.getByText("Import Schedule")).toBeInTheDocument();
-  });
-
-  it("hides Import Schedule from assistant coaches", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <ScheduleTab />
-      </MemoryRouter>,
-      {
-        team: {
-          team: baseTeam,
-          record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "assistant",
-        },
-      },
-    );
-    expect(screen.queryByText("Import Schedule")).not.toBeInTheDocument();
   });
 
   it("lists scheduled games by opponent", () => {
@@ -301,7 +279,6 @@ describe("ScheduleTab", () => {
             ],
           },
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
         },
       },
     );
@@ -325,7 +302,6 @@ describe("ScheduleTab", () => {
         team: {
           team: baseTeam,
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
           addGame: jest.fn(),
         },
         ui: {
@@ -359,7 +335,6 @@ describe("ScheduleTab", () => {
             ],
           },
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
           deleteSavedGame: jest.fn(),
         },
       },
@@ -395,7 +370,6 @@ describe("ScheduleTab", () => {
             ],
           },
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
         },
       },
     );
@@ -423,7 +397,6 @@ describe("ScheduleTab", () => {
             ],
           },
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
         },
       },
     );
@@ -567,14 +540,6 @@ describe("ScheduleTab — the game screen on a phone", () => {
     expect(
       within(bar).getByRole("button", { name: /build lineup/i }),
     ).toBeInTheDocument();
-  });
-
-  it("leaves the build bar off for an assistant, who can still share the lineup", () => {
-    renderGameEditor("NKB", { role: "assistant" });
-    expect(
-      screen.queryByRole("group", { name: "Lineup actions" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /share/i })).toBeInTheDocument();
   });
 
   it("lifts the Help button above the bar while the bar is up", () => {
@@ -842,7 +807,6 @@ const renderAttendanceGrid = (gameId: string, tournaments: any[]) =>
           ],
         },
         record: { wins: 0, losses: 0, ties: 0 },
-        currentRole: "head",
         updateGame: jest.fn(),
         saveCurrentGame: jest.fn(),
         saveAttendance: jest.fn(),
@@ -937,7 +901,6 @@ describe("ScheduleTab GameChanger auto-sync", () => {
             ...over,
           },
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
           activeTeamId: teamId,
           gamesServerConfirmed: true,
           teamDocServerConfirmed: true,
@@ -1068,7 +1031,6 @@ describe("ScheduleTab GameChanger auto-sync and events", () => {
         team: {
           team,
           record: { wins: 0, losses: 0, ties: 0 },
-          currentRole: "head",
           // A team id this suite hasn't synced yet (the sync is throttled per
           // team for 5 minutes).
           activeTeamId: "team-gc-events",
@@ -1319,7 +1281,6 @@ describe("ScheduleTab — per-game Import Stats", () => {
             ],
           },
           record: { wins: 1, losses: 0, ties: 0 },
-          currentRole: "head",
           uploadGameStatsCsv: jest.fn(),
         },
       },

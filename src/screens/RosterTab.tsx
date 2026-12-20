@@ -330,7 +330,7 @@ const PlayerRow = memo(
 // Share card for the public Player Info form — the shared PortalShareCard on
 // the /player-info-portal/ path, plus the Roster page's parent-contact tools
 // (CSV, directory PDF, email/copy-all) slotted in below the link. Lives on
-// the Roster page (head-only) because it's about outfitting kids already on
+// the Roster page because it's about outfitting kids already on
 // the roster; the Player Info tab surfaces the same card beside its inbox.
 
 const PlayerInfoLinkCard = memo(({ team }: any) => {

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Icons } from "../../icons";
 import { rosterOnly } from "../../utils/subPlayers";
 
-// A new head coach's setup path, kept on Home until it's done. It replaces
+// A new coach's setup path, kept on Home until it's done. It replaces
 // the 15-step tour that used to open by itself on first sign-in (and closed
 // for good the moment its first button was tapped) — the full orientation is
 // still in Help. Disappears once players, a game and a lineup exist, or when
@@ -20,24 +20,20 @@ const readDismissed = (teamId: string) => {
 export const GettingStartedCard = ({
   team,
   teamId,
-  isHead,
   onAddPlayers,
   onAddGame,
   onOpenSchedule,
-  onInviteCoaches,
 }: {
   team: any;
   teamId: string | null | undefined;
-  isHead: boolean;
   onAddPlayers: () => void;
   onAddGame: () => void;
   onOpenSchedule: () => void;
-  onInviteCoaches: () => void;
 }) => {
   const [dismissed, setDismissed] = useState(() =>
     teamId ? readDismissed(teamId) : false,
   );
-  if (!isHead || !teamId || dismissed) return null;
+  if (!teamId || dismissed) return null;
 
   const players = rosterOnly(team?.players || []);
   const games = team?.games || [];
@@ -66,17 +62,8 @@ export const GettingStartedCard = ({
       cta: "Open the schedule",
       run: onOpenSchedule,
     },
-    {
-      id: "coaches",
-      title: "Invite your coaches",
-      hint: "Share the team code from Settings.",
-      done: Array.isArray(team?.members) && team.members.length > 1,
-      cta: "Get the team code",
-      run: onInviteCoaches,
-    },
   ];
-  // The three steps every team needs; inviting coaches is optional.
-  if (steps.slice(0, 3).every((s) => s.done)) return null;
+  if (steps.every((s) => s.done)) return null;
   const doneCount = steps.filter((s) => s.done).length;
 
   const dismiss = () => {

@@ -69,7 +69,7 @@ import {
 import type { LedgerSortKey, BudgetSortKey } from "./finances/financeHelpers";
 import { Button } from "../components/shared";
 
-// Finances — head-coach-only money tracker for the club: what the season will
+// Finances — the money tracker for the club: what the season will
 // cost (Budget Planner with per-tournament / per-session quantity planning),
 // what each family owes and has paid (Collections, with partial payments),
 // and one dated ledger of everything received (fees, sponsorships) and spent.
@@ -90,7 +90,7 @@ export const FinancesTab = memo(() => {
 
   // All mutations go through updateFinances (utils/financeUpdates.ts): narrow
   // per-op Firestore writes instead of re-writing the whole finances object,
-  // so two coaches recording money simultaneously can't clobber each other
+  // so two devices recording money simultaneously can't clobber each other
   // (docs/FINANCES-AUDIT.md finding 3.2). Scalar fields share this shorthand.
   const setFinanceFields = (fields: FinanceSetFields) =>
     updateFinances({ op: "set", fields });

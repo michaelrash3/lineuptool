@@ -34,7 +34,7 @@ describe("buildPreseasonSeedRound", () => {
     expect(round.date).toBe("2026-08-15");
   });
 
-  it("seeds promoted tryouts from date-grouped tryout sessions with head/assistant halves", () => {
+  it("seeds promoted tryouts from date-grouped tryout sessions", () => {
     const tryoutSessions = [
       {
         id: "tryout-2026-06-18",
@@ -43,14 +43,6 @@ describe("buildPreseasonSeedRound", () => {
           head: {
             coachRole: "Head",
             grades: { s9: { hitting: 5, fielding: 3 } },
-          },
-          a1: {
-            coachRole: "Assistant",
-            grades: { s9: { hitting: 3, fielding: 5 } },
-          },
-          a2: {
-            coachRole: "Assistant",
-            grades: { s9: { hitting: 1, fielding: 3 } },
           },
         },
       },
@@ -61,19 +53,11 @@ describe("buildPreseasonSeedRound", () => {
       [{ id: "pNew", tryoutSignupId: "s9" }],
       { ...meta, tryoutSessions },
     );
-    expect(round.grades.pNew).toEqual({ hitting: 4, fielding: 4 });
+    expect(round.grades.pNew).toEqual({ hitting: 5, fielding: 3 });
   });
 
   it("can migrate legacy per-signup tryout evals into the preseason seed", () => {
     const endingEvents = [
-      {
-        id: "t-asst",
-        date: "2026-06-18",
-        tryoutSignupId: "s9",
-        evaluatorId: "a1",
-        coachRole: "Assistant",
-        grades: { signup: { hitting: 3 } },
-      },
       {
         id: "t-head",
         date: "2026-06-18",
@@ -89,7 +73,7 @@ describe("buildPreseasonSeedRound", () => {
       [{ id: "pNew", tryoutSignupId: "s9" }],
       meta,
     );
-    expect(round.grades.pNew).toEqual({ hitting: 4 });
+    expect(round.grades.pNew).toEqual({ hitting: 5 });
   });
 
   it("returns null when there is nothing to seed", () => {

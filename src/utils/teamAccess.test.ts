@@ -43,7 +43,10 @@ describe("isCoachOf", () => {
   it("is false on an unowned team that lists anyone else too", () => {
     expect(isCoachOf({ members: ["u1", "u2"] }, "u1")).toBe(false);
     expect(
-      isCoachOf({ members: ["u1", "u2"], coachRoles: { u1: "assistant" } }, "u1"),
+      isCoachOf(
+        { members: ["u1", "u2"], coachRoles: { u1: "assistant" } },
+        "u1",
+      ),
     ).toBe(false);
   });
 

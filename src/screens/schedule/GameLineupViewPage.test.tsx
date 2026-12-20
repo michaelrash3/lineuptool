@@ -65,7 +65,6 @@ const renderPage = (
           primaryColor: "#1d4ed8",
           tertiaryColor: "#ffffff",
         },
-        currentRole: "head",
         ...ctxOver,
       },
     },
@@ -114,18 +113,10 @@ describe("GameLineupViewPage", () => {
     expect(screen.getByText(/Final 7-4/)).toBeInTheDocument();
   });
 
-  it("hands head coaches an Edit door into the game editor", () => {
+  it("has an Edit door into the game editor", () => {
     renderPage();
     fireEvent.click(screen.getByRole("link", { name: /edit/i }));
     expect(screen.getByText("GAME EDITOR")).toBeInTheDocument();
-  });
-
-  it("gives assistants the view with no Edit door", () => {
-    renderPage("/schedule/game/g1/lineup", {}, { currentRole: "assistant" });
-    expect(screen.getByText("Batting Order")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /edit/i }),
-    ).not.toBeInTheDocument();
   });
 
   it("redirects an unknown game to the schedule", () => {

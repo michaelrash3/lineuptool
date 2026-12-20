@@ -70,28 +70,16 @@ describe("StatsTab", () => {
     expect(screen.queryByText("Stats & Dashboard")).toBeNull();
   });
 
-  it("offers Import Stats at the bottom for head coaches", () => {
+  it("offers Import Stats at the bottom", () => {
     renderWithProviders(
       <MemoryRouter>
         <StatsTab />
       </MemoryRouter>,
       {
-        team: { team, currentRole: "head", uploadStatsCsv: jest.fn() },
+        team: { team, uploadStatsCsv: jest.fn() },
       },
     );
     expect(screen.getByText("Import Stats")).toBeInTheDocument();
-  });
-
-  it("hides Import Stats from assistant coaches", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <StatsTab />
-      </MemoryRouter>,
-      {
-        team: { team, currentRole: "assistant" },
-      },
-    );
-    expect(screen.queryByText("Import Stats")).not.toBeInTheDocument();
   });
 
   it("renders the batting table with players and sortable headers", () => {
@@ -201,22 +189,6 @@ describe("StatsTab", () => {
     );
     // The sparkline is a fixed-size recharts AreaChart, which draws paths.
     expect(container.querySelector("svg .recharts-area-curve")).toBeTruthy();
-  });
-
-  it("shows the export buttons to assistants too (export is read-only)", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <StatsTab />
-      </MemoryRouter>,
-      {
-        team: { team, currentRole: "assistant" },
-      },
-    );
-    expect(screen.getByLabelText("Export stats CSV")).toBeInTheDocument();
-    expect(
-      screen.getByLabelText("Download stats report PDF"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Import Stats")).not.toBeInTheDocument();
   });
 
   it("downloads the current table as CSV with a success toast", () => {
@@ -349,7 +321,7 @@ describe("StatsTab", () => {
         <StatsTab />
       </MemoryRouter>,
       {
-        team: { team: kidPitch, currentRole: "head" },
+        team: { team: kidPitch },
       },
     );
     expect(screen.getByText(/Arm Care/i)).toBeInTheDocument();
@@ -372,8 +344,8 @@ describe("StatsTab — performance only", () => {
         status: "final",
         teamScore: 5,
         opponentScore: 3,
-        // A saved lineup as well as a box score, so the head-coach Playing
-        // Time card would have everything it needs to render.
+        // A saved lineup as well as a box score, so the Playing Time card
+        // would have everything it needs to render.
         lineup: [
           { P: { id: "a", name: "Apex" }, C: { id: "b", name: "Bolt" } },
           { P: { id: "b", name: "Bolt" }, BENCH: [{ id: "a", name: "Apex" }] },
@@ -386,12 +358,12 @@ describe("StatsTab — performance only", () => {
     ],
   };
 
-  const renderOverview = (role: "head" | "assistant" = "head") =>
+  const renderOverview = () =>
     renderWithProviders(
       <MemoryRouter>
         <StatsTab />
       </MemoryRouter>,
-      { team: { team: withBoxScore, currentRole: role, realRole: role } },
+      { team: { team: withBoxScore } },
     );
 
   it("keeps playing time, bench equity and position variety off the Overview", () => {
@@ -444,7 +416,7 @@ describe("StatsTab — performance only", () => {
           <Route path="/stats/:view" element={<StatsTab />} />
         </Routes>
       </MemoryRouter>,
-      { team: { team: withBoxScore, currentRole: "head", realRole: "head" } },
+      { team: { team: withBoxScore } },
     );
     expect(screen.queryByText("Position Variety")).toBeNull();
   });
@@ -469,8 +441,6 @@ describe("StatsTab — Recent Form reads on-base", () => {
       {
         team: {
           team: { ...team, players, games },
-          currentRole: "head",
-          realRole: "head",
         },
       },
     );
@@ -569,7 +539,7 @@ describe("StatsTab — view URLs", () => {
   const renderAt = (path: string) =>
     renderWithProviders(
       <MemoryRouter initialEntries={[path]}>{statsRoutes}</MemoryRouter>,
-      { team: { team, currentRole: "head", realRole: "head" } },
+      { team: { team } },
     );
 
   it("opens Season Trends straight from its URL", () => {
@@ -658,7 +628,7 @@ describe("StatsTab — format view counts only games that count", () => {
       <MemoryRouter>
         <StatsTab />
       </MemoryRouter>,
-      { team: { team: scoped, currentRole: "head" } },
+      { team: { team: scoped } },
     );
     fireEvent.click(
       within(

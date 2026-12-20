@@ -7,8 +7,8 @@
 //
 // The fixture below is deliberately rich and deliberately OLD: legacy grade
 // keys from schema v7 (`speedBaserunning`, `fielding`, `arm`,
-// `plateDiscipline`), a head round plus two assistants (so the 50/50 merge
-// runs), a seeded Preseason round, a tryout round that must be ignored, a
+// `plateDiscipline`), the coach's latest round, a seeded Preseason round, a
+// tryout round that must be ignored, a
 // pitcher, a catcher, a dual-role kid, a kid with past seasons, and a kid
 // nobody ever graded. The expected numbers are FROZEN LITERALS, not recomputed
 // from the code under test — if any default-path math moves, this fails.
@@ -180,54 +180,6 @@ const evaluationEvents = [
     },
   },
   {
-    id: "r-ast-b",
-    date: "2026-02-02",
-    createdAt: 1770100000000,
-    coachRole: "Assistant",
-    evaluatorId: "ast-b",
-    evaluatorName: "Diaz",
-    grades: {
-      p1: {
-        approach: 4,
-        speed: 5,
-        baserunning: 4,
-        baseballIQ: 4,
-        coachability: 5,
-      },
-      p3: {
-        approach: 4,
-        speed: 3,
-        baserunning: 3,
-        baseballIQ: 4,
-        coachability: 4,
-      },
-    },
-  },
-  {
-    id: "r-ast-a",
-    date: "2026-02-01",
-    createdAt: 1770000500000,
-    coachRole: "Assistant",
-    evaluatorId: "ast-a",
-    evaluatorName: "Kim",
-    grades: {
-      p1: {
-        approach: 5,
-        speed: 4,
-        baserunning: 5,
-        baseballIQ: 5,
-        coachability: 4,
-      },
-      p2: {
-        approach: 2,
-        speed: 2,
-        baserunning: 2,
-        baseballIQ: 3,
-        coachability: 4,
-      },
-    },
-  },
-  {
     id: "r-preseason",
     date: "2026-01-05",
     createdAt: 1769000000000,
@@ -323,7 +275,7 @@ const aggregateNumbers = (config?: EvalCategoryConfig) => {
     extraCategories: extra,
   });
   return {
-    // The merged head+assistant grade map behind depth charts and rankings.
+    // The merged grade map behind depth charts and rankings.
     combined,
     // Per-round score for every player — the trend/roster-decision series.
     perRoundScores: evaluationEvents.map((round: any) =>
@@ -371,6 +323,10 @@ const aggregateNumbers = (config?: EvalCategoryConfig) => {
 // so `sanitized` carries only what a coach grades (plus real seeded values).
 // A kid with no stats moves 58 → 60: all-neutral grades are now exactly
 // 60/100 (the old offensive slot's neutral sat below the grades' neutral).
+//
+// Regenerated again (Dec 2026) when the merge became the coach's own rounds
+// only: a category the coach never graded is now absent instead of carrying
+// someone else's number.
 const LEGACY_AGGREGATE = {
   combined: {
     p1: {
@@ -380,8 +336,6 @@ const LEGACY_AGGREGATE = {
       baseballIQ: 5,
       coachability: 5,
       composure: 4,
-      blocking: 3,
-      receiving: 3,
       pitchVelo: 44,
       power: 4.2,
       glove: 4.1,
@@ -416,14 +370,12 @@ const LEGACY_AGGREGATE = {
       throwing: 3,
     },
     p3: {
-      approach: 4,
+      approach: 3,
       speed: 4,
       baserunning: 4,
-      baseballIQ: 4,
+      baseballIQ: 3,
       coachability: 4,
       composure: 3,
-      blocking: 3,
-      receiving: 3,
       onBase: 2.5,
       fielding: 2.7,
       glove: 2.7,
@@ -455,17 +407,13 @@ const LEGACY_AGGREGATE = {
   },
   perRoundScores: [
     [85, 65, 62, 50, null],
-    [76, null, 64, null, null],
-    [76, 52, null, null, null],
     [74, 54, null, null, null],
     [79, null, 52, null, null],
     [71, null, null, null, null],
   ],
-  totals: [83, 64, 66, 55, 60],
+  totals: [83, 64, 62, 55, 60],
   perRoundAverages: [
     [4.4, 3.5, 3.5, 2.5, null],
-    [4.4, null, 3.6, null, null],
-    [4.6, 2.6, null, null, null],
     [4, 3, null, null, null],
     [4, null, 2.3333333333333335, null, null],
     [5, null, null, null, null],
@@ -704,7 +652,7 @@ describe("adding a category never restates a saved round", () => {
     ).toBe(86);
   });
 
-  it("carries the category through the head+assistant merge", () => {
+  it("carries the category through the merge", () => {
     // Without extraCategories the merge's fixed id list would silently drop it.
     const rounds = [
       {
@@ -715,20 +663,12 @@ describe("adding a category never restates a saved round", () => {
         evaluatorId: "head-uid",
         grades: { p1: { approach: 4, custom_bunting: 5 } },
       },
-      {
-        id: "a",
-        date: "2026-03-01",
-        createdAt: 2,
-        coachRole: "Assistant",
-        evaluatorId: "ast-a",
-        grades: { p1: { approach: 4, custom_bunting: 3 } },
-      },
     ] as never[];
     const merged = getCombinedGrades(rounds, [players[0]], {
       teamAge: TEAM_AGE,
       extraCategories: scoredCustomCategories(added),
     });
-    expect(merged.p1.custom_bunting).toBe(4); // 50/50 head+assistant
+    expect(merged.p1.custom_bunting).toBe(5);
     const dropped = getCombinedGrades(rounds, [players[0]], {
       teamAge: TEAM_AGE,
     });

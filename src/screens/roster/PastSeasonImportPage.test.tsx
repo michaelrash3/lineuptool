@@ -20,14 +20,13 @@ const payload = {
   assignments: { "Rivera, Ava": "p1", "Unknown Kid": "skip" },
 };
 
-const renderPage = (state: any = payload, ctxOver: any = {}) => {
+const renderPage = (state: any = payload) => {
   const bulkAddPastSeasons = jest.fn();
   const utils = renderWithProviders(
     <MemoryRouter
       initialEntries={[{ pathname: "/settings/import/past-season", state }]}
     >
       <Routes>
-        <Route path="/" element={<div>HOME</div>} />
         <Route path="/settings" element={<div>SETTINGS PAGE</div>} />
         <Route
           path="/settings/import/past-season"
@@ -38,9 +37,7 @@ const renderPage = (state: any = payload, ctxOver: any = {}) => {
     {
       team: {
         team: { players, primaryColor: "#1d4ed8", tertiaryColor: "#fff" },
-        currentRole: "head",
         bulkAddPastSeasons,
-        ...ctxOver,
       },
     },
   );
@@ -95,10 +92,5 @@ describe("PastSeasonImportPage", () => {
   it("bounces to Settings when there is no payload (refresh / cold link)", () => {
     renderPage(null);
     expect(screen.getByText("SETTINGS PAGE")).toBeInTheDocument();
-  });
-
-  it("redirects assistants home, like the rest of /settings", () => {
-    renderPage(payload, { currentRole: "assistant" });
-    expect(screen.getByText("HOME")).toBeInTheDocument();
   });
 });

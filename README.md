@@ -1,8 +1,8 @@
 # Lineup Tool
 
-An all-in-one, season-long command center for the coaching staff of a youth-baseball team — lineups and game day, roster and player development, evaluations, practices, scheduling, stats, tournaments, tryouts, and team finances in one place. Real-time multi-coach via Firebase; installable to the home screen as a PWA.
+An all-in-one, season-long command center for the coach of a youth-baseball team — lineups and game day, roster and player development, evaluations, practices, scheduling, stats, tournaments, tryouts, and team finances in one place. Synced in real time across the coach's devices via Firebase; installable to the home screen as a PWA.
 
-The whole signed-in app is **coach-facing**, split into two roles — **head** and **assistant**. Parents are not accounts: they interact only through public, write-only intake portals (tryout signup, player info, availability) that can read nothing but sanitized team branding.
+The whole signed-in app is **coach-facing**, and each team has exactly one coach — there is no team sharing. Parents are not accounts: they interact only through public, write-only intake portals (tryout signup, player info, availability) that can read nothing but sanitized team branding.
 
 > The app is branded **The Bench Coach** in the UI. The repository name and the npm package both use `lineuptool` for historical reasons.
 
@@ -30,7 +30,7 @@ The whole signed-in app is **coach-facing**, split into two roles — **head** a
 
 **Evaluations & practices**
 
-- Schema-versioned evaluation rounds with head + assistant workflows, compare/trend views, and roster decisions with offer/rejection letter drafts
+- Schema-versioned evaluation rounds, compare/trend views, and roster decisions with offer/rejection letter drafts
 - Practice planner with a reusable drill library, attendance tracking, and a weakness-weighted plan generator
 - Practices ride the GameChanger calendar feed alongside games — on the manual import and on the Schedule tab's own on-open sync: the feed adds new practices, follows reschedules, and deletes any the coach removed in GameChanger, played or not. The feed's own span is the fence — a practice older or newer than anything it publishes is kept (that is what a feed rolling old events off looks like), as is any practice added by hand. The import preview names both sets before you commit
 
@@ -45,8 +45,8 @@ The whole signed-in app is **coach-facing**, split into two roles — **head** a
 
 **Platform**
 
-- Real-time multi-coach via Firestore; installable PWA (add-to-home-screen)
-- Head/assistant roles enforced both client-side and in Firestore rules; per-team feature toggles hide unused modules
+- Real-time sync across the coach's devices via Firestore; installable PWA (add-to-home-screen)
+- One coach per team, enforced in Firestore rules; per-team feature toggles hide unused modules
 - Client-side JSON backup/restore, with an automatic snapshot taken before destructive actions (season rollover, restore, delete)
 
 ## Tech stack
@@ -80,7 +80,7 @@ Error monitoring is optional: set `VITE_SENTRY_DSN` in the build environment to 
 ## Documentation
 
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — data model, client layout, state flow, EVAL schema migrations
-- **[docs/USER-FLOWS.md](docs/USER-FLOWS.md)** — sequence walk-throughs for first sign-in, join-by-code, tryouts, eval rounds, in-game lineup
+- **[docs/USER-FLOWS.md](docs/USER-FLOWS.md)** — sequence walk-throughs for first sign-in, tryouts, eval rounds, in-game lineup
 - **[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)** — branch conventions, test expectations, rules-rollout dance
 - **[docs/firebase-rules-rollout.md](docs/firebase-rules-rollout.md)** — Firestore + Storage rules deploy and emulator matrix
 - **[docs/firebase-webapp-configuration.md](docs/firebase-webapp-configuration.md)** — Firebase Auth and OAuth redirect setup
@@ -89,7 +89,7 @@ Error monitoring is optional: set `VITE_SENTRY_DSN` in the build environment to 
 
 ```
 src/
-  App.tsx                  # MainShell + top-level routing and role/feature gating
+  App.tsx                  # MainShell + top-level routing and feature gating
   providers/               # TeamProvider (team state, Firestore subscriptions, mutations), UIProvider, ToastProvider
   contexts.ts              # useTeam / useUI / useToast hooks
   firebase.ts              # Firebase init (auth, db)
@@ -97,7 +97,7 @@ src/
   constants/               # DEFAULT_TEAM_DATA, EVAL_SCHEMA_VERSION, feature catalog, finance categories
   lineupEngine.ts +        # Pure-function lineup generator (barrel + lineupEngine/ internals; heavily tested)
     lineupEngine/
-  hooks/                   # Extracted CRUD + orchestration (players, games, evals, tryouts, membership, import/export)
+  hooks/                   # Extracted CRUD + orchestration (players, games, evals, tryouts, import/export)
   screens/                 # One file per tab, plus sub-page folders (home, roster, schedule, evaluation,
                            #   practices, settings, tryouts, finances) and the three public portals
   components/              # Chrome (login/header/nav), shared primitives, panels (pitching, arm-care,

@@ -34,7 +34,6 @@ const renderPanel = (over: any = {}) => {
         pitchingFormat: "Kid Pitch",
         ...over,
       },
-      currentRole: "head",
       updatePlayer,
     },
   });
@@ -210,7 +209,7 @@ describe("ArmCarePanel log editor", () => {
     expect(screen.queryByText(/counted together/)).not.toBeInTheDocument();
   });
 
-  it("hides entirely for assistants and non-kid-pitch formats", () => {
+  it("hides entirely for non-kid-pitch formats", () => {
     const updatePlayer = jest.fn();
     const { container } = renderWithProviders(<ArmCarePanel />, {
       withRouter: true,
@@ -221,25 +220,9 @@ describe("ArmCarePanel log editor", () => {
           teamAge: "8U",
           pitchingFormat: "Machine Pitch",
         },
-        currentRole: "head",
         updatePlayer,
       },
     });
     expect(container).toBeEmptyDOMElement();
-
-    const assistant = renderWithProviders(<ArmCarePanel />, {
-      withRouter: true,
-      team: {
-        team: {
-          players: [ace()],
-          games: [],
-          teamAge: "10U",
-          pitchingFormat: "Kid Pitch",
-        },
-        currentRole: "assistant",
-        updatePlayer,
-      },
-    });
-    expect(assistant.container).toBeEmptyDOMElement();
   });
 });

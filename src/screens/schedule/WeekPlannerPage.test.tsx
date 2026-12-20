@@ -56,7 +56,7 @@ const baseTeam = (over: any = {}) => ({
   ...over,
 });
 
-const renderPage = (teamOver: any = {}, ctxOver: any = {}) => {
+const renderPage = (teamOver: any = {}) => {
   const updateGame = jest.fn();
   const setPlannedOutings = jest.fn();
   const utils = renderWithProviders(
@@ -66,10 +66,8 @@ const renderPage = (teamOver: any = {}, ctxOver: any = {}) => {
     {
       team: {
         team: baseTeam(teamOver),
-        currentRole: "head",
         updateGame,
         setPlannedOutings,
-        ...ctxOver,
       },
     },
   );
@@ -173,25 +171,6 @@ describe("WeekPlannerPage", () => {
     expect(screen.getByText(/vs Rec Rivals/)).toBeInTheDocument();
     expect(screen.queryByText(/Add arm/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Arms for this game/)).not.toBeInTheDocument();
-  });
-
-  it("assistants read the plan without edit affordances", () => {
-    renderPage(
-      {
-        games: [
-          {
-            ...games[0],
-            pitchPlan: [{ playerId: "p1", role: "start", plannedPitches: 30 }],
-          },
-        ],
-      },
-      { currentRole: "assistant" },
-    );
-    expect(screen.getByText(/#1 Ace · start · 30p/)).toBeInTheDocument();
-    expect(screen.queryByText(/Add arm/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Remove Ace from this game's plan"),
-    ).not.toBeInTheDocument();
   });
 
   it("lists an injured pitcher as out instead of offering him as an arm", () => {

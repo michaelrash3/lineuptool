@@ -17,7 +17,6 @@ const renderPage = (ctxOver: any = {}) => {
     {
       team: {
         addPlayer,
-        currentRole: "head",
         team: { primaryColor: "#1d4ed8", tertiaryColor: "#ffffff" },
         ...ctxOver,
       },
@@ -70,11 +69,6 @@ describe("AddPlayerPage", () => {
     const { addPlayer } = renderPage();
     await user.click(screen.getByRole("button", { name: /cancel/i }));
     expect(addPlayer).not.toHaveBeenCalled();
-    expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();
-  });
-
-  it("redirects assistants to the roster", () => {
-    renderPage({ currentRole: "assistant" });
     expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();
   });
 

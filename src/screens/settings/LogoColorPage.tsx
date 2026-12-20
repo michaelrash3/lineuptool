@@ -39,7 +39,7 @@ const seedAssignments = (
 });
 
 export const LogoColorPage = memo(() => {
-  const { team, currentRole, updateTeam } = useTeam();
+  const { team, updateTeam } = useTeam();
   const location = useLocation();
   const back = useBackOrFallback("/settings");
   const payload = (location.state || null) as { palette?: string[] } | null;
@@ -59,9 +59,6 @@ export const LogoColorPage = memo(() => {
   // bounce back to Settings where the logo upload and "Pull colors" live.
   if (!palette) {
     return <Navigate to="/settings" replace />;
-  }
-  if (currentRole === "assistant") {
-    return <Navigate to="/" replace />;
   }
 
   // An empty palette is still a real arrival: the manual "Pull colors"

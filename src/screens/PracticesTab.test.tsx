@@ -6,13 +6,11 @@ import { PracticesTab } from "./PracticesTab";
 import { PracticePlanPage } from "./practices/PracticePlanPage";
 import { renderWithProviders } from "../test-utils";
 import { DEFAULT_TEAM_DATA } from "../constants/ui";
-import type { CoachRole } from "../types";
 
 // The planner's pure brain (buildTeamSkillProfile / generatePracticePlan) is
 // covered by src/utils/practicePlanner.test.ts. This covers the Smart Practice
 // Planner *page* wiring (/practices/:practiceId/plan): building and applying a
-// plan writes the agenda back to the practice — and that an assistant never
-// sees the entry point on the tab.
+// plan writes the agenda back to the practice.
 
 // The handout export lazy-loads jspdf and does real canvas work; mock the whole
 // renderer so the page test only asserts the button hands it the previewed
@@ -40,7 +38,6 @@ const practice = {
 };
 
 const teamCtx = (
-  role: CoachRole,
   opts: { drillLibrary?: unknown[]; teamOver?: Record<string, unknown> } = {},
 ) => {
   const updatePractice = vi.fn();
@@ -53,8 +50,6 @@ const teamCtx = (
         ...(opts.drillLibrary ? { drillLibrary: opts.drillLibrary } : {}),
         ...(opts.teamOver || {}),
       },
-      currentRole: role,
-      realRole: role,
       addPractice: vi.fn(),
       updatePractice,
       removePractice: vi.fn(),
@@ -66,11 +61,8 @@ const teamCtx = (
   };
 };
 
-const renderPractices = (
-  role: CoachRole = "head",
-  opts: { drillLibrary?: unknown[] } = {},
-) => {
-  const { ctx, updatePractice } = teamCtx(role, opts);
+const renderPractices = (opts: { drillLibrary?: unknown[] } = {}) => {
+  const { ctx, updatePractice } = teamCtx(opts);
   const utils = renderWithProviders(
     <MemoryRouter initialEntries={["/practices"]}>
       <Routes>
@@ -90,11 +82,8 @@ const renderPractices = (
   return { ...utils, updatePractice };
 };
 
-const renderPlanPage = (
-  role: CoachRole = "head",
-  opts: { drillLibrary?: unknown[] } = {},
-) => {
-  const { ctx, updatePractice } = teamCtx(role, opts);
+const renderPlanPage = (opts: { drillLibrary?: unknown[] } = {}) => {
+  const { ctx, updatePractice } = teamCtx(opts);
   const utils = renderWithProviders(
     <MemoryRouter initialEntries={["/practices/pr1/plan"]}>
       <Routes>
@@ -118,7 +107,7 @@ const expandRow = () => {
 describe("Smart Practice Planner page", () => {
   it("builds and applies a plan, then returns to the practices list", () => {
     window.history.replaceState({ idx: 0 }, "");
-    const { updatePractice } = renderPlanPage("head");
+    const { updatePractice } = renderPlanPage();
     expect(screen.getByText("Build a practice plan")).toBeInTheDocument();
 
     // Empty practice → the apply button reads "Apply to practice".
@@ -140,7 +129,7 @@ describe("Smart Practice Planner page", () => {
   });
 
   it("re-plans at a different length and still applies", () => {
-    const { updatePractice } = renderPlanPage("head");
+    const { updatePractice } = renderPlanPage();
     fireEvent.click(screen.getByRole("button", { name: "60 min" }));
     fireEvent.click(screen.getByRole("button", { name: /Apply to practice/i }));
 
@@ -164,7 +153,7 @@ describe("Smart Practice Planner page", () => {
       { id: "t1", name: "Situations A", category: "Team", environment: "both" },
       { id: "t2", name: "Situations B", category: "Team", environment: "both" },
     ];
-    const { updatePractice } = renderPlanPage("head", { drillLibrary });
+    const { updatePractice } = renderPlanPage({ drillLibrary });
     fireEvent.click(screen.getByRole("button", { name: /Reshuffle/i }));
     fireEvent.click(screen.getByRole("button", { name: /Apply to practice/i }));
 
@@ -175,14 +164,9 @@ describe("Smart Practice Planner page", () => {
     expect(teamBlock.name).toBe("Situations B");
   });
 
-  it("redirects assistants to the practices list", () => {
-    renderPlanPage("assistant");
-    expect(screen.getByText("PRACTICES LIST")).toBeInTheDocument();
-  });
-
   it("exports the previewed plan as a handout without applying it", () => {
     downloadPracticePlanPdfMock.mockClear();
-    const { updatePractice } = renderPlanPage("head");
+    const { updatePractice } = renderPlanPage();
     fireEvent.click(screen.getByLabelText("Download practice plan PDF"));
     expect(downloadPracticePlanPdfMock).toHaveBeenCalledTimes(1);
     const arg = downloadPracticePlanPdfMock.mock.calls[0][0];
@@ -201,23 +185,15 @@ describe("Smart Practice Planner page", () => {
     expect(updatePractice).not.toHaveBeenCalled();
   });
 
-  it("the tab's Build a plan button routes to the page (heads only)", () => {
-    renderPractices("head");
+  it("the tab's Build a plan button routes to the page", () => {
+    renderPractices();
     expandRow();
     fireEvent.click(screen.getByRole("button", { name: /Build a plan/i }));
     expect(screen.getByText("PLAN PAGE")).toBeInTheDocument();
   });
 
-  it("hides the planner entry point from an assistant", () => {
-    renderPractices("assistant");
-    expandRow();
-    expect(
-      screen.queryByRole("button", { name: /Build a plan/i }),
-    ).not.toBeInTheDocument();
-  });
-
   it("the tab's Attendance Report button routes to the report page", () => {
-    renderPractices("head");
+    renderPractices();
     fireEvent.click(screen.getByRole("button", { name: /Attendance Report/i }));
     expect(screen.getByText("REPORT PAGE")).toBeInTheDocument();
   });
@@ -235,7 +211,7 @@ describe("PracticesTab — drill targets", () => {
   ];
 
   const renderWithAssignment = (over: Record<string, unknown> = {}) => {
-    const { ctx } = teamCtx("head", {
+    const { ctx } = teamCtx({
       drillLibrary: taggedLibrary,
       teamOver: {
         practices: [
@@ -279,7 +255,7 @@ describe("PracticesTab — drill targets", () => {
   });
 
   it("lets the library form tag a drill with an eval category", () => {
-    const { ctx } = teamCtx("head");
+    const { ctx } = teamCtx();
     const addDrillToLibrary = vi.fn();
     renderWithProviders(
       <MemoryRouter>

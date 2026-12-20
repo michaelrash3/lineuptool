@@ -117,8 +117,8 @@ const keyedMapEntryPatch = (
 // The TOP-LEVEL fields that differ between an entry's previous and next value:
 // changed or added keys carry their new value, removed keys a delete sentinel.
 // Used to UPDATE an existing per-entry doc instead of replacing it whole — a
-// full-entry set() from a coach whose copy was seconds stale (or offline)
-// silently reverted whatever another coach had just changed in a DIFFERENT
+// full-entry set() from a device whose copy was seconds stale (or offline)
+// silently reverted whatever another device had just changed in a DIFFERENT
 // field of the same game or player (the live score vs. a lineup swap; a stats
 // import vs. a profile edit). Omission still clears a field (it becomes an
 // explicit delete), so "clear by omission" writers keep working. Returns null
@@ -128,7 +128,7 @@ const keyedMapEntryPatch = (
 // keyed by player id whose writers all hold the whole map (a game's
 // `attendance`). At the top level such a field is one value, so a coach
 // marking Ada absent rewrote every other kid's entry from their own copy and
-// silently undid whatever another coach had just tapped. For these fields the
+// silently undid whatever had just been tapped on another device. For these fields the
 // patch carries a dotted path per entry that actually changed
 // ("attendance.p1"), and a delete per entry that vanished. It falls back to
 // the whole-field write whenever a nested path would not be safe or
@@ -225,7 +225,7 @@ export const assembleGames = <T extends { id?: string }>(
 // see. Two deliberate divergences make it total and device-independent where
 // the display comparator only had to be reasonable:
 //   - plain < / > on name, never localeCompare: collation is locale- and
-//     ICU-version-dependent, so two coaches' devices could disagree on the
+//     ICU-version-dependent, so two devices could disagree on the
 //     order and seed the engine differently for the same roster;
 //   - an id tie-break, so same-number same-name players never compare 0 (an
 //     unstable order between snapshots would reshuffle the roster mid-session

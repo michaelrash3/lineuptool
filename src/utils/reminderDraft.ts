@@ -89,25 +89,3 @@ export const buildGameReminderDraft = (args: {
     .join("\n");
   return { subject, body };
 };
-
-// An evaluation-round reminder the head coach sends to the coaching staff.
-export const buildEvalReminderDraft = (args: {
-  teamName?: string;
-  fromName?: string;
-  url: string;
-}): ReminderDraft => {
-  const teamName = (args.teamName || "the team").trim();
-  const fromName = (args.fromName || "Your head coach").trim();
-  const subject = `[${teamName}] Eval round due`;
-  const body = [
-    "Hi coach,",
-    "",
-    `${fromName} is asking for a fresh evaluation round for ${teamName}.`,
-    "",
-    "Open the eval form and submit your grades:",
-    args.url,
-    "",
-    "You can mute these in Settings -> Coaches.",
-  ].join("\n");
-  return { subject, body };
-};

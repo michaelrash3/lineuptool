@@ -15,13 +15,13 @@ import {
   type OfferLetterKind,
 } from "../../constants/offerLetters";
 
-// Settings › Letters — the head coach's own wording for every letter families
+// Settings › Letters — the coach's own wording for every letter families
 // get. Each letter starts from the built-in wording; words in [brackets] are
 // fill-in fields replaced for each family when a letter is drafted (from the
 // Roster, Tryouts, Interest or Advance Season pages). Saving the built-in
 // wording unchanged stores nothing, and "Use the standard letter" removes the
 // saved copy (team.letterTemplates is a whole-map field, so that's a real
-// delete). Head-only, in the UI and in the rules.
+// delete).
 
 // Order the coach meets them in a season: offers, then the hard news, then
 // the year-round invite.

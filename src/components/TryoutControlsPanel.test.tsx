@@ -18,7 +18,7 @@ describe("TryoutControlsPanel", () => {
     const user = userEvent.setup();
     const generateTryoutShareId = jest.fn();
     renderWithProviders(<TryoutControlsPanel />, {
-      team: { team, currentRole: "head", generateTryoutShareId },
+      team: { team, generateTryoutShareId },
     });
     // Collapsed by default once configured — expand the setup panel first.
     await user.click(screen.getByRole("button", { name: /tryout setup/i }));
@@ -27,13 +27,12 @@ describe("TryoutControlsPanel", () => {
     expect(generateTryoutShareId).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the head choose whether signups are for this season or next", async () => {
+  it("lets the coach choose whether signups are for this season or next", async () => {
     const user = userEvent.setup();
     const updateTeam = jest.fn();
     renderWithProviders(<TryoutControlsPanel />, {
       team: {
         team: { ...team, currentSeason: "Fall 2026", teamAge: "9U" },
-        currentRole: "head",
         updateTeam,
       },
     });
@@ -69,7 +68,6 @@ describe("TryoutControlsPanel — a tryout tonight, in a US evening", () => {
       renderWithProviders(<TryoutControlsPanel />, {
         team: {
           team: { ...team, tryoutDates: ["2026-05-09"] },
-          currentRole: "head",
         },
       });
       expect(

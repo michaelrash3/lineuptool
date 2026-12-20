@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ScheduleImportPage } from "./ScheduleImportPage";
 import { renderWithProviders } from "../../test-utils";
 
-const renderPage = (roleOver: any = {}) => {
+const renderPage = () => {
   const uploadScheduleCsv = jest.fn();
   const utils = renderWithProviders(
     <MemoryRouter initialEntries={["/schedule/import"]}>
@@ -20,9 +20,7 @@ const renderPage = (roleOver: any = {}) => {
     {
       team: {
         team: { games: [] },
-        currentRole: "head",
         uploadScheduleCsv,
-        ...roleOver,
       },
     },
   );
@@ -47,11 +45,6 @@ describe("ScheduleImportPage", () => {
       target: { files: [new File(["date,opponent"], "s.csv")] },
     });
     expect(uploadScheduleCsv).toHaveBeenCalled();
-    expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
-  });
-
-  it("redirects assistants to the schedule", () => {
-    renderPage({ currentRole: "assistant" });
     expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
   });
 });

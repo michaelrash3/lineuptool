@@ -257,7 +257,7 @@ export const evalRoundDateForSave = (now: Date = new Date()): string => {
 // are NOT cadence rounds and pass through untouched. When two of the same
 // coach's rounds collapse onto one due date, the round with the most recent
 // original date wins (its grades are freshest) and the older is dropped, which
-// keeps the per-(role, coach, date) upsert key unique. Idempotent: a round
+// keeps the per-(evaluator, date) upsert key unique. Idempotent: a round
 // already on its due date snaps to itself. Pure.
 export const restampEvalDueDates = <
   T extends {
@@ -318,9 +318,8 @@ export const evalRoundRecency = (
   return (b?.createdAt || 0) - (a?.createdAt || 0);
 };
 
-// The coach's own saved eval rounds, newest first — tryout rounds and rounds
-// an assistant filed in the past excluded. One selection rule shared by the eval
-// workspace and its routed sub-pages (/evaluation/rounds, /evaluation/compare)
+// The coach's own saved eval rounds, newest first — tryout rounds excluded.
+// One selection rule shared by the eval workspace and its routed sub-pages (/evaluation/rounds, /evaluation/compare)
 // so "your saved rounds" can never mean different lists on different screens.
 export const headEvalRounds = <
   T extends {

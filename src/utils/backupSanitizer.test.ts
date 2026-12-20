@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import { sanitizeBackup } from "./backupSanitizer";
 
 const TODAY = "2026-07-03";
+const COACH = "coach-uid";
 
 describe("sanitizeBackup", () => {
-  it("strips ACL/identity keys — a restore replaces content, not access control", () => {
+  it("strips the ownership keys — a restore replaces content, not who the team belongs to", () => {
     const { data } = sanitizeBackup(
       {
         name: "Hawks",
@@ -16,6 +17,7 @@ describe("sanitizeBackup", () => {
         lastJoin: { uid: "b", code: "OLD123" },
       },
       TODAY,
+      COACH,
     );
     expect(data.name).toBe("Hawks");
     expect(data.players).toEqual([]);
@@ -44,6 +46,7 @@ describe("sanitizeBackup", () => {
         evaluationEvents: [{ id: "r1" }],
       },
       TODAY,
+      COACH,
     );
     expect(data.name).toBe("Hawks");
     expect(data.players).toEqual([{ id: "p1" }]);
@@ -54,7 +57,7 @@ describe("sanitizeBackup", () => {
 
   it("never restores a public link or the registration switch — the team keeps what it has today", () => {
     // A backup file outlives the links it was exported with: restoring these
-    // re-opened a calendar feed the head had turned off, pointed the parent
+    // re-opened a calendar feed the coach had turned off, pointed the parent
     // forms back at a share id that was rotated away, and re-opened tryout
     // registration.
     const { data } = sanitizeBackup(
@@ -72,6 +75,7 @@ describe("sanitizeBackup", () => {
         tryoutDates: ["2025-08-01"],
       },
       TODAY,
+      COACH,
     );
     for (const k of [
       "calendarFeedToken",
@@ -105,6 +109,7 @@ describe("sanitizeBackup", () => {
         },
       },
       TODAY,
+      COACH,
     );
     const payments = (data.finances as any).payments;
     expect(payments[0].date).toBe("2026-03-01");
@@ -125,12 +130,13 @@ describe("sanitizeBackup", () => {
         },
       },
       TODAY,
+      COACH,
     );
     const fin = data.finances as any;
-    expect(fin.incomes[0].date).toBe(TODAY);
-    expect(fin.incomes[1].date).toBe(TODAY);
+    expect(fin.incomes[0].date).toBe(TODAY, COACH);
+    expect(fin.incomes[1].date).toBe(TODAY, COACH);
     expect(fin.incomes[2].date).toBe("2026-04-01");
-    expect(fin.expenses[0].date).toBe(TODAY);
+    expect(fin.expenses[0].date).toBe(TODAY, COACH);
     expect(repairedFinanceDates).toBe(3);
   });
 
@@ -146,10 +152,11 @@ describe("sanitizeBackup", () => {
         },
       },
       TODAY,
+      COACH,
     );
     const sponsorships = (data.finances as any).sponsorships;
     expect("date" in sponsorships[0]).toBe(false);
-    expect(sponsorships[1].date).toBe(TODAY);
+    expect(sponsorships[1].date).toBe(TODAY, COACH);
     expect(repairedFinanceDates).toBe(1);
   });
 
@@ -164,6 +171,7 @@ describe("sanitizeBackup", () => {
         },
       },
       TODAY,
+      COACH,
     );
     const payment = (data.finances as any).payments[0];
     expect(typeof payment.id).toBe("string");
@@ -201,6 +209,7 @@ describe("sanitizeBackup", () => {
         },
       },
       TODAY,
+      COACH,
     );
     const fin = data.finances as any;
     expect(fin.incomes[0].earmark).toBe("familyPayout");
@@ -215,8 +224,100 @@ describe("sanitizeBackup", () => {
     const { data, repairedFinanceDates } = sanitizeBackup(
       { players: [{ id: "p1", name: "Ava" }] },
       TODAY,
+      COACH,
     );
     expect(data.players).toEqual([{ id: "p1", name: "Ava" }]);
     expect(repairedFinanceDates).toBe(0);
+  });
+
+  it("leaves out tryout grades that are not the coach's", () => {
+    const { data } = sanitizeBackup(
+      {
+        name: "Hawks",
+        players: [],
+        tryoutGradeEntries: {
+          [`s1__${COACH}`]: {
+            sessionId: "s1",
+            evaluatorId: COACH,
+            coachRole: "Head",
+            grades: { kid: { approach: 4 } },
+          },
+          s1__asst: {
+            sessionId: "s1",
+            evaluatorId: "asst",
+            coachRole: "Assistant",
+            grades: { kid: { approach: 1 } },
+          },
+          // Someone else's entry with no mark is an assistant's too.
+          s1__unmarked: {
+            sessionId: "s1",
+            evaluatorId: "unmarked",
+            grades: { kid: { approach: 2 } },
+          },
+        },
+        tryoutSessions: [
+          {
+            id: "s0",
+            date: "2026-06-01",
+            gradesByEvaluator: {
+              [COACH]: {
+                coachRole: "Head",
+                evaluatorId: COACH,
+                grades: { kid: { approach: 5 } },
+              },
+              asst: {
+                coachRole: "Assistant",
+                evaluatorId: "asst",
+                grades: { kid: { approach: 1 } },
+              },
+            },
+          },
+        ],
+      },
+      TODAY,
+      COACH,
+    );
+    expect(Object.keys(data.tryoutGradeEntries as object)).toEqual([
+      `s1__${COACH}`,
+    ]);
+    const sessions = data.tryoutSessions as Array<{
+      id: string;
+      gradesByEvaluator: Record<string, unknown>;
+    }>;
+    expect(sessions).toHaveLength(1);
+    expect(Object.keys(sessions[0].gradesByEvaluator)).toEqual([COACH]);
+  });
+
+  it("keeps every tryout grade of the coach's, whatever it is marked", () => {
+    const tryoutGradeEntries = {
+      [`s1__${COACH}`]: {
+        sessionId: "s1",
+        evaluatorId: COACH,
+        coachRole: "Assistant",
+        grades: { kid: { approach: 4 } },
+      },
+      s1__second: {
+        sessionId: "s1",
+        evaluatorId: "second-head",
+        coachRole: "Head",
+        grades: { kid: { approach: 3 } },
+      },
+    };
+    const { data } = sanitizeBackup(
+      { name: "Hawks", players: [], tryoutGradeEntries },
+      TODAY,
+      COACH,
+    );
+    expect(data.tryoutGradeEntries).toEqual(tryoutGradeEntries);
+  });
+
+  it("does not add tryout keys a backup never had", () => {
+    const { data } = sanitizeBackup(
+      { name: "Hawks", players: [] },
+      TODAY,
+      COACH,
+    );
+    expect("tryoutGradeEntries" in data).toBe(false);
+    expect("tryoutSessions" in data).toBe(false);
   });
 });

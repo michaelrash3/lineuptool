@@ -33,7 +33,6 @@ const renderPage = (path = "/schedule/game/g1/final", ctxOver: any = {}) => {
           primaryColor: "#1d4ed8",
           tertiaryColor: "#fff",
         },
-        currentRole: "head",
         finalizeGame,
         updateGame,
         ...ctxOver,
@@ -132,10 +131,5 @@ describe("GameFinalizePage", () => {
     });
     expect(next.players[0].stats.ab).toBeUndefined();
     expect(next.players[0].stats.h).toBeUndefined();
-  });
-
-  it("redirects assistants to the schedule", () => {
-    renderPage("/schedule/game/g1/final", { currentRole: "assistant" });
-    expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
   });
 });

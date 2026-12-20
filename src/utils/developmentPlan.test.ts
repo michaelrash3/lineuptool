@@ -81,10 +81,9 @@ describe("focusAreaDeltas", () => {
   const round = (
     date: string,
     grades: Record<string, Record<string, number>>,
-    over: any = {},
-  ) => ({ id: date, date, coachRole: "Head", grades, ...over });
+  ) => ({ id: date, date, coachRole: "Head", grades });
 
-  it("returns first→last per focus area from head rounds, oldest first", () => {
+  it("returns first→last per focus area from the coach's rounds, oldest first", () => {
     const rounds = [
       // Deliberately unsorted: recency ordering must handle it.
       round("2026-06-01", { p1: { approach: 4, speed: 3 } }),
@@ -97,10 +96,10 @@ describe("focusAreaDeltas", () => {
     });
   });
 
-  it("needs two graded rounds and ignores assistant rounds", () => {
+  it("needs two graded rounds", () => {
     const rounds = [
       round("2026-04-01", { p1: { approach: 2 } }),
-      round("2026-05-01", { p1: { approach: 5 } }, { coachRole: "Assistant" }),
+      round("2026-05-01", { p2: { approach: 5 } }),
     ];
     expect(focusAreaDeltas(rounds, "p1", ["approach"])).toEqual({});
     expect(focusAreaDeltas(rounds, "p1", [])).toEqual({});

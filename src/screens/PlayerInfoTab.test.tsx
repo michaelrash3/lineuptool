@@ -20,7 +20,6 @@ const setup = (over: any = {}, teamCtx: any = {}) => {
   const deletePlayerInfoSubmission = jest.fn();
   const utils = renderWithProviders(<PlayerInfoTab />, {
     team: {
-      currentRole: "head",
       applyPlayerInfoToPlayer,
       deletePlayerInfoSubmission,
       team: {
@@ -41,17 +40,6 @@ describe("PlayerInfoTab", () => {
     expect(
       screen.getByText(/no player info submitted yet/i),
     ).toBeInTheDocument();
-  });
-
-  it("hides submissions from assistants (head-only screen)", () => {
-    setup(
-      { playerInfoSubmissions: [submission()] },
-      { currentRole: "assistant" },
-    );
-    expect(
-      screen.getByText(/only visible to the head coach/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Ava Rivera/)).not.toBeInTheDocument();
   });
 
   it("auto-matches a submission by name and applies it to that player", async () => {

@@ -13,8 +13,7 @@ import {
 } from "../constants/offerLetters";
 
 // Routed recruiting-letter drafts — one page per audience, converted from
-// the offer-letter modal overlays per the app-wide modals→pages rule. All
-// three are head-coach surfaces (they quote money and family contact info).
+// the offer-letter modal overlays per the app-wide modals→pages rule.
 // The URL segment is "letter", not "offer": the same pages also render
 // rejection and not-returning letters, and .../offer/rejection read as a
 // contradiction in the address bar.

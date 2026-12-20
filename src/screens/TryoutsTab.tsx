@@ -8,7 +8,6 @@ import { getActivePositionList, getCombinedGrades } from "../lineupEngine";
 import {
   getEvalCategoriesForPlayer,
   TRYOUT_GRADE_CATEGORIES,
-  EVAL_SCALE_LABELS,
   leftHandedPitcherRosterPremium,
   isLeftHandedThrower,
 } from "../constants/ui";
@@ -22,9 +21,7 @@ import {
 } from "../utils/helpers";
 import {
   tryoutGradeWithMeasurements,
-  evaluatorEntriesForSignup,
   resolveTryoutTarget,
-  type TryoutEvaluatorEntry,
 } from "../utils/tryouts";
 import {
   scoreMeasurement,
@@ -45,10 +42,8 @@ import type {
 } from "../types";
 
 // Showcase stations — the objective half of a tryout. Numbers live on the
-// SIGNUP (shared record): whichever coach holds the radar gun / stopwatch,
-// every evaluator sees the same values, and they are DEFINITIVE — exempt from
-// head-vs-assistant grade weighting, overriding the subjective blend for their
-// categories. Inputs commit on blur; clearing a field un-records the station
+// SIGNUP and are DEFINITIVE — a measured station overrides the hand grade for
+// its category. Inputs commit on blur; clearing a field un-records the station
 // (a missing measurement never penalizes a player). Each measured station
 // shows its 1–5 band from the coach-provided per-age charts.
 const BAND_LABELS: Record<number, string> = {
@@ -159,7 +154,7 @@ const ShowcasePanel = memo(
       <div className="cc-card p-3 space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="font-black uppercase tracking-widest text-[10px] text-ink-3">
-            Showcase — measured, shared across all coaches
+            Showcase — measured
           </div>
           <span className="t-meta text-ink-3">
             Home→1st over {basepathForAge(teamAge)} ft basepaths
@@ -210,64 +205,6 @@ const ShowcasePanel = memo(
             {gradeSelect("fieldingFly", "Field FB")}
           </div>
         </div>
-      </div>
-    );
-  },
-);
-
-// Every coach's saved read on one kid, visible to the whole staff. At a real
-// tryout coaches split up by station and each records only what they saw —
-// tryoutSessions live on the shared team doc, so nothing is private here and
-// a coach who graded nothing still sees everyone else's numbers.
-const CoachEvalsPanel = memo(
-  ({
-    entries,
-    currentUid,
-  }: {
-    entries: TryoutEvaluatorEntry[];
-    currentUid?: string | null;
-  }) => {
-    if (!entries.length) return null;
-    return (
-      <div className="mt-2 rounded-lg border border-line bg-surface-2/40 p-2.5 space-y-1.5">
-        <div className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
-          Coach evals — shared across the staff
-        </div>
-        <ul className="space-y-1">
-          {entries.map((e) => {
-            const hitting = e.grade?.approach;
-            const who =
-              e.evaluatorName ||
-              (e.coachRole === "Head" ? "Head coach" : "Assistant");
-            return (
-              <li
-                key={`${e.evaluatorId}-${e.date || ""}`}
-                className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs"
-              >
-                <span className="font-black text-ink">
-                  {who}
-                  {e.evaluatorId === currentUid ? " (you)" : ""}
-                </span>
-                <span className="text-[9px] font-extrabold uppercase tracking-widest text-ink-3">
-                  {e.coachRole}
-                </span>
-                {typeof hitting === "number" && (
-                  <span className="font-bold tabular-nums text-ink-2">
-                    Hitting {hitting}
-                    {EVAL_SCALE_LABELS[hitting - 1]
-                      ? ` · ${EVAL_SCALE_LABELS[hitting - 1]}`
-                      : ""}
-                  </span>
-                )}
-                {e.grade?.notes ? (
-                  <span className="italic text-ink-3">
-                    &ldquo;{e.grade.notes}&rdquo;
-                  </span>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
       </div>
     );
   },
@@ -734,8 +671,8 @@ const ReturningIntentPanel = memo(
             <Icons.Clipboard className="w-4 h-4" /> Returning Intent
           </h3>
           <p className="text-xs text-ink-3 font-medium mt-1">
-            Head-coach planning assumptions only. Advance Season remains the
-            final confirmation.
+            Planning assumptions only. Advance Season remains the final
+            confirmation.
           </p>
         </div>
         <div className="space-y-2">
@@ -996,7 +933,6 @@ export const TryoutsTab = memo(() => {
   const {
     team,
     user,
-    currentRole,
     updateFinances,
     updateTryoutSignup,
     assignTryoutNumbers,
@@ -1081,27 +1017,22 @@ export const TryoutsTab = memo(() => {
       );
   }, [tryoutSignups, statusFilter, dateFilter, search]);
 
-  const isHead = currentRole !== "assistant";
-
   // 3-bucket roster projection, computed once for both the top-of-tab
   // panel and the per-row bucket badge lookup.
   const roster = useMemo(
     () =>
-      isHead
-        ? computeRosterProjection(
-            team,
-            tryoutSessions,
-            tryoutSignups,
-            evaluationEvents || [],
-          )
-        : null,
-    [isHead, team, tryoutSessions, tryoutSignups, evaluationEvents],
+      computeRosterProjection(
+        team,
+        tryoutSessions,
+        tryoutSignups,
+        evaluationEvents || [],
+      ),
+    [team, tryoutSessions, tryoutSignups, evaluationEvents],
   );
   // Map signup.id → "make" | "bubble" | "cut" | "ungraded" | "tooOld"
   // for the per-row badge.
   const bucketBySignupId = useMemo(() => {
     const map = new Map<string, keyof typeof BUCKET_BADGES>();
-    if (!roster) return map;
     roster.recommended.forEach((c) => {
       if (c.kind === "tryout") map.set(c.id, "make");
     });
@@ -1178,10 +1109,8 @@ export const TryoutsTab = memo(() => {
             user.uid,
             signup.tryoutDate,
           ) ?? {};
-        // Seed ONLY what this coach actually recorded — no default filling.
-        // The old seed stamped a 3 into EVERY category, so a station coach
-        // who tapped Save recorded a wall of fake average grades for tools
-        // they never watched, dragging down the blend of coaches who did.
+        // Seed ONLY what the coach actually recorded — no default filling, so
+        // Save never stamps average grades onto tools nobody watched.
         const seeded: TryoutGrade = {};
         for (const c of TRYOUT_GRADE_CATEGORIES)
           if (seed[c.id] != null) seeded[c.id] = seed[c.id];
@@ -1244,12 +1173,7 @@ export const TryoutsTab = memo(() => {
       });
       return;
     }
-    saveTryoutEvaluation?.(
-      signup.id,
-      grades,
-      isHead ? "Head" : "Assistant",
-      signup.tryoutDate,
-    );
+    saveTryoutEvaluation?.(signup.id, grades, "Head", signup.tryoutDate);
     toast.push({ kind: "success", title: "Tryout eval saved" });
   };
 
@@ -1265,7 +1189,7 @@ export const TryoutsTab = memo(() => {
       toast.push({ kind: "info", title: "Nothing recorded yet" });
       return;
     }
-    saveTryoutEvaluations?.(entries, isHead ? "Head" : "Assistant");
+    saveTryoutEvaluations?.(entries, "Head");
     toast.push({
       kind: "success",
       title: `${entries.length} tryout eval${entries.length === 1 ? "" : "s"} saved`,
@@ -1303,7 +1227,7 @@ export const TryoutsTab = memo(() => {
               )}
             </p>
           </div>
-          {isHead && noShowCount > 0 && (
+          {noShowCount > 0 && (
             <button
               type="button"
               onClick={endTryout}
@@ -1318,16 +1242,12 @@ export const TryoutsTab = memo(() => {
 
       {/* Tryout operations live HERE, not in Settings: dates, the public
           share link, intake open/close, lifecycle, roster cap. */}
-      {isHead && <TryoutControlsPanel />}
+      <TryoutControlsPanel />
 
       {/* Desktop control-panel: signup list (main) + planning rail (right).
-          The Returning Intent + Roster Projection panels are head-coach-only,
-          so the right rail only exists for head coaches; assistants get the
-          list at full width. Mobile/tablet: single-column stack, unchanged. */}
+          Mobile/tablet: single-column stack. */}
       <div className="lg:grid lg:grid-cols-12 lg:gap-6 space-y-4 lg:space-y-0">
-        <div
-          className={`${isHead ? "lg:col-span-8" : "lg:col-span-12"} space-y-4`}
-        >
+        <div className="lg:col-span-8 space-y-4">
           <div className="cc-card p-3 flex flex-wrap items-center gap-2">
             <input
               aria-label="Search signups"
@@ -1384,21 +1304,19 @@ export const TryoutsTab = memo(() => {
                 ))}
               </div>
             )}
-            {isHead && (
-              <button
-                type="button"
-                onClick={() => navigate("/tryouts/add")}
-                className="tap-h px-3 py-2 text-[10px] font-black uppercase tracking-widest rounded-lg shadow-sm"
-                style={{
-                  backgroundColor: "var(--team-primary)",
-                  color: "var(--team-on-primary)",
-                }}
-                title="Add a walk-up who didn't register through the portal"
-              >
-                + Add Player
-              </button>
-            )}
-            {isHead && unnumberedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate("/tryouts/add")}
+              className="tap-h px-3 py-2 text-[10px] font-black uppercase tracking-widest rounded-lg shadow-sm"
+              style={{
+                backgroundColor: "var(--team-primary)",
+                color: "var(--team-on-primary)",
+              }}
+              title="Add a walk-up who didn't register through the portal"
+            >
+              + Add Player
+            </button>
+            {unnumberedCount > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1436,9 +1354,12 @@ export const TryoutsTab = memo(() => {
           ) : (
             <div className="space-y-2">
               {filtered.map((s) => {
-                const impact = isHead
-                  ? computeImpact(s, team, evaluationEvents, tryoutSessions)
-                  : null;
+                const impact = computeImpact(
+                  s,
+                  team,
+                  evaluationEvents,
+                  tryoutSessions,
+                );
                 const expanded = openSignupIds.has(s.id);
                 const bucket = bucketBySignupId.get(s.id);
                 const bucketCfg = bucket ? BUCKET_BADGES[bucket] : null;
@@ -1472,66 +1393,64 @@ export const TryoutsTab = memo(() => {
                           )}
                         </div>
                         <div className="text-[11px] text-ink-3 font-medium">
-                          {isHead && <>{s.email || "no email"} · </>}
+                          {s.email || "no email"} ·{" "}
                           {formatDateDisplay(new Date(s.submittedAt))}
                           {s.tryoutDate
                             ? ` · Tryout date: ${formatDateDisplay(s.tryoutDate)}`
                             : ""}
                         </div>
                       </div>
-                      {isHead && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={s.tryoutNumber || ""}
-                            onChange={(e) =>
-                              updateTryoutSignup?.(s.id, {
-                                tryoutNumber: e.target.value
-                                  .replace(/\D/g, "")
-                                  .slice(0, 3),
-                              })
-                            }
-                            placeholder="#"
-                            title="Tryout number"
-                            className="w-12 text-center text-xs font-black tabular-nums px-1 py-1 bg-surface border border-line rounded-md outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateTryoutSignup?.(s.id, {
-                                present: presence === true ? null : true,
-                              })
-                            }
-                            title="Mark present"
-                            aria-pressed={presence === true}
-                            className={`tap p-1.5 rounded-md border transition-colors ${
-                              presence === true
-                                ? "bg-win-bg border-line text-win"
-                                : "bg-surface border-line text-ink-3 hover:text-win"
-                            }`}
-                          >
-                            <Icons.Check className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateTryoutSignup?.(s.id, {
-                                present: presence === false ? null : false,
-                              })
-                            }
-                            title="Mark no-show"
-                            aria-pressed={presence === false}
-                            className={`tap p-1.5 rounded-md border transition-colors ${
-                              presence === false
-                                ? "bg-loss-bg border-line text-loss"
-                                : "bg-surface border-line text-ink-3 hover:text-loss"
-                            }`}
-                          >
-                            <Icons.X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={s.tryoutNumber || ""}
+                          onChange={(e) =>
+                            updateTryoutSignup?.(s.id, {
+                              tryoutNumber: e.target.value
+                                .replace(/\D/g, "")
+                                .slice(0, 3),
+                            })
+                          }
+                          placeholder="#"
+                          title="Tryout number"
+                          className="w-12 text-center text-xs font-black tabular-nums px-1 py-1 bg-surface border border-line rounded-md outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTryoutSignup?.(s.id, {
+                              present: presence === true ? null : true,
+                            })
+                          }
+                          title="Mark present"
+                          aria-pressed={presence === true}
+                          className={`tap p-1.5 rounded-md border transition-colors ${
+                            presence === true
+                              ? "bg-win-bg border-line text-win"
+                              : "bg-surface border-line text-ink-3 hover:text-win"
+                          }`}
+                        >
+                          <Icons.Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTryoutSignup?.(s.id, {
+                              present: presence === false ? null : false,
+                            })
+                          }
+                          title="Mark no-show"
+                          aria-pressed={presence === false}
+                          className={`tap p-1.5 rounded-md border transition-colors ${
+                            presence === false
+                              ? "bg-loss-bg border-line text-loss"
+                              : "bg-surface border-line text-ink-3 hover:text-loss"
+                          }`}
+                        >
+                          <Icons.X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       <StatusPill status={s.status} />
                       <button
                         type="button"
@@ -1547,49 +1466,46 @@ export const TryoutsTab = memo(() => {
                       >
                         {expanded ? "Close" : "Open"}
                       </button>
-                      {isHead &&
-                        (() => {
-                          const armed = pendingDeleteSignupId === s.id;
-                          return (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                // Stop the click from also toggling the parent
-                                // row's expand/collapse handler.
-                                e.stopPropagation();
-                                if (armed) {
-                                  deleteTryoutSignup?.(s.id);
-                                  setPendingDeleteSignupId(null);
-                                } else {
-                                  setPendingDeleteSignupId(s.id);
-                                }
-                              }}
-                              onBlur={() => {
-                                if (armed) setPendingDeleteSignupId(null);
-                              }}
-                              className={`flex items-center gap-1 rounded-md transition-colors ${
-                                armed
-                                  ? "px-2 py-1 bg-loss-bg text-loss ring-2 ring-loss"
-                                  : "p-1.5 text-ink-3 hover:text-loss hover:bg-loss-bg"
-                              }`}
-                              title={
-                                armed ? "Tap again to delete" : "Delete signup"
+                      {(() => {
+                        const armed = pendingDeleteSignupId === s.id;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              // Stop the click from also toggling the parent
+                              // row's expand/collapse handler.
+                              e.stopPropagation();
+                              if (armed) {
+                                deleteTryoutSignup?.(s.id);
+                                setPendingDeleteSignupId(null);
+                              } else {
+                                setPendingDeleteSignupId(s.id);
                               }
-                              aria-label={
-                                armed
-                                  ? "Confirm delete signup"
-                                  : "Delete signup"
-                              }
-                            >
-                              <Icons.Trash className="w-3.5 h-3.5" />
-                              {armed && (
-                                <span className="text-[10px] font-black uppercase tracking-widest">
-                                  Confirm
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })()}
+                            }}
+                            onBlur={() => {
+                              if (armed) setPendingDeleteSignupId(null);
+                            }}
+                            className={`flex items-center gap-1 rounded-md transition-colors ${
+                              armed
+                                ? "px-2 py-1 bg-loss-bg text-loss ring-2 ring-loss"
+                                : "p-1.5 text-ink-3 hover:text-loss hover:bg-loss-bg"
+                            }`}
+                            title={
+                              armed ? "Tap again to delete" : "Delete signup"
+                            }
+                            aria-label={
+                              armed ? "Confirm delete signup" : "Delete signup"
+                            }
+                          >
+                            <Icons.Trash className="w-3.5 h-3.5" />
+                            {armed && (
+                              <span className="text-[10px] font-black uppercase tracking-widest">
+                                Confirm
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })()}
                     </div>
                     {expanded && (
                       <div className="border-t border-line p-4 space-y-3 bg-app/50">
@@ -1606,22 +1522,18 @@ export const TryoutsTab = memo(() => {
                               {s.bats || "R"}/{s.throws || "R"}
                             </div>
                           </div>
-                          {isHead && (
-                            <>
-                              <div>
-                                <div className="t-eyebrow">Parent</div>
-                                <div className="font-bold text-ink truncate">
-                                  {s.parentName || "—"}
-                                </div>
-                              </div>
-                              <div>
-                                <div className="t-eyebrow">Phone</div>
-                                <div className="font-bold text-ink">
-                                  {s.phone || "—"}
-                                </div>
-                              </div>
-                            </>
-                          )}
+                          <div>
+                            <div className="t-eyebrow">Parent</div>
+                            <div className="font-bold text-ink truncate">
+                              {s.parentName || "—"}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="t-eyebrow">Phone</div>
+                            <div className="font-bold text-ink">
+                              {s.phone || "—"}
+                            </div>
+                          </div>
                         </div>
                         {s.notes && (
                           <p className="cc-card text-[11px] text-ink italic p-2">
@@ -1629,28 +1541,26 @@ export const TryoutsTab = memo(() => {
                           </p>
                         )}
 
-                        {isHead &&
-                          impact &&
-                          impact.positionalFit.length > 0 && (
-                            <div className="cc-card p-3 text-[11px]">
-                              <div className="font-black uppercase tracking-widest text-win text-[10px] mb-1.5">
-                                Position Fit
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {impact.positionalFit.map((f) => (
-                                  <span
-                                    key={f.pos}
-                                    className="px-1.5 py-0.5 rounded border bg-win-bg border-line text-win font-black uppercase tracking-widest text-[9px]"
-                                  >
-                                    Fills {f.pos} ({f.returnerCount} returners)
-                                  </span>
-                                ))}
-                              </div>
+                        {impact && impact.positionalFit.length > 0 && (
+                          <div className="cc-card p-3 text-[11px]">
+                            <div className="font-black uppercase tracking-widest text-win text-[10px] mb-1.5">
+                              Position Fit
                             </div>
-                          )}
+                            <div className="flex flex-wrap gap-1.5">
+                              {impact.positionalFit.map((f) => (
+                                <span
+                                  key={f.pos}
+                                  className="px-1.5 py-0.5 rounded border bg-win-bg border-line text-win font-black uppercase tracking-widest text-[9px]"
+                                >
+                                  Fills {f.pos} ({f.returnerCount} returners)
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
-                        {/* Objective stations first — any coach records; the
-                            numbers are shared and definitive. */}
+                        {/* Objective stations first — the numbers are
+                            definitive. */}
                         <ShowcasePanel
                           signup={s}
                           teamAge={teamAge}
@@ -1673,18 +1583,6 @@ export const TryoutsTab = memo(() => {
                             onPositionToggle={toggleLocalPos}
                             onNotesChange={setLocalNotes}
                           />
-                          {/* Every coach's saved read on this kid — at a real
-                              tryout each coach works a station and records
-                              only what they saw, so the numbers transfer to
-                              the whole staff. */}
-                          <CoachEvalsPanel
-                            entries={evaluatorEntriesForSignup(
-                              tryoutSessions,
-                              s.id,
-                              s.tryoutDate,
-                            )}
-                            currentUid={user?.uid}
-                          />
                           <div className="flex justify-end gap-2 mt-2">
                             <button
                               type="button"
@@ -1694,7 +1592,7 @@ export const TryoutsTab = memo(() => {
                             >
                               Save Eval
                             </button>
-                            {isHead && s.status !== "accepted" && (
+                            {s.status !== "accepted" && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1705,8 +1603,7 @@ export const TryoutsTab = memo(() => {
                                 Make an Offer
                               </button>
                             )}
-                            {isHead &&
-                              s.status !== "accepted" &&
+                            {s.status !== "accepted" &&
                               s.status !== "declined" && (
                                 <button
                                   type="button"
@@ -1720,7 +1617,7 @@ export const TryoutsTab = memo(() => {
                                   Decline
                                 </button>
                               )}
-                            {isHead && s.status === "offered" && (
+                            {s.status === "offered" && (
                               <button
                                 type="button"
                                 onClick={() => setAcceptChoice(s)}
@@ -1741,19 +1638,17 @@ export const TryoutsTab = memo(() => {
         </div>
         {/* end main col */}
 
-        {/* Planning rail — head coaches only */}
-        {isHead && (
-          <aside className="lg:col-span-4 space-y-4">
-            <ReturningIntentPanel
-              team={team}
-              evaluationEvents={evaluationEvents}
-              setPlayerReturning={setPlayerReturning}
-            />
-            {roster && (tryoutSignups || []).length > 0 && (
-              <TeamImpactPanel roster={roster} team={team} />
-            )}
-          </aside>
-        )}
+        {/* Planning rail */}
+        <aside className="lg:col-span-4 space-y-4">
+          <ReturningIntentPanel
+            team={team}
+            evaluationEvents={evaluationEvents}
+            setPlayerReturning={setPlayerReturning}
+          />
+          {(tryoutSignups || []).length > 0 && (
+            <TeamImpactPanel roster={roster} team={team} />
+          )}
+        </aside>
       </div>
       {/* end desktop grid */}
 

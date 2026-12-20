@@ -36,7 +36,6 @@ const renderPage = (over: any = {}, teamOver: any = {}) =>
           tertiaryColor: "#ffffff",
           ...teamOver,
         },
-        currentRole: "head",
         ...over,
       },
     },
@@ -90,11 +89,6 @@ describe("AddTournamentSubPage", () => {
     renderPage({ addSubPlayer });
     await userEvent.click(screen.getByRole("button", { name: "Add Sub" }));
     expect(addSubPlayer).not.toHaveBeenCalled();
-  });
-
-  it("bounces an assistant back to the tournament", () => {
-    renderPage({ currentRole: "assistant" });
-    expect(screen.getByText("Detail")).toBeInTheDocument();
   });
 
   it("bounces to the schedule when the tournament is gone", () => {

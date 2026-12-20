@@ -17,7 +17,7 @@ const games = [
   { id: "g2", date: "2099-06-06", opponent: "Cubs", leagueRuleSet: "USSSA" },
 ];
 
-const renderPanel = (game: any, teamOver: any = {}, ctxOver: any = {}) => {
+const renderPanel = (game: any, teamOver: any = {}) => {
   const updateGame = jest.fn();
   const utils = renderWithProviders(
     <MemoryRouter>
@@ -32,9 +32,7 @@ const renderPanel = (game: any, teamOver: any = {}, ctxOver: any = {}) => {
           leagueRuleSet: "USSSA",
           ...teamOver,
         },
-        currentRole: "head",
         updateGame,
-        ...ctxOver,
       },
     },
   );
@@ -146,10 +144,5 @@ describe("GameStakesPanel", () => {
     expect(screen.queryByText(/Pool game/)).not.toBeInTheDocument();
     // Scouting itself still renders — it's game-level, not module-level.
     expect(screen.getByRole("button", { name: "Weaker" })).toBeInTheDocument();
-  });
-
-  it("disables the strength chips for assistants", () => {
-    renderPanel(games[1], {}, { currentRole: "assistant" });
-    expect(screen.getByRole("button", { name: "Stronger" })).toBeDisabled();
   });
 });
