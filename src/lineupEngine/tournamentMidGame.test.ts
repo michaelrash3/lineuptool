@@ -463,6 +463,193 @@ describe("when the innings left can't carry the guarantee", () => {
   });
 });
 
+// "In for the rest of the game": the coach sends a bench player in at a spot
+// and he is not to come out again (staysInIds, with his spot in
+// stickyOverridesById).
+describe("a sub sent in for the rest of the game", () => {
+  const players = mkPlayers(12);
+  // p1, one of the weakest on the team, replaces the shortstop in inning 3.
+  const sendIn = (playingTime: string, over: any = {}) => {
+    const start = build(players, { ...BATTERY, playingTime, ...over });
+    expect(start.error).toBeUndefined();
+    const out = start.lineup[2].SS.id;
+    const inn = start.lineup[2];
+    // On the bench this inning, or the first bench player if p1 is fielding.
+    const sub = benchOf(inn).includes("p1") ? "p1" : benchOf(inn)[0];
+    const edited = start.lineup.map((x: any, i: number) =>
+      i === 2 ? trade(x, out, sub) : x,
+    );
+    const replan = (extra: any = {}) =>
+      build(players, {
+        ...BATTERY,
+        playingTime,
+        ...over,
+        stickyOverridesById: { SS: sub },
+        fromInning: 3,
+        currentLineup: edited,
+        ...extra,
+      });
+    return { out, sub, edited, replan };
+  };
+
+  it.each([...MODES])("%s: he plays that spot every inning left", (mode) => {
+    const { sub, edited, replan } = sendIn(mode);
+    const res = replan({ staysInIds: [sub] });
+    expect(res.error).toBeUndefined();
+    expect(res.lineup.slice(0, 3)).toEqual(edited.slice(0, 3));
+    expect(structure(res.lineup.slice(3), players, 9)).toEqual([]);
+    expect(res.lineup.slice(3).map((inn: any) => inn.SS.id)).toEqual([
+      sub,
+      sub,
+      sub,
+    ]);
+  });
+
+  it("min2: without the hold he is the one who sits; with it the bench is still paid from the others", () => {
+    // In the first inning, so the whole bench is still owed its two innings
+    // and starters have to sit for it — the weakest first, which is p1.
+    const start = build(players, { ...BATTERY, playingTime: "min2" });
+    expect(benchOf(start.lineup[0])).toContain("p1");
+    const edited = start.lineup.map((inn: any, i: number) =>
+      i === 0 ? trade(inn, inn.SS.id, "p1") : inn,
+    );
+    const replan = (staysInIds: string[]) =>
+      build(players, {
+        ...BATTERY,
+        playingTime: "min2",
+        stickyOverridesById: { SS: "p1" },
+        staysInIds,
+        fromInning: 1,
+        currentLineup: edited,
+      });
+    expect(fieldInnings(replan([]).lineup, "p1").length).toBeLessThan(6);
+    const res = replan(["p1"]);
+    expect(res.warnings).toBeUndefined();
+    expect(res.lineup.map((inn: any) => inn.SS.id)).toEqual(
+      Array(6).fill("p1"),
+    );
+    const starters = new Set(
+      Object.values(res.tournament.starters).map((p: any) => p.id),
+    );
+    for (const p of players)
+      if (!starters.has(p.id))
+        expect(
+          fieldInnings(res.lineup, p.id).length,
+          p.id,
+        ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps him at a spot he isn't cleared for: the coach put him there", () => {
+    const picky = mkPlayers(11, { p1: ["LF", "RF"] });
+    const start = build(picky, { ...BATTERY, playingTime: "balanced" });
+    const at = start.lineup.findIndex((inn: any) =>
+      benchOf(inn).includes("p1"),
+    );
+    expect(at).toBeGreaterThanOrEqual(0);
+    const edited = start.lineup.map((inn: any, i: number) =>
+      i === at ? trade(inn, inn.SS.id, "p1") : inn,
+    );
+    const res = build(picky, {
+      ...BATTERY,
+      playingTime: "balanced",
+      stickyOverridesById: { SS: "p1" },
+      staysInIds: ["p1"],
+      fromInning: at + 1,
+      currentLineup: edited,
+    });
+    expect(res.error).toBeUndefined();
+    const rest = res.lineup.slice(at + 1);
+    expect(structure(rest, picky, 9, [["SS", "p1"]])).toEqual([]);
+    for (const inn of rest) expect(inn.SS.id).toBe("p1");
+  });
+
+  it("is not handed the mask while someone else can catch", () => {
+    const { sub, replan } = sendIn("starters", { catcherMaxInnings: "2" });
+    const res = replan({ staysInIds: [sub] });
+    expect(res.error).toBeUndefined();
+    for (const inn of res.lineup.slice(3)) expect(inn.SS.id).toBe(sub);
+    expect(
+      new Set(res.lineup.map((inn: any) => inn.C.id)).size,
+    ).toBeGreaterThan(1);
+  });
+
+  it("means nothing when building from scratch", () => {
+    const plain = build(players, { ...BATTERY, playingTime: "min1" });
+    expect(
+      build(players, {
+        ...BATTERY,
+        playingTime: "min1",
+        staysInIds: ["p0", "p1"],
+      }),
+    ).toEqual(plain);
+  });
+
+  it("holds across random rosters, modes and innings, one or two subs at a time", () => {
+    let held = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const n = 10 + (seed % 6);
+      const mode = MODES[seed % 4];
+      const catcherMaxInnings = ["auto", "none", "2", "3"][(seed >> 2) % 4];
+      const field = ALL.filter((p) => !["P", "C", "LCF", "RCF"].includes(p));
+      const over: Record<string, string[]> = {};
+      for (let i = 0; i < n; i++) {
+        // Every third kid is a specialist with three spots.
+        const spots =
+          (i + seed) % 3 === 0
+            ? [0, 2, 5].map((k) => field[(i + seed + k) % field.length])
+            : [...field];
+        if ((i + seed) % 4 < 2) spots.push("P");
+        if ((i + seed) % 5 < 2) spots.push("C");
+        over[`p${i}`] = spots;
+      }
+      const roster = mkPlayers(n, over);
+      const opts = { playingTime: mode, catcherMaxInnings, seed };
+      const start = build(roster, opts);
+      if (start.error) continue;
+      const at = seed % 5;
+      let inn = start.lineup[at];
+      const want = Math.min(1 + (seed % 2), benchOf(inn).length);
+      const locks: Record<string, string> = {};
+      const targets = field.filter((pos) => inn[pos]);
+      const subs = benchOf(inn).slice(0, want);
+      subs.forEach((id, k) => {
+        const pos = targets[(seed + k * 3) % targets.length];
+        inn = trade(inn, inn[pos].id, id);
+        locks[pos] = id;
+      });
+      const edited = start.lineup.map((x: any, i: number) =>
+        i === at ? inn : x,
+      );
+      const res = build(roster, {
+        ...opts,
+        stickyOverridesById: locks,
+        staysInIds: subs,
+        fromInning: at + 1,
+        currentLineup: edited,
+      });
+      const label = `seed ${seed} ${mode} inning ${at + 1}`;
+      // Players the coach put at spots they aren't cleared for can leave the
+      // rest unable to cover the field; that is refused, never broken.
+      if (res.error) continue;
+      held++;
+      const rest = res.lineup.slice(at + 1);
+      expect(
+        structure(rest, roster, 9, [
+          ["P", inn.P.id],
+          ["C", inn.C.id],
+          ...(Object.entries(locks) as Array<[string, string]>),
+        ]),
+        label,
+      ).toEqual([]);
+      for (const x of rest)
+        for (const [pos, id] of Object.entries(locks))
+          // The one thing that moves him: he is the only catcher left.
+          if (x.C.id !== id) expect(x[pos].id, label).toBe(id);
+    }
+    expect(held).toBeGreaterThan(150);
+  });
+});
+
 describe("seeded fuzz: re-planning from any inning", () => {
   const prng = (seed: number) => () => {
     seed = (seed + 0x6d2b79f5) | 0;

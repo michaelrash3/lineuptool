@@ -121,3 +121,29 @@ test("turning off Stats closes the pages built on it, not Playing Time", async (
     main.getByRole("heading", { name: "Playing Time" }),
   ).toBeVisible();
 });
+
+test("a sub sent in for the rest of the game stays in until the coach lets him out", async ({
+  page,
+}) => {
+  await page.goto("/in-game/g1");
+  const shortstop = page.getByRole("button", { name: /^SS / });
+  const bench = page.getByRole("button", { name: /^BN / });
+  await shortstop.click();
+  const rest = page.getByRole("button", { name: "Rest of game" });
+  await rest.click();
+  await expect(rest).toHaveAttribute("aria-pressed", "true");
+  const label = await bench.first().innerText();
+  const sub = label.split("\n")[1].trim();
+  await bench.first().click();
+  await expect(shortstop).toContainText(sub);
+  await expect(shortstop).toContainText("Stays in");
+
+  // The next inning: still there, still tagged.
+  await page.getByRole("button", { name: /next inning/i }).click();
+  await expect(shortstop).toContainText(sub);
+  await expect(shortstop).toContainText("Stays in");
+
+  await shortstop.click();
+  await page.getByRole("button", { name: `Stop keeping ${sub} in` }).click();
+  await expect(shortstop).not.toContainText("Stays in");
+});
