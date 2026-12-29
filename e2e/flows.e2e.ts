@@ -147,3 +147,24 @@ test("a sub sent in for the rest of the game stays in until the coach lets him o
   await page.getByRole("button", { name: `Stop keeping ${sub} in` }).click();
   await expect(shortstop).not.toContainText("Stays in");
 });
+
+test("the backup reminder waits until game day is over", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  const reminder = page.getByRole("region", { name: "Backup reminder" });
+  await expect(page.getByRole("heading", { name: "This Week" })).toBeVisible();
+  // The sample team plays today and has never been backed up.
+  await expect(reminder).toHaveCount(0);
+
+  // The app is left open and picked up again the next day, a day off.
+  await page.clock.fastForward("24:00:00");
+  await expect(reminder).toContainText("no backup of this team on record");
+  await expect(
+    reminder.getByRole("button", { name: "Download backup" }),
+  ).toBeVisible();
+  await reminder.getByRole("button", { name: "Not now" }).click();
+  await expect(reminder).toHaveCount(0);
+
+  await routeTo(page, "/settings/imports");
+  await expect(page.getByText("Last backup: none on record")).toBeVisible();
+});

@@ -397,3 +397,59 @@ describe("importBackup (restore)", () => {
     expect(updateTeam).not.toHaveBeenCalled();
   });
 });
+
+describe("exportBackup", () => {
+  const urlApi = URL as unknown as Record<string, unknown>;
+  const original = {
+    createObjectURL: urlApi.createObjectURL,
+    revokeObjectURL: urlApi.revokeObjectURL,
+  };
+  let click: jest.SpyInstance;
+  beforeEach(() => {
+    click = jest
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+  });
+  afterEach(() => {
+    click.mockRestore();
+    Object.assign(urlApi, original);
+  });
+  const setup = () => {
+    const updateTeam = jest.fn();
+    const toast = makeToast();
+    const { result } = renderHook(() =>
+      useImportExportFlows({
+        teamDataRef: { current: { name: "Hawks", players: [], games: [] } },
+        updateTeam,
+        activeTeamId: "t1",
+        toast,
+      } as any),
+    );
+    return { result, updateTeam, toast };
+  };
+
+  it("records when the backup was made, so the reminder can count from it", () => {
+    urlApi.createObjectURL = () => "blob:x";
+    urlApi.revokeObjectURL = () => {};
+    const { result, updateTeam, toast } = setup();
+    const before = Date.now();
+    result.current.exportBackup();
+    expect(click).toHaveBeenCalledTimes(1);
+    const { lastBackupAt } = updateTeam.mock.calls[0][0];
+    expect(lastBackupAt).toBeGreaterThanOrEqual(before);
+    expect(lastBackupAt).toBeLessThanOrEqual(Date.now());
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "success", title: "Backup downloaded" }),
+    );
+  });
+
+  it("records nothing when the browser can't download", () => {
+    urlApi.createObjectURL = undefined;
+    const { result, updateTeam, toast } = setup();
+    result.current.exportBackup();
+    expect(updateTeam).not.toHaveBeenCalled();
+    expect(toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "error" }),
+    );
+  });
+});

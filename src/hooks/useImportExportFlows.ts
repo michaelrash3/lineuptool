@@ -569,8 +569,23 @@ export const useImportExportFlows = ({
   );
 
   const exportBackup = useCallback(() => {
-    downloadTeamBackup(teamDataRef.current, activeTeamId);
-  }, [teamDataRef, activeTeamId]);
+    if (!downloadTeamBackup(teamDataRef.current, activeTeamId)) {
+      toast.push({
+        kind: "error",
+        title: "Backup not downloaded",
+        message: "This browser wouldn't start the download. Try another one.",
+      });
+      return;
+    }
+    updateTeam({ lastBackupAt: Date.now() });
+    toast.push({
+      kind: "success",
+      title: "Backup downloaded",
+      message:
+        "Keep the file somewhere private, like your own cloud drive — it has families' contact details in it.",
+      duration: 8000,
+    });
+  }, [teamDataRef, activeTeamId, updateTeam, toast]);
 
   // Roster CSV — TeamSnap-import-template column order so the file can
   // be uploaded straight back into LineupTool or into a league portal.

@@ -95,6 +95,8 @@ export const sanitizeBackup = (
   for (const k of ACL_KEYS) delete out[k];
   for (const k of RETIRED_ARRAY_KEYS) delete out[k];
   for (const k of PUBLIC_LINK_KEYS) delete out[k];
+  // When THIS team was last backed up, not when the one in the file was.
+  delete out.lastBackupAt;
   if ("tryoutGradeEntries" in out)
     out.tryoutGradeEntries = withoutAssistantTryoutEntries(
       out.tryoutGradeEntries,

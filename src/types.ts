@@ -792,6 +792,9 @@ export interface Team {
   // How much bench players field in Tournament (USSSA) games — see
   // PlayingTimeMode. Absent = "balanced". Rec games ignore it.
   tournamentPlayingTime?: PlayingTimeMode;
+  // When the coach last downloaded a backup (ms). Drives the Home reminder —
+  // see utils/backupReminder.
+  lastBackupAt?: number;
   // Pitch-count rule set: a preset id ("littleLeague", …) or "custom". Custom
   // reads customPitchLimit (one daily max for the team's age) + optional
   // customRestTiers. Absent = Little League / Pitch Smart default.

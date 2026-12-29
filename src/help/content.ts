@@ -1110,6 +1110,30 @@ export const HELP_TOPICS: HelpTopic[] = [
     cta: { label: "Open Settings", tab: "settings" },
   },
   {
+    id: "backups",
+    category: "settings-team",
+    title: "Backing up your team",
+    summary:
+      "Download a copy of the whole team, and what restoring it brings back.",
+    keywords:
+      "backup restore export download copy lost data recover json reminder safety",
+    sections: [
+      {
+        body: "Settings → Imports has a Backup button that downloads the whole team as one file: roster, schedule, lineups, stats, evaluations, finances and form submissions. It is the only copy outside the app, so keep it somewhere private, like your own cloud drive. It has families' contact details in it.",
+      },
+      {
+        heading: "The reminder on Home",
+        body: "Home asks for a new backup two weeks after the last one if you've played, practiced or evaluated since, or after two months if you haven't. It stays out of the way on game days. Not now hides it for a week on that device. A backup made on one device counts on all of them.",
+      },
+      {
+        heading: "Restoring",
+        body: "Restore, next to Backup, puts the file's roster, schedule and settings back in place of what's there now. Form submissions and evaluation rounds are only added back where they're missing. A copy of the current team downloads first, in case you change your mind.",
+      },
+    ],
+    related: ["season-rollover"],
+    cta: { label: "Open Settings", tab: "settings" },
+  },
+  {
     id: "season-rollover",
     category: "settings-team",
     title: "Advance Season",

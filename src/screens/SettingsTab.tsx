@@ -16,6 +16,7 @@ import {
   parseGameChangerPastSeasonCsv,
   suggestPlayerMatch,
 } from "../utils/helpers";
+import { dateToIsoLocal, formatGameDateDisplay } from "../utils/dates";
 import {
   allowedPitchingFormats,
   handGradedCategoriesForTeam,
@@ -1724,7 +1725,15 @@ export const SettingsTab = memo(() => {
                         />
                       </label>
                     </div>
-                    <div className="flex gap-4 pt-4">
+                    <p className="text-xs text-ink-3 pt-4">
+                      Last backup:{" "}
+                      {team.lastBackupAt
+                        ? formatGameDateDisplay(
+                            dateToIsoLocal(new Date(team.lastBackupAt)),
+                          )
+                        : "none on record"}
+                    </p>
+                    <div className="flex gap-4">
                       <button
                         onClick={exportBackup}
                         className="flex-1 bg-surface border border-line-strong rounded-xl py-3.5 text-[10px] sm:text-xs font-black uppercase tracking-widest text-ink hover:bg-surface-2 transition-colors shadow-sm flex items-center justify-center gap-2"
