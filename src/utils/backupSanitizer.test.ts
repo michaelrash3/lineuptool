@@ -321,3 +321,12 @@ describe("sanitizeBackup", () => {
     expect("tryoutSessions" in data).toBe(false);
   });
 });
+
+it("keeps the team's own last-backup time, not the file's", () => {
+  const { data } = sanitizeBackup(
+    { players: [], lastBackupAt: 1 },
+    "2026-06-30",
+    "u1",
+  );
+  expect(data).not.toHaveProperty("lastBackupAt");
+});

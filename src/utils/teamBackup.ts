@@ -25,12 +25,14 @@ type SignupEntry = Parameters<typeof upsertSignupDoc>[4];
 const REVOKE_DELAY_MS = 60_000;
 
 // `label` distinguishes an on-demand export ("backup") from an automatic
-// pre-action safety copy ("snapshot") in the downloaded filename.
+// pre-action safety copy ("snapshot") in the downloaded filename. Returns
+// whether the browser was handed the file; whether the coach then kept it is
+// not something a page can know.
 export const downloadTeamBackup = (
   teamData: unknown,
   teamId: string | null | undefined,
   label: "backup" | "snapshot" = "backup",
-): void => {
+): boolean => {
   // Best-effort and non-throwing: outside a real browser (SSR, jsdom tests)
   // Blob-URL creation isn't available, and a failed safety snapshot must never
   // abort the destructive action the caller already confirmed.
@@ -39,7 +41,7 @@ export const downloadTeamBackup = (
     typeof URL === "undefined" ||
     typeof URL.createObjectURL !== "function"
   ) {
-    return;
+    return false;
   }
   const blob = new Blob([JSON.stringify(teamData, null, 2)], {
     type: "application/json",
@@ -55,6 +57,7 @@ export const downloadTeamBackup = (
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
+  return true;
 };
 
 /* ============================================================================

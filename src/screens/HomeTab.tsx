@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { BackupReminderCard } from "./home/BackupReminderCard";
 import { GettingStartedCard } from "./home/GettingStartedCard";
 import { attIsPresent, attIsAbsent } from "../utils/attendance";
 import type { Player, Game, Practice } from "../types";
@@ -2003,6 +2004,11 @@ export const HomeTab = memo(() => {
         onOpenSchedule={() => setActiveTab("schedule")}
       />
       <UpNextPanel promptStatus={promptStatus} todayStr={todayStr} />
+      <BackupReminderCard
+        // Keyed by team, like the setup card: "Not now" is per team.
+        key={`backup-${activeTeamId || "no-team"}`}
+        todayStr={todayStr}
+      />
 
       {/* Desktop control-panel region: the next-game hero (main column) sits
           beside a status rail (season record). Below lg it collapses
