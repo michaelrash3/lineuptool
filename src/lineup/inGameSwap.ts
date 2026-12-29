@@ -123,3 +123,24 @@ export const removeFromInning = (
     filledBy,
   };
 };
+
+// The players actually being kept in "for the rest of the game": sent in that
+// way (`staysInIds`), still holding a field spot in `locks`, and seen standing
+// at that spot in an inning up to `upTo`. The last part is what keeps a hold
+// from outliving its lineup — generate the lineup again and the sub is back on
+// the bench, so there is nothing to hold.
+export const heldSubIds = (
+  lineup: Inning[],
+  upTo: number,
+  locks: Record<string, string> | undefined,
+  staysInIds: string[] | undefined,
+): string[] =>
+  Object.entries(locks || {})
+    .filter(
+      ([pos, id]) =>
+        (staysInIds || []).includes(id) &&
+        lineup
+          .slice(0, upTo + 1)
+          .some((inn) => (inn?.[pos] as SlimPlayer | undefined)?.id === id),
+    )
+    .map(([, id]) => id);

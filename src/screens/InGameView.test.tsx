@@ -515,6 +515,169 @@ describe("InGameView edits are facts, and the rest of the game re-plans", () => 
       }
     });
 
+    describe("how long a substitution lasts", () => {
+      const benchName = (game: any) => (game.lineup[0] as any).BENCH[0];
+      const pick = (name: string) =>
+        fireEvent.click(screen.getByRole("button", { name }));
+      const patchOf = (updateGame: any, key: string) =>
+        updateGame.mock.calls.find(([, patch]: any) => key in patch)?.[1][key];
+      // Shortstop is selected; the coach picks how long, then taps the sub.
+      const subIn = (
+        choice: "This inning" | "Rest of game" | null,
+        team: any = {},
+        over: Record<string, unknown> = {},
+      ) => {
+        const game = tournamentGame(over);
+        const sub = benchName(game);
+        const out = (game.lineup[0] as any).SS;
+        const r = renderInGame({
+          game,
+          team: { ...tournamentTeam, ...team },
+          ui: { inGameSelection: { type: "position", pos: "SS" } },
+        });
+        if (choice) pick(choice);
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: new RegExp(`^BN ${sub.name}\\b`),
+          }),
+        );
+        flushWrite();
+        return { ...r, game, sub, out };
+      };
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("this inning is the default: the starter is back next inning, even after a sub in the first", () => {
+        const { updateGame, sub, out } = subIn(null);
+        const lineup = lineupPatch(updateGame);
+        expect(lineup[0].SS.id).toBe(sub.id);
+        for (const inn of lineup.slice(1)) expect(inn.SS.id).toBe(out.id);
+        expect(patchOf(updateGame, "staysInIds")).toBeUndefined();
+      });
+
+      it.each(["starters", "min2", "min1", "balanced"])(
+        "rest of game, %s: the sub keeps the spot to the end",
+        (mode) => {
+          const { updateGame, toastValue, sub, out } = subIn("Rest of game", {
+            tournamentPlayingTime: mode,
+          });
+          const lineup = lineupPatch(updateGame);
+          for (const inn of lineup) expect(inn.SS.id).toBe(sub.id);
+          expect(patchOf(updateGame, "staysInIds")).toEqual([sub.id]);
+          expect(patchOf(updateGame, "manualLocks")).toEqual({ SS: sub.id });
+          expect(lastToast(toastValue).message).toContain(
+            `${sub.name} in for ${out.name} at SS from inning 1 to the end of the game.`,
+          );
+          expect(lastToast(toastValue).kind).toBe("success");
+        },
+      );
+
+      it("a sub for one inning doesn't take over a held player's spot", () => {
+        const base = tournamentGame();
+        const [held, other] = (base.lineup[0] as any).BENCH;
+        const out = (base.lineup[0] as any).SS;
+        const lineup = (base.lineup as any[]).map((inn) => ({
+          ...inn,
+          SS: held,
+          BENCH: [other, out],
+        }));
+        const { updateGame } = subIn(
+          "This inning",
+          {},
+          {
+            lineup,
+            manualLocks: { SS: held.id },
+            staysInIds: [held.id],
+          },
+        );
+        const after = lineupPatch(updateGame);
+        expect(after[0].SS.id).toBe(other.id);
+        for (const inn of after.slice(1)) expect(inn.SS.id).toBe(held.id);
+        expect(patchOf(updateGame, "staysInIds")).toBeUndefined();
+      });
+
+      it("tags a held sub and lets the coach put him back in the rotation", () => {
+        const base = tournamentGame();
+        const [held, other] = (base.lineup[0] as any).BENCH;
+        const out = (base.lineup[0] as any).SS;
+        // Sent in for the starter in the second inning, to the end.
+        const game = tournamentGame({
+          lineup: (base.lineup as any[]).map((inn, i) =>
+            i === 0 ? inn : { ...inn, SS: held, BENCH: [other, out] },
+          ),
+          manualLocks: { SS: held.id },
+          staysInIds: [held.id],
+        });
+        const { updateGame } = renderInGame({
+          game,
+          team: tournamentTeam,
+          ui: {
+            inGameInning: 1,
+            inGameSelection: { type: "position", pos: "SS" },
+          },
+        });
+        expect(screen.getAllByText("Stays in")).toHaveLength(1);
+        pick(`Stop keeping ${held.name} in`);
+        flushWrite();
+        expect(patchOf(updateGame, "staysInIds")).toEqual([]);
+        expect(patchOf(updateGame, "manualLocks")).toEqual({});
+        // He keeps this inning; the starter he replaced has the rest.
+        const after = lineupPatch(updateGame);
+        expect(after[1].SS.id).toBe(held.id);
+        for (const inn of after.slice(2)) expect(inn.SS.id).toBe(out.id);
+      });
+
+      it("undo takes the hold off again", () => {
+        const base = tournamentGame();
+        const { updateGame } = renderInGame({
+          game: tournamentGame({
+            manualLocks: { SS: "k1" },
+            staysInIds: ["k1"],
+          }),
+          team: tournamentTeam,
+          ui: {
+            inGameUndoStack: [
+              { lineup: base.lineup, locks: {}, staysInIds: [] },
+            ],
+          },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /undo/i }));
+        expect(updateGame).toHaveBeenCalledWith("g1", {
+          manualLocks: {},
+          staysInIds: [],
+        });
+      });
+
+      it("isn't offered for P or C, in the last inning, or in a Rec game", () => {
+        const offered = () =>
+          screen.queryByRole("button", { name: "Rest of game" });
+        const at = (over: any) => {
+          const { unmount } = renderInGame({
+            game: tournamentGame(over.game),
+            team: { ...tournamentTeam, ...over.team },
+            ui: {
+              inGameSelection: { type: "position", pos: "SS" },
+              ...over.ui,
+            },
+          });
+          const shown = !!offered();
+          unmount();
+          return shown;
+        };
+        expect(at({})).toBe(true);
+        for (const pos of ["P", "C"])
+          expect(
+            at({ ui: { inGameSelection: { type: "position", pos } } }),
+          ).toBe(false);
+        expect(at({ ui: { inGameInning: 3 } })).toBe(false);
+        expect(at({ game: { leagueRuleSet: "NKB" } })).toBe(false);
+      });
+    });
+
     it("the game's own mode is the one that counts", () => {
       vi.useFakeTimers();
       try {

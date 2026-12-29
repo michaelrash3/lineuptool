@@ -161,4 +161,43 @@ describe("mid-game removal keeps the Tournament playing-time mode", () => {
       /Heads up/,
     );
   });
+
+  it.each(["balanced", "min2", "starters"])(
+    "%s: a sub kept in for the rest of the game stays in when someone else leaves",
+    (mode) => {
+      const game = builtGame(mode);
+      const first = game.lineup[0];
+      const [sub] = benchIds(first);
+      const out = first.SS;
+      // Sent in at short in the first inning, for the rest of the game.
+      const lineup = game.lineup.map((inn: any, i: number) =>
+        i === 0
+          ? {
+              ...inn,
+              SS: inn.BENCH.find((b: any) => b.id === sub),
+              BENCH: inn.BENCH.map((b: any) => (b.id === sub ? out : b)),
+            }
+          : inn,
+      );
+      const gone = lineup[0].LF.id;
+      const { result, updateGame } = setup(
+        team(
+          { ...game, lineup, manualLocks: { SS: sub }, staysInIds: [sub] },
+          { tournamentPlayingTime: mode },
+        ),
+      );
+      act(() =>
+        result.current.removePlayerMidGame(gone, {
+          fromInning: 0,
+          gameId: "g1",
+        }),
+      );
+      const patch = updateGame.mock.calls[0][1];
+      for (const inn of patch.lineup) {
+        expect(inn.SS.id).toBe(sub);
+        expect(fieldIds(inn).every(Boolean)).toBe(true);
+        expect(fieldIds(inn)).not.toContain(gone);
+      }
+    },
+  );
 });

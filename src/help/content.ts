@@ -544,7 +544,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: "During the game",
-        body: "The setting stays in force once the game is under way. Remove a player, move someone, or make a pitching change, and the innings left are re-planned on the same setting: the lineup on the field is the starting lineup from there on, whoever stepped in for a removed player is one of them, and each bench player still gets what's left of the innings he's owed. Sending a bench player in by hand covers that inning only — the starter is back next inning — so repeat it, or trade the two again, if you mean it for longer. Balanced games re-plan the way they always have.",
+        body: "The setting stays in force once the game is under way. Remove a player, move someone, or make a pitching change, and the innings left are re-planned on the same setting: the lineup on the field is the starting lineup from there on, whoever stepped in for a removed player is one of them, and each bench player still gets what's left of the innings he's owed. Sending a bench player in by hand covers that inning only — the starter is back next inning — unless you pick Rest of game, which keeps him in to the end. Balanced games re-plan the way they always have.",
       },
       {
         body: "The setting only shapes how lineups are built. It has nothing to do with the Playing Time Tracking switch under Settings → Features, which only shows or hides the playing-time report.",
@@ -647,6 +647,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       {
         heading: "Tap to swap",
         body: "Tap any defensive cell, then tap the player to swap in — a highlight ring marks the pending swap until you confirm. Changes sync instantly to your other devices.",
+      },
+      {
+        heading: "How long a sub stays in",
+        body: "In Tournament games, tap a field spot or a bench player and choose This inning or Rest of game before you tap the second player. Rest of game keeps the sub at that spot to the end: he is tagged Stays in, and the innings left are planned around him. To undo that later, tap him and choose Stop keeping him in. A pitcher already stays in until you change him, and the catcher innings limit decides for the catcher.",
       },
       {
         heading: "Your change is what happened",

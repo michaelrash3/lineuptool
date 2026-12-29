@@ -1,4 +1,5 @@
 import {
+  heldSubIds,
   applySwap,
   getPlayerAt,
   fillVacatedSpot,
@@ -200,5 +201,29 @@ describe("removeFromInning (mid-game removal, minimal change)", () => {
     expect(removeFromInning(before, "nobody", pickFirst)!.inning).toEqual(
       before,
     );
+  });
+});
+
+describe("heldSubIds", () => {
+  const kid = (id: string) => ({ id, name: id, number: "1" });
+  const inning = (ss: string, bench: string) =>
+    ({ SS: kid(ss), BENCH: [kid(bench)] }) as any;
+  const lineup = [inning("a", "b"), inning("b", "a"), inning("b", "a")];
+
+  it("is a player sent in to stay, once he has stood at the spot he holds", () => {
+    expect(heldSubIds(lineup, 1, { SS: "b" }, ["b"])).toEqual(["b"]);
+    expect(heldSubIds(lineup, 2, { SS: "b" }, ["b"])).toEqual(["b"]);
+  });
+
+  it("is not a plain position hold, nor a player with no spot held", () => {
+    expect(heldSubIds(lineup, 2, { SS: "b" }, [])).toEqual([]);
+    expect(heldSubIds(lineup, 2, { SS: "b" }, undefined)).toEqual([]);
+    expect(heldSubIds(lineup, 2, {}, ["b"])).toEqual([]);
+    expect(heldSubIds(lineup, 2, undefined, ["b"])).toEqual([]);
+  });
+
+  it("does not outlive the lineup it was made in", () => {
+    // The lineup was generated again: b has not played short by this inning.
+    expect(heldSubIds(lineup, 0, { SS: "b" }, ["b"])).toEqual([]);
   });
 });

@@ -15,7 +15,12 @@ import {
 } from "../lineupEngine";
 import { effectivePlayingTimeMode } from "../constants/ui";
 import { shareLineupCard } from "../lineup/lineupCard";
-import { applySwap, getPlayerAt, fillVacatedSpot } from "../lineup/inGameSwap";
+import {
+  applySwap,
+  getPlayerAt,
+  fillVacatedSpot,
+  heldSubIds,
+} from "../lineup/inGameSwap";
 import { useTeam, useUI, useToast } from "../contexts";
 import { A11yDialog } from "../components/shared";
 import { SyncStatusPill } from "../components/Chrome";
@@ -97,6 +102,10 @@ export const InGameView = memo(() => {
   } = useUI();
   const [showRemoveModal, setShowRemoveModal] = useState(false);
   const [showScoreEditor, setShowScoreEditor] = useState(false);
+  // How long the next substitution lasts (Tournament games): this inning, or
+  // the rest of the game. Back to "this inning" after every swap, so a choice
+  // made innings ago never decides a new one.
+  const [subForRest, setSubForRest] = useState(false);
   // Two-tap confirm for mid-game removal: first tap arms the row,
   // second tap commits. Replaces a blocking window.confirm — keeps
   // the coach inside the modal context.
@@ -311,6 +320,10 @@ export const InGameView = memo(() => {
         if (id !== playerId) nextLocks[pos] = id;
       updateGame(game.id, { manualLocks: nextLocks });
     }
+    if ((game.staysInIds || []).includes(playerId))
+      updateGame(game.id, {
+        staysInIds: game.staysInIds.filter((id: string) => id !== playerId),
+      });
     // Delegate to the TeamProvider orchestrator — it runs the engine to
     // refill the defensive slots and strips the player from battingLineup.
     removePlayerMidGameAction?.(playerId, {
@@ -370,11 +383,14 @@ export const InGameView = memo(() => {
   // play all game"). Those continue with the tournament planner, so the mode
   // still holds for the innings left: the lineup on the field stays the
   // starting lineup, and the bench gets what it is still owed. `notes` carries
-  // anything that mode couldn't deliver.
+  // anything that mode couldn't deliver. A sub sent in for the rest of the
+  // game (`staysInIds`) takes any Tournament game to the planner, balanced
+  // included: it is the only one that never sits him.
   const replanAfter = (
     edited: any[],
     fromIdx: number,
     locks: Record<string, string>,
+    staysInIds: string[],
   ): { lineup: any[]; notes?: string[] } | { error: string } => {
     if (fromIdx >= edited.length - 1) return { lineup: edited };
     const current = edited[fromIdx] || {};
@@ -397,7 +413,8 @@ export const InGameView = memo(() => {
       if (id && activeIds.has(id)) stickyPins[pos] = id;
     const isTournament = (game.leagueRuleSet || team.leagueRuleSet) === "USSSA";
     const playingTime = effectivePlayingTimeMode(game, team);
-    const keepsPlayingTimeMode = isTournament && playingTime !== "balanced";
+    const usesPlanner =
+      isTournament && (playingTime !== "balanced" || staysInIds.length > 0);
     const complete = (r: any) =>
       !r?.error && Array.isArray(r?.lineup) && r.lineup.length >= edited.length;
     let result: any;
@@ -411,6 +428,7 @@ export const InGameView = memo(() => {
         currentGame: game,
         firstInningOverridesById: {},
         stickyOverridesById: stickyPins,
+        staysInIds,
         totalInnings: edited.length,
         fromInning: fromIdx + 1,
         currentLineup: edited,
@@ -435,10 +453,10 @@ export const InGameView = memo(() => {
         seed: Date.now() + Math.floor(Math.random() * 1e6),
         relaxFairness: game.applySeasonalFairness === false,
       } as any;
-      if (keepsPlayingTimeMode) {
+      if (usesPlanner) {
         // If the planner can't build its way (or throws), the competitive
         // engine below still re-plans the innings — the edit never fails on
-        // account of the playing-time mode.
+        // account of the playing-time mode or a held sub.
         try {
           const planned: any = generateTournamentLineup(input);
           if (complete(planned)) {
@@ -489,6 +507,8 @@ export const InGameView = memo(() => {
       title: string;
       message: string;
       locks: Record<string, string>;
+      // Players sent in for the rest of the game, after this edit.
+      staysInIds: string[];
       warnings: string[];
       fallbackLater?: (inn: any) => any;
     },
@@ -497,7 +517,8 @@ export const InGameView = memo(() => {
     const edited = base.map((inn: any, i: number) =>
       i === currentInning ? editedInning : inn,
     );
-    const replan = replanAfter(edited, currentInning, opts.locks);
+    const held = heldSubIds(edited, currentInning, opts.locks, opts.staysInIds);
+    const replan = replanAfter(edited, currentInning, opts.locks, held);
     const isLast = currentInning >= edited.length - 1;
     let nextLineup: any[];
     let replanError: string | null = null;
@@ -518,11 +539,23 @@ export const InGameView = memo(() => {
     // Holds only steer re-plans, so the last inning (nothing left to plan)
     // doesn't record new ones.
     const priorLocks = game.manualLocks || {};
-    if (!isLast && JSON.stringify(priorLocks) !== JSON.stringify(opts.locks))
-      updateGame(game.id, { manualLocks: opts.locks });
+    const priorStaysIn = game.staysInIds || [];
+    const changed = (a: unknown, b: unknown) =>
+      JSON.stringify(a) !== JSON.stringify(b);
+    const holds = {
+      ...(changed(priorLocks, opts.locks) ? { manualLocks: opts.locks } : {}),
+      ...(changed(priorStaysIn, opts.staysInIds)
+        ? { staysInIds: opts.staysInIds }
+        : {}),
+    };
+    if (!isLast && Object.keys(holds).length > 0) updateGame(game.id, holds);
     setInGameUndoStack(
-      [{ lineup: base, locks: priorLocks }, ...inGameUndoStack].slice(0, 5),
+      [
+        { lineup: base, locks: priorLocks, staysInIds: priorStaysIn },
+        ...inGameUndoStack,
+      ].slice(0, 5),
     );
+    setSubForRest(false);
     setInGameSelection(null);
     tapHaptic();
 
@@ -537,6 +570,25 @@ export const InGameView = memo(() => {
     const headsUps = [
       ...opts.warnings,
       ...("error" in replan ? [] : replan.notes || []),
+      // A sub who was meant to stay in but sits in an inning still to come —
+      // only when the planner couldn't build and something else filled in.
+      ...held.flatMap((id) => {
+        const sits = nextLineup
+          .slice(currentInning + 1)
+          .flatMap((inn: any, i: number) => {
+            const kid = (inn?.BENCH || []).find((b: any) => b?.id === id);
+            return kid
+              ? [{ name: kid.name, inning: currentInning + 2 + i }]
+              : [];
+          });
+        return sits.length
+          ? [
+              `${sits[0].name} couldn't be kept in for inning ${sits
+                .map((s: any) => s.inning)
+                .join(", ")}.`,
+            ]
+          : [];
+      }),
     ];
     const headsUp = headsUps.length ? ` Heads up: ${headsUps.join(" ")}` : "";
     toast.push({
@@ -662,10 +714,56 @@ export const InGameView = memo(() => {
     // game (P/C themselves are never held — the pitch-count and catcher-block
     // rules govern them). Any other move just keeps existing picks current: a
     // kid arriving at a held spot takes the hold over.
-    const locks =
-      touchesBattery || (isTournamentGame && !isSubstitution)
-        ? nextManualLocks(game.manualLocks, arrivals)
-        : keepManualLocksCurrent(game.manualLocks, arrivals);
+    //
+    // A Tournament substitution at a field spot does what the coach chose:
+    //  - "rest of game": the sub takes the spot over for good (staysInIds —
+    //    the re-plan never sits him) and whoever he replaced gives up any hold;
+    //  - "this inning": nobody's hold changes, so a held player who sits this
+    //    one out is back at his spot next inning.
+    const posSel = [firstSel, secondSel].find((s) => s.type === "position");
+    const entering: any = isSubstitution
+      ? firstSel.type === "bench"
+        ? playerA
+        : playerB
+      : null;
+    const leaving = entering === playerA ? playerB : playerA;
+    const fieldSub =
+      isTournamentGame && isSubstitution && !!posSel && LOCKABLE(posSel.pos);
+    const staysForRest =
+      fieldSub && subForRest && currentInning < liveLineup.length - 1;
+    let staysInIds: string[] = game.staysInIds || [];
+    if (isSubstitution && posSel && (staysForRest || !fieldSub))
+      staysInIds = staysInIds.filter((id) => id !== leaving.id);
+    if (staysForRest)
+      staysInIds = [
+        ...staysInIds.filter((id) => id !== entering.id),
+        entering.id,
+      ];
+    const withoutLeaving = Object.fromEntries(
+      Object.entries((game.manualLocks || {}) as Record<string, string>).filter(
+        ([, id]) => id !== leaving.id,
+      ),
+    );
+    const locks = staysForRest
+      ? nextManualLocks(withoutLeaving, arrivals)
+      : fieldSub
+        ? {
+            // The planner takes the first inning's lineup for the starters, so
+            // a sub for that inning alone has to leave a note of whose spot it
+            // is — or he would be the starter there from then on.
+            ...(currentInning === 0 &&
+            effectivePlayingTimeMode(game, team) !== "balanced"
+              ? { [posSel.pos]: leaving.id }
+              : {}),
+            ...(game.manualLocks || {}),
+          }
+        : touchesBattery || (isTournamentGame && !isSubstitution)
+          ? nextManualLocks(game.manualLocks, arrivals)
+          : keepManualLocksCurrent(game.manualLocks, arrivals);
+    if (subForRest && isSubstitution && incomingC)
+      warnings.push(
+        `The catcher innings limit still decides how long ${incomingC.name} catches.`,
+      );
 
     const inning = currentInning + 1;
     let title = "Lineup updated";
@@ -673,20 +771,22 @@ export const InGameView = memo(() => {
     let fallbackLater: ((inn: any) => any) | undefined;
     if (isSubstitution && firstSel.type !== secondSel.type) {
       // A substitution: one player comes off the bench, one goes to it.
-      const posSel = firstSel.type === "position" ? firstSel : secondSel;
-      const enter = firstSel.type === "bench" ? playerA : playerB;
-      const exit = firstSel.type === "bench" ? playerB : playerA;
+      const pos = posSel.pos;
       title =
-        posSel.pos === "P"
+        pos === "P"
           ? "Pitching change"
-          : posSel.pos === "C"
+          : pos === "C"
             ? "Catcher change"
             : "Substitution";
-      message = `${enter.name} in for ${exit.name} at ${posSel.pos} in inning ${inning}.`;
+      message = `${entering.name} in for ${leaving.name} at ${pos} ${
+        staysForRest
+          ? `from inning ${inning} to the end of the game`
+          : `in inning ${inning}`
+      }.`;
       // If the re-plan can't run, still carry the sub forward in the exact
       // spot where the rest of the old plan has the same situation.
       fallbackLater = (inn: any) =>
-        fillVacatedSpot(inn, posSel.pos, exit.id, enter, clearedToCatch);
+        fillVacatedSpot(inn, pos, leaving.id, entering, clearedToCatch);
     } else if (incomingP) {
       title = "Pitching change";
       const outgoing = incomingP.id === playerA.id ? playerB : playerA;
@@ -700,7 +800,32 @@ export const InGameView = memo(() => {
       message = `${playerA.name} and ${playerB.name} switched on the bench.`;
     }
 
-    commitInningEdit(next, { title, message, locks, warnings, fallbackLater });
+    commitInningEdit(next, {
+      title,
+      message,
+      locks,
+      staysInIds,
+      warnings,
+      fallbackLater,
+    });
+  };
+
+  // Let the rotation have a held sub back: he keeps this inning, and the rest
+  // of the game is re-planned without the hold.
+  const releaseHold = (player: any) => {
+    commitInningEdit(liveLineup[currentInning], {
+      title: "Back in the rotation",
+      message: `${player.name} is no longer kept in for the rest of the game.`,
+      locks: Object.fromEntries(
+        Object.entries(
+          (game.manualLocks || {}) as Record<string, string>,
+        ).filter(([, id]) => id !== player.id),
+      ),
+      staysInIds: (game.staysInIds || []).filter(
+        (id: string) => id !== player.id,
+      ),
+      warnings: [],
+    });
   };
 
   const handleTap = (sel: any) => {
@@ -716,6 +841,7 @@ export const InGameView = memo(() => {
         (sel.type === "bench" && inGameSelection.playerId === sel.playerId));
     if (isSame) {
       setInGameSelection(null);
+      setSubForRest(false);
       return;
     }
     // Otherwise → swap
@@ -732,12 +858,41 @@ export const InGameView = memo(() => {
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
       flushTimerRef.current = setTimeout(flush, 500);
     }
-    // Restore the manual locks captured before the change this entry undoes.
+    // Restore the manual locks and held subs captured before the change this
+    // entry undoes.
     if (entry.locks !== undefined)
-      updateGame(game.id, { manualLocks: entry.locks });
+      updateGame(game.id, {
+        manualLocks: entry.locks,
+        ...(entry.staysInIds !== undefined
+          ? { staysInIds: entry.staysInIds }
+          : {}),
+      });
     setInGameUndoStack(inGameUndoStack.slice(1));
     setInGameSelection(null);
   };
+
+  // Subs kept in for the rest of the game, for the "Stays in" tag and the
+  // release button. The last inning has no rest to speak of.
+  const hasInningsLeft = currentInning < liveLineup.length - 1;
+  const heldIds = new Set(
+    hasInningsLeft
+      ? heldSubIds(liveLineup, currentInning, game.manualLocks, game.staysInIds)
+      : [],
+  );
+  const selectedPlayer = inGameSelection
+    ? getPlayerAt(liveLineup[currentInning], inGameSelection)
+    : null;
+  const selectedHeld =
+    selectedPlayer && heldIds.has(selectedPlayer.id) ? selectedPlayer : null;
+  // Offered once a field spot or a bench player is picked. Not for P and C:
+  // the pitcher already stays until the coach changes them, and the catcher
+  // innings limit decides for the catcher.
+  const canChooseSubLength =
+    !!inGameSelection &&
+    hasInningsLeft &&
+    (game.leagueRuleSet || team.leagueRuleSet) === "USSSA" &&
+    (liveLineup[currentInning]?.BENCH || []).length > 0 &&
+    (inGameSelection.type === "bench" || LOCKABLE(inGameSelection.pos));
 
   const isCellSelected = (sel: any) => {
     if (!inGameSelection) return false;
@@ -1269,24 +1424,6 @@ export const InGameView = memo(() => {
         </div>
       </div>
 
-      {/* Selection helper */}
-      {inGameSelection && (
-        <div
-          className="border-b border-line px-4 py-2.5 text-center"
-          style={{ backgroundColor: "var(--info-bg)" }}
-        >
-          <span
-            className="text-[11px] font-black uppercase tracking-widest"
-            style={{ color: "var(--info-fg)" }}
-          >
-            {inGameSelection.type === "position"
-              ? `${inGameSelection.pos} selected`
-              : "Bench player selected"}
-            {" · tap another cell to swap"}
-          </span>
-        </div>
-      )}
-
       {/* On-field positions */}
       <div className="p-4 sm:p-6 max-w-2xl mx-auto">
         <h3 className="text-[11px] font-black uppercase tracking-widest text-ink-2 mb-3 px-1">
@@ -1337,6 +1474,11 @@ export const InGameView = memo(() => {
                     {player?.number && (
                       <span className="text-[10px] font-bold text-ink-3">
                         #{player.number}
+                      </span>
+                    )}
+                    {player && heldIds.has(player.id) && (
+                      <span className="text-[10px] font-bold text-ink-2 shrink-0">
+                        Stays in
                       </span>
                     )}
                     {showNext && (
@@ -1405,6 +1547,64 @@ export const InGameView = memo(() => {
           </div>
         )}
       </div>
+
+      {/* Selection helper. Stuck to the bottom of the screen: the bench is a
+          scroll away from the field on a phone, and the choice of how long a
+          sub lasts has to be in reach while picking him. */}
+      {inGameSelection && (
+        <div
+          className="sticky bottom-0 z-10 border-t border-line px-4 py-2.5 text-center"
+          style={{
+            backgroundColor: "var(--info-bg)",
+            paddingBottom: "calc(0.625rem + env(safe-area-inset-bottom))",
+          }}
+        >
+          <span
+            className="text-[11px] font-black uppercase tracking-widest"
+            style={{ color: "var(--info-fg)" }}
+          >
+            {inGameSelection.type === "position"
+              ? `${inGameSelection.pos} selected`
+              : "Bench player selected"}
+            {" · tap another cell to swap"}
+          </span>
+          {canChooseSubLength && (
+            <div
+              role="group"
+              aria-label="How long the sub stays in"
+              className="mt-2 flex justify-center gap-2"
+            >
+              {[
+                { label: "This inning", rest: false },
+                { label: "Rest of game", rest: true },
+              ].map(({ label, rest }) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={subForRest === rest}
+                  onClick={() => setSubForRest(rest)}
+                  className={`tap-h px-4 py-2 rounded-lg border-2 text-[11px] font-black uppercase tracking-widest ${
+                    subForRest === rest
+                      ? "bg-surface border-ink text-ink"
+                      : "bg-surface-2 border-line text-ink-2"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {selectedHeld && (
+            <button
+              type="button"
+              onClick={() => releaseHold(selectedHeld)}
+              className="tap-h mt-2 px-4 py-2 rounded-lg border-2 border-line bg-surface text-[11px] font-black uppercase tracking-widest text-ink"
+            >
+              Stop keeping {selectedHeld.name} in
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Mid-game removal modal — injury / illness / left site. */}
       {showRemoveModal && (

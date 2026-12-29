@@ -55,6 +55,9 @@ const GUARANTEED_INNINGS: Record<PlayingTimeMode, number> = {
 // first. Each tier outweighs everything below it added together (at most ten
 // players are seated), so the list reads as a strict order of priorities.
 const SEAT = {
+  // A sub the coach sent in for the rest of the game: he does not sit, not
+  // even to give a bench player an inning he is owed.
+  STAYS_IN: 1e14,
   // A bench player with no innings planned this inning: only when the field
   // can't be covered without him.
   UNPLANNED: 1e12,
@@ -212,6 +215,10 @@ type StarterFirstCtx = {
   // is owed, a starter's sits so far count toward his cap. Empty for a build
   // from scratch.
   fixed: Inning[];
+  // Subs the coach sent in for the rest of the game (mid-game only). They are
+  // starters who never sit and never leave their spot (fieldEligible already
+  // clears them for that spot alone).
+  staysIn: Set<string>;
 };
 
 // True when the player is at a position (not on the bench) in the inning.
@@ -267,6 +274,7 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
     fieldEligible,
     slim,
     fixed,
+    staysIn,
   } = ctx;
   // Innings 0..F-1 are fixed; planning starts at F.
   const F = fixed.length;
@@ -343,10 +351,13 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
       return n;
     };
     // He can take a spot in inning i alongside the subs already planned there.
-    const canAdd = (i: number, id: string) =>
-      catcherByInning[i] !== id &&
-      !fielding[i].has(id) &&
-      matched([...fielding[i], id]) === fielding[i].size + 1;
+    // The spots of subs who stay in are not open to anyone else.
+    const canAdd = (i: number, id: string) => {
+      if (catcherByInning[i] === id || fielding[i].has(id)) return false;
+      const must = [...staysIn].filter((x) => x !== catcherByInning[i]);
+      must.push(...fielding[i], id);
+      return matched(must) === must.length;
+    };
     // The "middle of the game": after the first inning (and after the fixed
     // ones), and before the last when a stint fits without it.
     const lo = Math.max(1, F);
@@ -456,6 +467,7 @@ function planStarterFirstRotation(ctx: StarterFirstCtx): {
       if (starterIds.has(pid)) {
         if (!canPlay(pos, pid)) return null;
         return (
+          (staysIn.has(pid) ? SEAT.STAYS_IN : 0) +
           (satLast.has(pid) ? SEAT.RETURN : 0) +
           ((sits.get(pid) || 0) >= sitCap ? SEAT.CAP : 0) +
           (rankOf.get(pid) || 0) * SEAT.RANK -
@@ -558,6 +570,9 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     // continuation" below.
     fromInning = 0,
     currentLineup = null,
+    // Mid-game only: players the coach sent in for the rest of the game. Each
+    // also has his spot in stickyOverridesById.
+    staysInIds = [],
   } = input as any;
   const requestedMode = resolvePlayingTime(playingTime);
   const fixedCount =
@@ -730,6 +745,8 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
   // is planned around is the one on the field, not a fresh best-nine:
   //   - the battery in play stays: whoever is pitching and catching in the
   //     last fixed inning (a fact on the field, so no eligibility check);
+  //   - a sub the coach sent in for the rest of the game keeps the spot he
+  //     was sent to, on the same terms — and never sits (staysIn);
   //   - the coach's held spots (manual moves) come next, through the same pin
   //     loop a build from scratch uses;
   //   - every other spot keeps its first-inning starter. Where that starter
@@ -751,9 +768,20 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     used.add(pp.id);
     return true;
   };
+  const staysIn = new Set<string>();
   if (fixedCount > 0) {
     seat("P", slotId(lastFixed, "P"));
     seat("C", slotId(lastFixed, "C"));
+    for (const [pos, pid] of Object.entries(
+      stickyOverridesById as Record<string, string>,
+    ))
+      if (
+        pos !== "P" &&
+        pos !== "C" &&
+        (staysInIds as string[]).includes(pid) &&
+        seat(pos, pid)
+      )
+        staysIn.add(pid);
   }
   for (const pos of fillOrder) {
     const pid = overridePins[pos];
@@ -859,6 +887,8 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
   }
 
   const fieldEligible = (pos: string, pid: string): boolean => {
+    // A sub who stays in plays the spot he was sent to and no other.
+    if (staysIn.has(pid)) return homePosOf.get(pid) === pos;
     const pl = byId.get(pid);
     return !!pl && pos !== "C" && pos !== "P" && !isPositionBlocked(pl, pos);
   };
@@ -935,7 +965,8 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     );
   if (
     stillOwed >
-    (totalInnings - Math.max(1, fixedCount)) * fieldPositions.length
+    (totalInnings - Math.max(1, fixedCount)) *
+      (fieldPositions.length - staysIn.size)
   ) {
     warnings.push(
       fixedCount > 0
@@ -981,6 +1012,8 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     // the cap, and a bench catcher comes in only when none can.
     const startersOnly = mode === "starters";
     const byPreference = (a: ProfiledPlayer, b: ProfiledPlayer) =>
+      // Catching would take a sub who stays in off the spot he was sent to.
+      (staysIn.has(a.id) ? 1 : 0) - (staysIn.has(b.id) ? 1 : 0) ||
       (startersOnly
         ? (used.has(a.id) ? 0 : 1) - (used.has(b.id) ? 0 : 1)
         : 0) ||
@@ -1070,6 +1103,7 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
           fieldEligible,
           slim,
           fixed,
+          staysIn,
         });
   if (starterFirst) {
     innings.push(...starterFirst.innings);
@@ -1094,15 +1128,18 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
 
     // Bench priority (sit soonest first): non-starters before starters, then
     // weakest score first, deterministic id tiebreak.
-    const benchOrder = [...pool].sort((a, b) => {
-      const aS = homePosOf.has(a.id) ? 1 : 0;
-      const bS = homePosOf.has(b.id) ? 1 : 0;
-      if (aS !== bS) return aS - bS;
-      const sa = a.profile.overallScore || 0;
-      const sb = b.profile.overallScore || 0;
-      if (sa !== sb) return sa - sb;
-      return a.id < b.id ? -1 : 1;
-    });
+    // A sub who stays in is not in the running to sit.
+    const benchOrder = pool
+      .filter((p) => !staysIn.has(p.id))
+      .sort((a, b) => {
+        const aS = homePosOf.has(a.id) ? 1 : 0;
+        const bS = homePosOf.has(b.id) ? 1 : 0;
+        if (aS !== bS) return aS - bS;
+        const sa = a.profile.overallScore || 0;
+        const sb = b.profile.overallScore || 0;
+        if (sa !== sb) return sa - sb;
+        return a.id < b.id ? -1 : 1;
+      });
 
     const pickBench = (relaxBackToBack: boolean): Set<string> => {
       const bench = new Set<string>();
@@ -1129,9 +1166,12 @@ export function generateTournamentLineup(input: EngineInput): EngineResult {
     const onFieldOf = (b: Set<string>) => pool.filter((p) => !b.has(p.id));
     let guard = 0;
     while (!canCoverField(onFieldOf(bench)) && guard++ < pool.length + 2) {
-      const strongestFirst = [...onFieldOf(bench)].sort(
-        (a, b) => (b.profile.overallScore || 0) - (a.profile.overallScore || 0),
-      );
+      const strongestFirst = onFieldOf(bench)
+        .filter((p) => !staysIn.has(p.id))
+        .sort(
+          (a, b) =>
+            (b.profile.overallScore || 0) - (a.profile.overallScore || 0),
+        );
       let fixed = false;
       for (const bid of [...bench]) {
         for (const victim of strongestFirst) {

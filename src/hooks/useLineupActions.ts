@@ -9,7 +9,7 @@ import {
   isCatcherEligible,
   isPositionBlocked,
 } from "../lineupEngine/eligibility";
-import { removeFromInning } from "../lineup/inGameSwap";
+import { heldSubIds, removeFromInning } from "../lineup/inGameSwap";
 import { sameDayRoleSets, genId, playsGame, slimGame } from "../utils/helpers";
 import { lineupSignature } from "../utils/lineupSignature";
 import type { EngineInput, EngineResult, ToastContextValue } from "../types";
@@ -841,6 +841,8 @@ export const useLineupActions = ({
       //    with whoever stepped in for the removed player as one of them. If
       //    the planner can't build (the roster can no longer field a legal
       //    defense its way), the fairness engine below takes over;
+      //  - so does any Tournament game with a sub the coach sent in for the
+      //    rest of the game: only the planner can promise he never sits;
       //  - everything else runs the fairness engine, in competitive mode for
       //    a Tournament game, exactly as before.
       // An exception comes back as an error result, so a failed re-plan falls
@@ -866,11 +868,18 @@ export const useLineupActions = ({
             currentLineup: currentLineupArg,
           },
         );
-      const keepsPlayingTimeMode =
+      const staysInIds = heldSubIds(
+        existingLineup,
+        fromInn,
+        persistedGame?.manualLocks,
+        persistedGame?.staysInIds,
+      ).filter((id) => id !== playerId);
+      const usesPlanner =
         isTournament &&
-        ["min2", "min1", "starters"].includes(
-          String(engineInput(0, existingLineup).playingTime),
-        );
+        (staysInIds.length > 0 ||
+          ["min2", "min1", "starters"].includes(
+            String(engineInput(0, existingLineup).playingTime),
+          ));
       // Set when the lineup that is saved came from the tournament planner:
       // its plan (starters, swaps, relief list) is saved with it.
       let continuedPlan: EngineResult | null = null;
@@ -880,11 +889,12 @@ export const useLineupActions = ({
       ): EngineResult => {
         const input = engineInput(fromInningArg, currentLineupArg);
         continuedPlan = null;
-        if (keepsPlayingTimeMode) {
+        if (usesPlanner) {
           const planned = runEngineSafely(engineGenerateTournamentLineup, {
             ...input,
             // Spots the coach has held by hand stay held.
             stickyOverridesById: persistedGame?.manualLocks || {},
+            staysInIds,
           });
           if (
             !planned.error &&

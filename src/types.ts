@@ -278,6 +278,10 @@ export interface Game {
   // other changes don't undo it). See InGameView + the engine's
   // stickyOverridesById.
   manualLocks?: Record<string, string>;
+  // Players the coach sent in off the bench "for the rest of the game" (their
+  // spots are in manualLocks). The re-plan never sits them. Tournament games
+  // only; see heldSubIds in lineup/inGameSwap.
+  staysInIds?: PlayerId[];
   // The inning In-Game mode is on (0-based), saved as the coach steps through
   // the game so reopening resumes there, on this device or another. Absent =
   // not started.
@@ -1409,6 +1413,10 @@ export interface EngineInput {
   // the rebuild point on (best-effort, field positions only). See InGameView's
   // manualLocks.
   stickyOverridesById?: Record<string, string>;
+  // Mid-game, generateTournamentLineup only: the players in
+  // stickyOverridesById who were sent in for the rest of the game, so they
+  // never sit.
+  staysInIds?: PlayerId[];
   totalInnings?: number;
   leagueRuleSet?: string;
   teamAge?: string;

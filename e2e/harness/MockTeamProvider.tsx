@@ -59,6 +59,16 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       setTeam((t: any) => ({ ...t, ...patch })),
     [],
   );
+  const updateGame = useCallback(
+    (gameId: string, patch: Record<string, unknown>) =>
+      setTeam((t: any) => ({
+        ...t,
+        games: t.games.map((g: any) =>
+          g.id === gameId ? { ...g, ...patch } : g,
+        ),
+      })),
+    [],
+  );
   const updateTeamArrays = useCallback((input: any) => {
     setTeam((t: any) =>
       (Array.isArray(input) ? input : [input]).reduce(
@@ -126,9 +136,10 @@ export const TeamProvider = ({ children }: { children: React.ReactNode }) => {
       };
     }
     out.updateTeam = updateTeam;
+    out.updateGame = updateGame;
     out.updateTeamArrays = updateTeamArrays;
     return out;
-  }, [updateTeam, updateTeamArrays]);
+  }, [updateTeam, updateGame, updateTeamArrays]);
 
   return (
     <TeamContext.Provider value={data as any}>
