@@ -10,11 +10,11 @@ import { MemoryRouter } from "react-router-dom";
 //
 //  1. The team list read "loaded, empty" for one commit before it had been
 //     asked for, so the shell redirected every cold deep link to /welcome.
-//  2. The legacy-owner auto-claim judged the placeholder ("no owner, no other
-//     members") and wrote `{ ownerId: me, members: [me] }` on every cold load
-//     — wiping the assistants off a head coach's team.
-//  3. The public tryout mirror and the invite lookup doc were written from the
-//     placeholder / the previous team's data.
+//  2. The owner claim judged the placeholder ("no owner, nobody listed") and
+//     wrote `{ ownerId: me, members: [me] }` on every cold load, before the
+//     doc had been read.
+//  3. The public tryout mirror was written from the placeholder / the
+//     previous team's data.
 //  4. Each of those was also a write a coach paid for just by opening the app.
 //
 // Provider-level on purpose: each is an ordering between effects, refs and
@@ -123,7 +123,6 @@ const SETTINGS = "artifacts/test-app/users/u1/settings/teams";
 const PUBLIC = "artifacts/test-app/public/data";
 const teamPath = (id: string) => `${PUBLIC}/teams/${id}`;
 const mirrorPath = (id: string) => `${PUBLIC}/teamPublic/${id}`;
-const invitePath = (code: string) => `${PUBLIC}/teamInvites/${code}`;
 
 const emitDoc = (
   path: string,
@@ -280,8 +279,8 @@ describe("team list — not 'loaded' until it has been delivered", () => {
   });
 });
 
-describe("legacy-owner auto-claim — only ever from the real, server-confirmed doc", () => {
-  it("a cold load of an owned, multi-coach team writes NOTHING to the team doc", async () => {
+describe("owner claim — only ever from the real, server-confirmed doc", () => {
+  it("a cold load of an owned team writes NOTHING to the team doc", async () => {
     await mountWithTeams();
     // The team id is known, the doc is not: teamData is the placeholder,
     // which looks exactly like an unowned team with nobody else on it.
@@ -289,26 +288,20 @@ describe("legacy-owner auto-claim — only ever from the real, server-confirmed 
     expect(writesTo(teamPath("ta"))).toEqual([]);
     expect(batchCount()).toBe(0);
 
-    await emitDoc(
-      teamPath("ta"),
-      teamDoc("ta", {
-        ownerId: "u1",
-        members: ["u1", "assistant-1", "assistant-2"],
-        coachRoles: { "assistant-1": "assistant" },
-      }),
-    );
-    expect(teamApi.team.members).toEqual(["u1", "assistant-1", "assistant-2"]);
+    await emitDoc(teamPath("ta"), teamDoc("ta"));
+    expect(teamApi.team.members).toEqual(["u1"]);
     expect(writesTo(teamPath("ta"))).toEqual([]);
     expect(batchCount()).toBe(0);
   });
 
-  it("an assistant's cold load writes nothing either (it used to surface as 'Save failed')", async () => {
+  it("someone merely listed on a team writes nothing to it", async () => {
     await mountWithTeams();
     await emitDoc(
       teamPath("ta"),
-      teamDoc("ta", { ownerId: "the-head", members: ["the-head", "u1"] }),
+      teamDoc("ta", { ownerId: "the-coach", members: ["the-coach", "u1"] }),
     );
     expect(writesTo(teamPath("ta"))).toEqual([]);
+    expect(batchCount()).toBe(0);
   });
 
   it("does not re-create a team whose doc is gone", async () => {
@@ -319,7 +312,7 @@ describe("legacy-owner auto-claim — only ever from the real, server-confirmed 
     expect(writesTo(mirrorPath("ta"))).toEqual([]);
   });
 
-  it("still claims a genuinely unowned sole-member team — once the SERVER confirms it, with a narrow update", async () => {
+  it("claims a genuinely unowned sole-member team — once the SERVER confirms it, with a narrow update", async () => {
     await mountWithTeams();
     const legacy = teamDoc("ta", { ownerId: undefined, members: ["u1"] });
     delete (legacy as Record<string, unknown>).ownerId;
@@ -342,9 +335,8 @@ describe("legacy-owner auto-claim — only ever from the real, server-confirmed 
   });
 
   it("never claims a team that does not list this coach, and never adds them to it", async () => {
-    // The rules let only a member write the team doc, so an unowned team
-    // with nobody on it is not this coach's to take — and a claim must not
-    // double as a way onto the member list.
+    // An unowned team with nobody on it is not this coach's to take — and a
+    // claim must not double as a way onto the member list.
     await mountWithTeams();
     const legacy = teamDoc("ta", { members: [] });
     delete (legacy as Record<string, unknown>).ownerId;
@@ -354,28 +346,20 @@ describe("legacy-owner auto-claim — only ever from the real, server-confirmed 
 });
 
 describe("derived sibling docs — written from the loaded team only", () => {
-  it("publishes no mirror and no invite before the team doc lands", async () => {
+  it("publishes no mirror before the team doc lands", async () => {
     await mountWithTeams();
     expect(writesTo(mirrorPath("ta"))).toEqual([]);
-    expect(
-      setDocMock.mock.calls.filter((c: any[]) =>
-        String(c[0]?.__path).includes("/teamInvites/"),
-      ),
-    ).toEqual([]);
 
-    await emitDoc(teamPath("ta"), teamDoc("ta", { joinCode: "AAA111" }));
+    await emitDoc(teamPath("ta"), teamDoc("ta"));
     const mirror = writesTo(mirrorPath("ta"));
     expect(mirror).toHaveLength(1);
     // The REAL team's name — not the placeholder's.
     expect(mirror[0][1].name).toBe("Team ta");
-    const invite = writesTo(invitePath("AAA111"));
-    expect(invite).toHaveLength(1);
-    expect(invite[0][1]).toMatchObject({ teamId: "ta", teamName: "Team ta" });
   });
 
   it("a team switch never publishes the previous team's data under the new team's id", async () => {
     await mountWithTeams();
-    await emitDoc(teamPath("ta"), teamDoc("ta", { joinCode: "AAA111" }));
+    await emitDoc(teamPath("ta"), teamDoc("ta"));
     setDocMock.mockClear();
 
     // Switch. Team B's doc has not arrived: teamData is still team A's.
@@ -383,40 +367,26 @@ describe("derived sibling docs — written from the loaded team only", () => {
       await teamApi.switchTeam("tb");
     });
     expect(teamApi.loading).toBe(true);
-    // Before the fix: team A's name/colors on B's public tryout page, and
-    // A's join code re-pointed at B.
+    // Before the fix: team A's name/colors on B's public tryout page.
     expect(writesTo(mirrorPath("tb"))).toEqual([]);
-    expect(
-      setDocMock.mock.calls.filter((c: any[]) =>
-        String(c[0]?.__path).includes("/teamInvites/"),
-      ),
-    ).toEqual([]);
 
-    await emitDoc(teamPath("tb"), teamDoc("tb", { joinCode: "BBB222" }));
+    await emitDoc(teamPath("tb"), teamDoc("tb"));
     const mirror = writesTo(mirrorPath("tb"));
     expect(mirror).toHaveLength(1);
     expect(mirror[0][1].name).toBe("Team tb");
-    expect(writesTo(invitePath("AAA111"))).toEqual([]);
-    expect(writesTo(invitePath("BBB222"))[0][1]).toMatchObject({
-      teamId: "tb",
-      teamName: "Team tb",
-    });
   });
 
   it("a RELOAD of an unchanged team costs no writes at all", async () => {
     // The no-op guards are in memory, so they reset on every reload: each
-    // cold load used to re-write an identical mirror and invite. First
-    // session: publish, and keep what was published.
-    const doc = teamDoc("ta", { joinCode: "AAA111" });
+    // cold load used to re-write an identical mirror. First session:
+    // publish, and keep what was published.
+    const doc = teamDoc("ta");
     await mountWithTeams();
     await emitDoc(teamPath("ta"), doc);
     await landEveryLane("ta");
     const mirror = writesTo(mirrorPath("ta"));
-    const invite = writesTo(invitePath("AAA111"));
     expect(mirror).toHaveLength(1);
-    expect(invite).toHaveLength(1);
     stored.set(mirrorPath("ta"), mirror[0][1]);
-    stored.set(invitePath("AAA111"), invite[0][1]);
 
     // Reload: a brand-new provider, the same server state.
     cleanup();
@@ -450,7 +420,7 @@ describe("derived sibling docs — written from the loaded team only", () => {
     expect(writesTo(mirrorPath("ta"))).toHaveLength(1);
     expect(writesTo(mirrorPath("ta"))[0][1].name).toBe("Team ta");
 
-    // A rename by another coach arrives: the startup read must not be
+    // A rename made on another device arrives: the startup read must not be
     // trusted a second time.
     await emitDoc(teamPath("ta"), { ...doc, name: "Old Name" });
     expect(writesTo(mirrorPath("ta"))).toHaveLength(2);

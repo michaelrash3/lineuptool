@@ -40,7 +40,7 @@ describe("OptimalLineupPanel", () => {
   it("shows the next game's recommended lineup for present players", () => {
     renderWithProviders(<OptimalLineupPanel />, {
       withRouter: true,
-      team: { team: baseTeam(), currentRole: "head" },
+      team: { team: baseTeam() },
     });
     expect(screen.getByText("Optimal Lineup — Next Game")).toBeInTheDocument();
     expect(screen.getByText(/vs Rays/)).toBeInTheDocument();
@@ -48,14 +48,6 @@ describe("OptimalLineupPanel", () => {
     expect(
       screen.getByText(/Starting pitcher is chosen from arms rested/),
     ).toBeInTheDocument();
-  });
-
-  it("hides for non-head coaches", () => {
-    const { container } = renderWithProviders(<OptimalLineupPanel />, {
-      withRouter: true,
-      team: { team: baseTeam(), currentRole: "assistant" },
-    });
-    expect(container).toBeEmptyDOMElement();
   });
 
   it("hides when there is no upcoming game", () => {
@@ -73,7 +65,6 @@ describe("OptimalLineupPanel", () => {
             },
           ],
         }),
-        currentRole: "head",
       },
     });
     expect(container).toBeEmptyDOMElement();

@@ -8,9 +8,9 @@ import { TourModal, attachStepNumbers, type TourStep } from "./help/TourModal";
 // v3 → v4: the tour grew from a 9-step quickstart into the full Orientation
 // Guide — chaptered coverage of every module (stats & season analytics, depth
 // chart, practices, parent portals, finances, season rollover, the help
-// center), skipping chapters the current role can't reach or the team has
-// switched off. Bumping the key replays it once for existing coaches so
-// nobody misses the new orientation; it stays one-click skippable.
+// center), skipping chapters the team has switched off. Bumping the key
+// replays it once for existing coaches so nobody misses the new orientation;
+// it stays one-click skippable.
 const STORAGE_KEY = "lineuptool.onboardingComplete.v4";
 
 export const onboardingHasBeenCompleted = () => {
@@ -33,7 +33,6 @@ interface OrientationCtx {
   hasPlayers: boolean;
   hasGames: boolean;
   hasGameToday: boolean;
-  isAssistant: boolean;
   featureOn: (id: string) => boolean;
   setActiveTab: (tab: string) => void;
   // Routes to the /roster/new page (which also lands on the roster tab).
@@ -41,15 +40,14 @@ interface OrientationCtx {
   setIsAddingGame?: (v: boolean) => void;
 }
 
-// Every chapter of the orientation. Steps are filtered per role/feature
-// BEFORE numbering (attachStepNumbers), so "Step N of M" always reflects the
+// Every chapter of the orientation. Steps are filtered per feature BEFORE
+// numbering (attachStepNumbers), so "Step N of M" always reflects the
 // chapters this coach can actually see. A null entry = chapter skipped.
 const buildSteps = (ctx: OrientationCtx): TourStep[] => {
   const {
     hasGameToday,
     hasPlayers,
     hasGames,
-    isAssistant,
     featureOn,
     setActiveTab,
     openAddPlayer,
@@ -62,21 +60,19 @@ const buildSteps = (ctx: OrientationCtx): TourStep[] => {
       icon: Icons.HomePlate,
       body: "Lineups, in-game swaps, eval rounds, tryouts, season analytics, finances — your whole season in one place. This orientation walks through every module; each step pushes you to actually do the thing. Replay it anytime from Help & Tutorials.",
     },
-    isAssistant
-      ? null
-      : {
-          numbered: true,
-          title: "Set up your team",
-          icon: Icons.Settings,
-          body: "Open Settings to set the team name, age group, league rules, and pitching format. These drive every recommendation downstream. You can also set team colors, upload a logo, and switch off modules you don't need.",
-          cta: [
-            {
-              label: "Go to Settings",
-              primary: true,
-              run: () => setActiveTab("settings"),
-            },
-          ],
+    {
+      numbered: true,
+      title: "Set up your team",
+      icon: Icons.Settings,
+      body: "Open Settings to set the team name, age group, league rules, and pitching format. These drive every recommendation downstream. You can also set team colors, upload a logo, and switch off modules you don't need.",
+      cta: [
+        {
+          label: "Go to Settings",
+          primary: true,
+          run: () => setActiveTab("settings"),
         },
+      ],
+    },
     {
       numbered: true,
       title: "Add your players",
@@ -84,27 +80,19 @@ const buildSteps = (ctx: OrientationCtx): TourStep[] => {
       body: hasPlayers
         ? "Roster is started. You can keep adding players one at a time, or bulk-import from a CSV."
         : "Two ways: add players one at a time on the Roster tab, or import a CSV from GameChanger / TeamSnap in Settings. Set each kid's comfortable positions and catcher flag — the lineup engine leans on them.",
-      cta: isAssistant
-        ? [
-            {
-              label: "Open Roster",
-              primary: true,
-              run: () => setActiveTab("roster"),
-            },
-          ]
-        : [
-            {
-              label: "Add a player",
-              primary: true,
-              run: () => openAddPlayer(),
-            },
-            {
-              label: "Import a CSV",
-              run: () => setActiveTab("settings"),
-            },
-          ],
+      cta: [
+        {
+          label: "Add a player",
+          primary: true,
+          run: () => openAddPlayer(),
+        },
+        {
+          label: "Import a CSV",
+          run: () => setActiveTab("settings"),
+        },
+      ],
     },
-    isAssistant || !featureOn("tryouts")
+    !featureOn("tryouts")
       ? null
       : {
           numbered: true,
@@ -223,7 +211,7 @@ const buildSteps = (ctx: OrientationCtx): TourStep[] => {
             },
           ],
         },
-    isAssistant || !(featureOn("availability") || featureOn("playerInfo"))
+    !(featureOn("availability") || featureOn("playerInfo"))
       ? null
       : {
           numbered: true,
@@ -243,13 +231,13 @@ const buildSteps = (ctx: OrientationCtx): TourStep[] => {
             },
           ],
         },
-    isAssistant || !featureOn("finances")
+    !featureOn("finances")
       ? null
       : {
           numbered: true,
           title: "Track the money",
           icon: Icons.Wallet,
-          body: "Budget, team fees, payment tracking, and a full ledger live in Finances — head coach only. Log expenses as they happen and print the treasurer report for the parent meeting.",
+          body: "Budget, team fees, payment tracking, and a full ledger live in Finances. Log expenses as they happen and print the treasurer report for the parent meeting.",
           cta: [
             {
               label: "Open Finances",
@@ -258,21 +246,19 @@ const buildSteps = (ctx: OrientationCtx): TourStep[] => {
             },
           ],
         },
-    isAssistant
-      ? null
-      : {
-          numbered: true,
-          title: "Advance the season",
-          icon: Icons.Refresh,
-          body: "When the season wraps, Settings → Advance Season archives every player's stats plus a development summary (positions played, eval growth, attendance), promotes accepted tryouts, and starts the new season clean. Year-over-year growth then shows up in each kid's development report.",
-          cta: [
-            {
-              label: "Go to Settings",
-              primary: true,
-              run: () => setActiveTab("settings"),
-            },
-          ],
+    {
+      numbered: true,
+      title: "Advance the season",
+      icon: Icons.Refresh,
+      body: "When the season wraps, Settings → Advance Season archives every player's stats plus a development summary (positions played, eval growth, attendance), promotes accepted tryouts, and starts the new season clean. Year-over-year growth then shows up in each kid's development report.",
+      cta: [
+        {
+          label: "Go to Settings",
+          primary: true,
+          run: () => setActiveTab("settings"),
         },
+      ],
+    },
     {
       eyebrow: "All Set",
       title: "You're ready",
@@ -292,18 +278,17 @@ export const OnboardingTutorial = ({
   open: boolean;
   onClose: () => void;
 }) => {
-  const { team, currentRole } = useTeam();
+  const { team } = useTeam();
   const ui = useUI();
 
-  // Re-derived each render so chapters pick up current role, feature
-  // switches, and player/game counts.
+  // Re-derived each render so chapters pick up current feature switches and
+  // player/game counts.
   const steps = useMemo(() => {
     // Local calendar day, not UTC — an evening game must still count as
     // "today" for the in-game chapter's CTA.
     const today = getLocalDateString();
     const games = team?.games || [];
     const players = team?.players || [];
-    const isAssistant = currentRole === "assistant";
     return attachStepNumbers(
       buildSteps({
         hasPlayers: players.length > 0,
@@ -314,16 +299,13 @@ export const OnboardingTutorial = ({
             g.status !== "final" &&
             g.status !== "postponed",
         ),
-        isAssistant,
         featureOn: (id: string) => featureEnabled(team, id),
         setActiveTab: ui.setActiveTab,
-        // Add-flows are head-coach actions (their editors are role-gated at
-        // the destination); assistant CTAs navigate without the editor flag.
-        openAddPlayer: isAssistant ? () => {} : ui.openAddPlayer,
-        setIsAddingGame: isAssistant ? () => {} : ui.setIsAddingGame,
+        openAddPlayer: ui.openAddPlayer,
+        setIsAddingGame: ui.setIsAddingGame,
       }),
     );
-  }, [team, currentRole, ui]);
+  }, [team, ui]);
 
   // Any exit — Done, Skip, Escape, or a CTA jump — counts as "seen": the
   // guide should never re-open itself on the next visit (same contract the

@@ -18,10 +18,9 @@ import type { Game, Tournament } from "../../types";
 // modal per the app-wide modals→pages rule.
 export const TournamentDetailPage = memo(() => {
   const { tournamentId } = useParams();
-  const { team, currentRole, updateTournament, removeTournament } = useTeam();
+  const { team, updateTournament, removeTournament } = useTeam();
   const { confirm, promptText } = useConfirm();
   const back = useBackOrFallback("/schedule");
-  const canEdit = currentRole !== "assistant";
   const [editingGames, setEditingGames] = useState(false);
 
   const tournament: Tournament | undefined = (team.tournaments || []).find(
@@ -93,28 +92,26 @@ export const TournamentDetailPage = memo(() => {
       title={tournament.name}
       onBack={back}
       actions={
-        canEdit ? (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={rename}
-              className="tap p-2 text-ink-3 hover:text-ink hover:bg-surface-2 rounded-lg transition-colors"
-              aria-label={`Rename ${tournament.name}`}
-              title="Rename tournament"
-            >
-              <Icons.Edit className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={remove}
-              className="tap p-2 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-lg transition-colors"
-              aria-label={`Delete ${tournament.name}`}
-              title="Delete tournament (games stay on the schedule)"
-            >
-              <Icons.Trash className="w-4 h-4" />
-            </button>
-          </div>
-        ) : undefined
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={rename}
+            className="tap p-2 text-ink-3 hover:text-ink hover:bg-surface-2 rounded-lg transition-colors"
+            aria-label={`Rename ${tournament.name}`}
+            title="Rename tournament"
+          >
+            <Icons.Edit className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={remove}
+            className="tap p-2 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-lg transition-colors"
+            aria-label={`Delete ${tournament.name}`}
+            title="Delete tournament (games stay on the schedule)"
+          >
+            <Icons.Trash className="w-4 h-4" />
+          </button>
+        </div>
       }
     >
       <p className="t-eyebrow text-ink-3 -mt-3 mb-4">
@@ -126,15 +123,13 @@ export const TournamentDetailPage = memo(() => {
       <div className="cc-card overflow-hidden mb-4">
         <div className="p-4 flex items-center justify-between gap-3 border-b border-line">
           <h3 className="t-eyebrow text-ink-2">Games</h3>
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setEditingGames((e) => !e)}
-              className="t-chip px-2.5 py-1 rounded-md border border-line text-ink-2 hover:bg-surface-2 transition-colors"
-            >
-              {editingGames ? "Done" : "Edit games"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setEditingGames((e) => !e)}
+            className="t-chip px-2.5 py-1 rounded-md border border-line text-ink-2 hover:bg-surface-2 transition-colors"
+          >
+            {editingGames ? "Done" : "Edit games"}
+          </button>
         </div>
         {editingGames ? (
           <div className="divide-y divide-line max-h-80 overflow-y-auto">

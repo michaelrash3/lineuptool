@@ -101,7 +101,6 @@ const PracticeRow = memo(
   ({
     practice,
     players,
-    isHead,
     drillLibrary,
     targetsByDrill,
     updatePractice,
@@ -278,30 +277,28 @@ const PracticeRow = memo(
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="t-eyebrow text-ink-3">Attendance</span>
-                {isHead && (
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={env}
-                      onChange={(e) =>
-                        updatePractice(practice.id, {
-                          environment: e.target.value,
-                        })
-                      }
-                      className="text-[10px] font-black uppercase tracking-widest bg-surface border border-line rounded-sm px-1.5 py-1 outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
-                      title="Environment"
-                    >
-                      <option value="outdoor">Outdoor</option>
-                      <option value="indoor">Indoor</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => removePractice(practice.id)}
-                      className="t-button text-loss hover:opacity-80"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                )}
+                <div className="flex items-center gap-2">
+                  <select
+                    value={env}
+                    onChange={(e) =>
+                      updatePractice(practice.id, {
+                        environment: e.target.value,
+                      })
+                    }
+                    className="text-[10px] font-black uppercase tracking-widest bg-surface border border-line rounded-sm px-1.5 py-1 outline-none focus:ring-2 focus:ring-[var(--team-primary)]"
+                    title="Environment"
+                  >
+                    <option value="outdoor">Outdoor</option>
+                    <option value="indoor">Indoor</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => removePractice(practice.id)}
+                    className="t-button text-loss hover:opacity-80"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
               {players.length === 0 ? (
                 <p className="t-body text-ink-3 italic">
@@ -365,36 +362,34 @@ const PracticeRow = memo(
                           </span>
                         ) : null}
                       </span>
-                      {isHead && (
-                        <span className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => moveDrill(idx, -1)}
-                            disabled={idx === 0}
-                            className="tap text-ink-3 hover:text-ink disabled:opacity-30 disabled:hover:text-ink-3"
-                            aria-label="Move drill earlier"
-                          >
-                            <Icons.ChevronUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => moveDrill(idx, 1)}
-                            disabled={idx === drills.length - 1}
-                            className="tap text-ink-3 hover:text-ink disabled:opacity-30 disabled:hover:text-ink-3"
-                            aria-label="Move drill later"
-                          >
-                            <Icons.ChevronDown className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeDrill(d.id)}
-                            className="tap text-ink-3 hover:text-loss ml-0.5"
-                            aria-label="Remove drill"
-                          >
-                            <Icons.X className="w-3.5 h-3.5" />
-                          </button>
-                        </span>
-                      )}
+                      <span className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => moveDrill(idx, -1)}
+                          disabled={idx === 0}
+                          className="tap text-ink-3 hover:text-ink disabled:opacity-30 disabled:hover:text-ink-3"
+                          aria-label="Move drill earlier"
+                        >
+                          <Icons.ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveDrill(idx, 1)}
+                          disabled={idx === drills.length - 1}
+                          className="tap text-ink-3 hover:text-ink disabled:opacity-30 disabled:hover:text-ink-3"
+                          aria-label="Move drill later"
+                        >
+                          <Icons.ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeDrill(d.id)}
+                          className="tap text-ink-3 hover:text-loss ml-0.5"
+                          aria-label="Remove drill"
+                        >
+                          <Icons.X className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -404,86 +399,80 @@ const PracticeRow = memo(
                 </p>
               )}
 
-              {isHead && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/practices/${practice.id}/plan`)}
-                    className="tap-h w-full mb-3 flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-black uppercase tracking-widest rounded-sm border border-line bg-surface text-ink-2 hover:text-ink hover:border-ink-3 transition-colors"
-                  >
-                    <Icons.Sparkles className="w-4 h-4" /> Build a plan
-                  </button>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      addDrill(drillName, Number(drillMin) || undefined);
-                      setDrillName("");
-                      setDrillMin("");
-                    }}
-                    className="flex items-center gap-2 mb-3"
-                  >
-                    <input
-                      aria-label="Drill name"
-                      value={drillName}
-                      onChange={(e) => setDrillName(e.target.value)}
-                      placeholder="Add a drill…"
-                      className="flex-1 min-w-0 px-2.5 py-2 text-sm bg-surface border border-line rounded-sm outline-none focus:ring-2 focus:ring-[var(--team-primary)] placeholder:text-ink-3"
-                    />
-                    <input
-                      aria-label="Minutes"
-                      value={drillMin}
-                      onChange={(e) =>
-                        setDrillMin(e.target.value.replace(/[^0-9]/g, ""))
-                      }
-                      placeholder="min"
-                      inputMode="numeric"
-                      className="w-14 px-2 py-2 text-sm bg-surface border border-line rounded-sm outline-none focus:ring-2 focus:ring-[var(--team-primary)] placeholder:text-ink-3 tabular-nums"
-                    />
-                    <button
-                      type="submit"
-                      className="tap btn-premium px-3 py-2 rounded-sm shrink-0"
-                      style={{ color: "var(--team-on-primary)" }}
-                      aria-label="Add drill"
-                    >
-                      <Icons.Plus className="w-4 h-4" />
-                    </button>
-                  </form>
+              <button
+                type="button"
+                onClick={() => navigate(`/practices/${practice.id}/plan`)}
+                className="tap-h w-full mb-3 flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-black uppercase tracking-widest rounded-sm border border-line bg-surface text-ink-2 hover:text-ink hover:border-ink-3 transition-colors"
+              >
+                <Icons.Sparkles className="w-4 h-4" /> Build a plan
+              </button>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addDrill(drillName, Number(drillMin) || undefined);
+                  setDrillName("");
+                  setDrillMin("");
+                }}
+                className="flex items-center gap-2 mb-3"
+              >
+                <input
+                  aria-label="Drill name"
+                  value={drillName}
+                  onChange={(e) => setDrillName(e.target.value)}
+                  placeholder="Add a drill…"
+                  className="flex-1 min-w-0 px-2.5 py-2 text-sm bg-surface border border-line rounded-sm outline-none focus:ring-2 focus:ring-[var(--team-primary)] placeholder:text-ink-3"
+                />
+                <input
+                  aria-label="Minutes"
+                  value={drillMin}
+                  onChange={(e) =>
+                    setDrillMin(e.target.value.replace(/[^0-9]/g, ""))
+                  }
+                  placeholder="min"
+                  inputMode="numeric"
+                  className="w-14 px-2 py-2 text-sm bg-surface border border-line rounded-sm outline-none focus:ring-2 focus:ring-[var(--team-primary)] placeholder:text-ink-3 tabular-nums"
+                />
+                <button
+                  type="submit"
+                  className="tap btn-premium px-3 py-2 rounded-sm shrink-0"
+                  style={{ color: "var(--team-on-primary)" }}
+                  aria-label="Add drill"
+                >
+                  <Icons.Plus className="w-4 h-4" />
+                </button>
+              </form>
 
-                  <span className="t-eyebrow text-ink-3 block mb-1.5">
-                    From your {env === "indoor" ? "indoor" : "outdoor"} drill
-                    library — tap to add
-                  </span>
-                  {planChoices.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {planChoices.map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => addFromLibrary(d)}
-                          title={
-                            d.equipment
-                              ? `Equipment: ${d.equipment}`
-                              : undefined
-                          }
-                          className="t-chip px-2.5 py-1 rounded-sm border border-line transition-colors bg-surface text-ink-2 hover:text-ink hover:border-ink-3"
-                        >
-                          {"+ "}
-                          {d.name}
-                          {d.defaultMinutes ? (
-                            <span className="text-ink-3 tabular-nums ml-1">
-                              {d.defaultMinutes}m
-                            </span>
-                          ) : null}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="t-body text-ink-3 italic">
-                      Every {env} library drill is already on the plan. Add more
-                      in the Drill Library above.
-                    </p>
-                  )}
-                </>
+              <span className="t-eyebrow text-ink-3 block mb-1.5">
+                From your {env === "indoor" ? "indoor" : "outdoor"} drill
+                library — tap to add
+              </span>
+              {planChoices.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {planChoices.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => addFromLibrary(d)}
+                      title={
+                        d.equipment ? `Equipment: ${d.equipment}` : undefined
+                      }
+                      className="t-chip px-2.5 py-1 rounded-sm border border-line transition-colors bg-surface text-ink-2 hover:text-ink hover:border-ink-3"
+                    >
+                      {"+ "}
+                      {d.name}
+                      {d.defaultMinutes ? (
+                        <span className="text-ink-3 tabular-nums ml-1">
+                          {d.defaultMinutes}m
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="t-body text-ink-3 italic">
+                  Every {env} library drill is already on the plan. Add more in
+                  the Drill Library above.
+                </p>
               )}
             </div>
           </div>
@@ -576,7 +565,7 @@ const AddPracticeForm = ({ onAdd, onClose }: any) => {
   );
 };
 
-// Collapsible manager for the reusable team drill library. Head coach builds
+// Collapsible manager for the reusable team drill library. The coach builds
 // the menu here once; every practice's planner picks from it.
 // Eval categories a drill can be tagged with — real 1–5 graded skills only
 // (zero-weight radar readings aren't trainable targets in this sense).
@@ -778,7 +767,6 @@ const DrillLibraryManager = ({ library, onAdd, onRemove }: any) => {
 export const PracticesTab = memo(() => {
   const {
     team,
-    currentRole,
     addPractice,
     updatePractice,
     removePractice,
@@ -786,7 +774,6 @@ export const PracticesTab = memo(() => {
     addDrillToLibrary,
     removeDrillFromLibrary,
   } = useTeam() as any;
-  const isHead = currentRole !== "assistant";
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
 
@@ -842,7 +829,7 @@ export const PracticesTab = memo(() => {
           />
           <h1 className="t-h2">Practices</h1>
         </div>
-        {isHead && !adding && (
+        {!adding && (
           <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
             <button
               type="button"
@@ -863,27 +850,24 @@ export const PracticesTab = memo(() => {
         )}
       </div>
 
-      {adding && isHead && (
+      {adding && (
         <AddPracticeForm onAdd={addPractice} onClose={() => setAdding(false)} />
       )}
 
-      {/* Reusable drill library — head builds the menu the planner picks from */}
-      {isHead && (
-        <DrillLibraryManager
-          library={drillLibrary}
-          onAdd={addDrillToLibrary}
-          onRemove={removeDrillFromLibrary}
-        />
-      )}
+      {/* Reusable drill library — the menu the planner picks from */}
+      <DrillLibraryManager
+        library={drillLibrary}
+        onAdd={addDrillToLibrary}
+        onRemove={removeDrillFromLibrary}
+      />
 
       {practices.length === 0 ? (
         <EmptyState
           glyph="📋"
           title="No Practices Yet"
           body="Add a practice manually, or import your schedule from GameChanger in Settings — practices come in alongside games."
-          {...(isHead
-            ? { action: "Add Practice", onAction: () => setAdding(true) }
-            : {})}
+          action="Add Practice"
+          onAction={() => setAdding(true)}
         />
       ) : (
         <StaggerList className="flex flex-col">
@@ -892,7 +876,6 @@ export const PracticesTab = memo(() => {
               <PracticeRow
                 practice={p}
                 players={players}
-                isHead={isHead}
                 drillLibrary={drillLibrary}
                 targetsByDrill={targetsByDrill}
                 updatePractice={updatePractice}

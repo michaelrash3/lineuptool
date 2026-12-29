@@ -19,7 +19,6 @@ const setup = (teamOver: any = {}, ctx: any = {}) => {
   const autoApplyAvailability = jest.fn();
   const utils = renderWithProviders(<AvailabilityTab />, {
     team: {
-      currentRole: "head",
       applyAvailabilityToPlayer,
       deleteAvailabilitySubmission,
       autoApplyAvailability,
@@ -44,14 +43,9 @@ const setup = (teamOver: any = {}, ctx: any = {}) => {
 };
 
 describe("AvailabilityTab", () => {
-  it("auto-applies confident matches once on mount (head coach)", () => {
+  it("auto-applies confident matches once on mount", () => {
     const { autoApplyAvailability } = setup();
     expect(autoApplyAvailability).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not auto-apply for an assistant", () => {
-    const { autoApplyAvailability } = setup({}, { currentRole: "assistant" });
-    expect(autoApplyAvailability).not.toHaveBeenCalled();
   });
 
   it("auto-matches a pending submission by name and applies its dates", async () => {
@@ -217,7 +211,7 @@ describe("AvailabilityTab — showing game and practice days on the form", () =>
       name: /show game and practice days on the availability form/i,
     });
 
-  it("is off until the head coach turns it on", () => {
+  it("is off until the coach turns it on", () => {
     const updateTeam = jest.fn();
     setup({}, { updateTeam });
     expect(toggle()).not.toBeChecked();
@@ -235,10 +229,5 @@ describe("AvailabilityTab — showing game and practice days on the form", () =>
     expect(updateTeam).toHaveBeenCalledWith({
       availabilityShowsSchedule: false,
     });
-  });
-
-  it("isn't offered to an assistant", () => {
-    setup({}, { currentRole: "assistant" });
-    expect(toggle()).not.toBeInTheDocument();
   });
 });

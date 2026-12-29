@@ -76,47 +76,28 @@ describe("useEvaluationCrud", () => {
     );
   });
 
-  it("saveAssistantEvaluation writes a new Assistant round per-doc", () => {
-    const { result } = setup();
-    act(() => result.current.saveAssistantEvaluation({ p1: { field: 4 } }));
-    expect(saveEvalRound).toHaveBeenCalledTimes(1);
-    const round = (saveEvalRound as any).mock.calls[0][3];
-    expect(round).toMatchObject({
-      coachRole: "Assistant",
-      evaluatorId: "u1",
-      grades: { p1: { field: 4 } },
-    });
-  });
-
-  it("saveAssistantEvaluation resubmits the same round in place (same id)", () => {
-    const { result } = setup();
-    act(() => result.current.saveAssistantEvaluation({ p1: { field: 4 } }));
-    const firstEv = (saveEvalRound as any).mock.calls[0][3];
-
-    const again = setup({ evaluationEvents: [firstEv] });
-    act(() =>
-      again.result.current.saveAssistantEvaluation({ p1: { field: 5 } }),
+  it("two saves each land in their OWN doc", () => {
+    // Every round is its own subcollection doc keyed by its own id, so a save
+    // can never erase another round.
+    const first = setup(
+      {},
+      { teamEvalGrades: { p1: { hit: 4 } }, selectedRoundId: null },
     );
-    const secondEv = (saveEvalRound as any).mock.calls[1][3];
-    // Same round id → setDoc overwrites the round instead of duplicating it.
-    expect(secondEv.id).toBe(firstEv.id);
-    expect(secondEv.grades).toEqual({ p1: { field: 5 } });
-  });
-
-  it("two assistants submitting simultaneously each land in their OWN doc", () => {
-    // The concurrency property, by construction: every round is its own
-    // subcollection doc keyed by its own id, so during a live eval session no
-    // assistant's scores can be erased by whoever saves last.
-    const a = setup({}, {}, "assistant-1");
-    const b = setup({}, {}, "assistant-2");
-    act(() => a.result.current.saveAssistantEvaluation({ p1: { field: 4 } }));
-    act(() => b.result.current.saveAssistantEvaluation({ p1: { field: 2 } }));
+    act(() => {
+      first.result.current.saveTeamEvaluation();
+    });
+    const saved = (saveEvalRound as any).mock.calls[0][3];
+    const second = setup(
+      { evaluationEvents: [saved] },
+      { teamEvalGrades: { p1: { hit: 2 } }, selectedRoundId: null },
+    );
+    act(() => {
+      second.result.current.saveTeamEvaluation();
+    });
     const rounds = (saveEvalRound as any).mock.calls.map((c: any[]) => c[3]);
-    expect(rounds.map((r: any) => r.evaluatorId)).toEqual([
-      "assistant-1",
-      "assistant-2",
-    ]);
+    expect(rounds).toHaveLength(2);
     expect(rounds[0].id).not.toBe(rounds[1].id);
+    expect(rounds.map((r: any) => r.coachRole)).toEqual(["Head", "Head"]);
   });
 
   it("deleteEvaluation deletes the round's own doc", () => {

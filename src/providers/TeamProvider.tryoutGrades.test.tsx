@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 //
 // Original harness notes follow.
 //
-// Coverage for the "another coach changed this game" warning in UIProvider.
+// Coverage for the "this game changed on another device" warning in UIProvider.
 //
 // The warning used to fire on EVERY save. The editor holds whole player
 // objects straight off the engine; persistTeam slims them to
@@ -282,6 +282,10 @@ describe("TeamProvider — per-coach tryout grades", () => {
     const [session] = teamApi.team.tryoutSessions;
     expect(session.id).toBe("tryout-2026-06-18");
     expect(session.gradesByEvaluator.u1.grades.s1).toEqual({ arm: 4 });
-    expect(session.gradesByEvaluator.u2.grades.s1).toEqual({ arm: 2 });
+    // The entry an assistant coach filed is not published in either shape.
+    expect(Object.keys(session.gradesByEvaluator)).toEqual(["u1"]);
+    expect(Object.keys(teamApi.team.tryoutGradeEntries)).toEqual([
+      "tryout-2026-06-18__u1",
+    ]);
   });
 });

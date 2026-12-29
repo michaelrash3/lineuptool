@@ -14,22 +14,19 @@ artifacts/{appId}/public/data/teams/{teamId}
 ```
 
 It held branding, roster (`players`), schedule (`games`), evaluations
-(`evaluationEvents`), staff (`members`, `coachRoles`, `coaches`), and the
+(`evaluationEvents`), ownership (`ownerId`, `members`), and the
 public-write signup arrays (`tryoutSignups`, `interestSignups`) — every one of
 those arrays has since moved to a subcollection (Phases 1–3b below); what
-remains on the doc is branding, settings, staff and finances. Firestore caps
+remains on the doc is branding, settings, ownership and finances. Firestore caps
 a single document at **1 MiB**. As a season accrues games, evals, and signups,
 a busy team creeps toward that ceiling, at which point a write silently fails.
 `estimateDocSizeBytes` + the one-shot "team data is getting large" toast
 (`persistTeam` in `src/App.tsx`) warn at 90% as a stopgap.
 
-Two sanitized sibling docs already exist and are **not** affected by this plan:
+One sanitized sibling doc already exists and is **not** affected by this plan:
 
 - `artifacts/{appId}/public/data/teamPublic/{teamId}` — the public mirror the
   anonymous Tryouts Portal reads (`buildPublicMirror`).
-- `artifacts/{appId}/public/data/teamInvites/{joinCode}` — the sanitized
-  join-code lookup (`{ teamId, teamName, updatedAt }`) that replaced the old
-  "read the whole team doc if it has a join code" rule.
 
 ## What shipped now
 
@@ -41,34 +38,25 @@ Two sanitized sibling docs already exist and are **not** affected by this plan:
   lanes — and `appendsExactlyOne` itself — have since been REMOVED from the
   rules: every portal writes per-entry subcollection docs now; see Phases 1
   and 1b below.)_
-- **Join-code privacy.** Join resolution goes through the sanitized
-  `teamInvites` doc; the full-team join-code read rule was removed.
-- **Atomic membership writes.** The join flow (`useInviteFlows.joinTeamByCode`)
-  and leave flow (`leaveTeamCmd`) use `arrayUnion` / `arrayRemove` + a dotted
-  `coachRoles.<uid>` path instead of read-modify-write of the whole array, so a
-  concurrent join/leave can't be lost. Public portal signups already used
-  `arrayUnion`.
 
 ## Whole-array writes intentionally left in place (for now)
 
 These still write a full replacement array built from local state. They are
-**single-coach, low-concurrency** edit paths (one head coach editing their own
+**low-concurrency** edit paths (one coach editing their own
 roster/schedule/evals in the app), so the lost-update risk is low and the
 churn/risk of converting them is high. Documented here so the trade-off is
 explicit rather than accidental:
 
-| Field                                               | Writer(s)           | Why left as a whole-array write                                                                                                                                |
-| --------------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `players`                                           | _(since moved)_     | **No longer a team array** — per-entry docs in the players subcollection (Phase 3b below); writers diff-translated at the same provider choke points as games. |
-| `games`                                             | _(since moved)_     | **No longer a team array** — per-entry docs in the games subcollection (Phase 3a below); writers diff-translated at the provider choke points.                 |
-| `evaluationEvents`                                  | _(since moved)_     | **No longer a team array** — eval rounds live per-doc in the `evalRounds` subcollection (Phase 2 below).                                                       |
-| `coachRoles` (head-initiated `setCoachRole`)        | `useTeamMembership` | Owner-only; the **self-join** path already uses the atomic dotted write.                                                                                       |
-| `tryoutSignups` / `interestSignups`                 | _(since moved)_     | **No longer team arrays** — per-entry docs in the signup subcollections (Phase 1 below); legacy arrays union-read + backfilled until dropped.                  |
-| `playerInfoSubmissions` / `availabilitySubmissions` | _(since moved)_     | **No longer team arrays** — per-entry docs in the submission subcollections (Phase 1b below); same union-read + backfill + drop machinery.                     |
+| Field                                               | Writer(s)       | Why left as a whole-array write                                                                                                                                |
+| --------------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `players`                                           | _(since moved)_ | **No longer a team array** — per-entry docs in the players subcollection (Phase 3b below); writers diff-translated at the same provider choke points as games. |
+| `games`                                             | _(since moved)_ | **No longer a team array** — per-entry docs in the games subcollection (Phase 3a below); writers diff-translated at the provider choke points.                 |
+| `evaluationEvents`                                  | _(since moved)_ | **No longer a team array** — eval rounds live per-doc in the `evalRounds` subcollection (Phase 2 below).                                                       |
+| `tryoutSignups` / `interestSignups`                 | _(since moved)_ | **No longer team arrays** — per-entry docs in the signup subcollections (Phase 1 below); legacy arrays union-read + backfilled until dropped.                  |
+| `playerInfoSubmissions` / `availabilitySubmissions` | _(since moved)_ | **No longer team arrays** — per-entry docs in the submission subcollections (Phase 1b below); same union-read + backfill + drop machinery.                     |
 
-If/when these become contended (e.g. multiple assistants entering evals
-simultaneously), prefer per-entry subcollection docs (below) over array
-transactions.
+If/when these become contended (e.g. the same coach on two devices), prefer
+per-entry subcollection docs (below) over array transactions.
 
 ## Phased move of high-growth data to subcollections
 
@@ -90,14 +78,14 @@ artifacts/{appId}/public/data/teams/{teamId}/interestSignups/{leadId}
 Shipped mirroring the evalRounds pattern (Phase 2 below), via the shared
 helpers in `src/utils/tryoutSignupDocs.ts`:
 
-- **Rules:** subcollection READ is member-only (signups are family PII —
+- **Rules:** subcollection READ is coach-only (signups are family PII —
   there is deliberately no public read). CREATE stays open to any signed-in
   caller (anonymous portal auth counts) under the same team-state gates as
   the old array lanes — `tryoutsOpen` for tryout signups, `tryoutShareId`
   for interest leads, checked via a `get()` on the parent team doc — plus a
   field allowlist and per-field size caps (`SIGNUP_LIMITS` with headroom)
   the array diff could never express. Public UPDATE/DELETE are denied;
-  members create/update/delete freely (member create is unconstrained so
+  the coach creates/updates/deletes freely (coach create is unconstrained so
   backfill can copy legacy entries verbatim). Emulator-tested in
   `firestore-tests/rules.test.ts`.
 - **Portal write:** `setDoc` of one per-entry doc (`upsertSignupDoc`), with
@@ -141,7 +129,7 @@ helpers in `src/utils/tryoutSignupDocs.ts`:
   only while the doc still has it (`!(k in request.resource.data) || (k in
 resource.data)` on the base update rule) and team CREATE may never seed
   them, so the per-team `deleteField` drop remains genuinely irreversible
-  while member cleanup shapes keep working on teams whose arrays haven't
+  while the coach's cleanup shapes keep working on teams whose arrays haven't
   been dropped yet ("signup-array legacy-field ratchet" tests).
   **Phase 1 exit status: COMPLETE on the rules side.** The coach client's
   union read + lazy backfill (`assembleSignups` / `backfillSignupDocs`)
@@ -162,13 +150,13 @@ Phase 1 — `SignupCollectionKey` in `src/utils/tryoutSignupDocs.ts` now spans
 all four lanes and every helper (union assembly, lazy backfill, coverage
 check, the drop) iterates `SIGNUP_COLLECTION_KEYS`:
 
-- **Rules:** member-only READ (family PII); public CREATE gated on the
+- **Rules:** coach-only READ (family PII); public CREATE gated on the
   standing share link (`tryoutShareId`, the same gate the array lanes use)
   plus a per-collection field allowlist and size caps, the 20-char auto-id
   floor (legacy-id shadowing guard), and — deliberately — NO public
   `appliedToPlayerId`/`appliedAt`: the handled stamp is coach-only, so a
   hostile submission can't hide itself from the inbox. Public UPDATE/DELETE
-  denied; members create/update/delete freely (backfill copies legacy
+  denied; the coach creates/updates/deletes freely (backfill copies legacy
   entries verbatim, including `emergencyName`/`emergencyPhone`-era shapes).
   `availabilitySubmissions.dates`/`blocks` are bounded in length only (400,
   portal caps at 366) — rules can't inspect list elements, and an oversized
@@ -194,7 +182,7 @@ check, the drop) iterates `SIGNUP_COLLECTION_KEYS`:
   lanes were kept exactly one release for cached portal clients (the Phase 1
   courtesy) and have since been REMOVED — while they were open, a
   single-entry append could recreate a dropped field (self-healing: the
-  union surfaced it, the backfill mirrored it, the head's client
+  union surfaced it, the backfill mirrored it, the coach's client
   re-dropped); with them gone the per-team `deleteField` drop is genuinely
   irreversible for every one of the four fields, and `appendsExactlyOne` +
   its helper functions left `firestore.rules` with them (no remaining
@@ -223,13 +211,12 @@ artifacts/{appId}/public/data/teams/{teamId}/evalRounds/{roundId}
 ```
 
 Shipped, with a different final shape than originally sketched here
-(`evaluationEvents/{eventId}`): per-author round docs, authorization-scoped in
-`firestore.rules` (an assistant reads/writes only their own rounds) and
-assembled client-side by a role-scoped subscription in `TeamProvider`, with
+(`evaluationEvents/{eventId}`): one doc per round, coach-only in
+`firestore.rules`, and assembled client-side by a subscription in
+`TeamProvider`, with
 the legacy `evaluationEvents` array dropped from the team doc and ratcheted by
 the rules. See `docs/eval-authz-design.md` (status COMPLETE) and
-`src/utils/evalRounds.ts`. This resolves the multi-evaluator concurrency note
-above. Tryout grades (those carrying `tryoutSignupId`) did not move alongside
+`src/utils/evalRounds.ts`. This resolves the concurrency note above. Tryout grades (those carrying `tryoutSignupId`) did not move alongside
 roster rounds — the v11 `migrateLegacyTryoutGrades` step folded them into
 `tryoutSessions` instead.
 
@@ -261,8 +248,8 @@ caller:
   `(date, startUtc, id)` (`gameUnionOrder`) — deterministic across devices
   (a seeded-lineup engine input) and preserving same-date doubleheader
   order by scheduled time. Stored array order is no longer authoritative.
-- **Rules:** member-only read/create/update/delete (no public lane ever
-  existed); member create deliberately unconstrained so the lazy backfill
+- **Rules:** coach-only read/create/update/delete (no public lane ever
+  existed); coach create deliberately unconstrained so the lazy backfill
   copies legacy entries verbatim at their short genId ids. The `games` key
   joins the update-rule ratchet AND the create-rule deny — total from day
   one, since there is no public lane to except — and `NEW_TEAM_DOC` stopped
@@ -284,7 +271,7 @@ caller:
   **Exit: DONE** — `DRAINABLE_LEGACY_ARRAY_KEYS` is now the full
   `ALL_LEGACY_ARRAY_KEYS`, so games mirror and drop like every other lane and
   the 1 MiB relief actually lands. The residual exposure this accepts is the
-  window between an upgraded head's backfill and its drop (seconds to
+  window between an upgraded client's backfill and its drop (seconds to
   minutes, inside one session): an old client editing a game in exactly that
   window loses the edit. AFTER the drop the ratchet takes over and a stale
   client's team-doc write is refused outright — loud, not silent. Note the
@@ -323,7 +310,7 @@ surface keep consuming the same key. What was specific to this lane:
   on the surfaces that render the array as-is. Two divergences make it total
   and device-independent, which the display comparator never had to be: plain
   `<`/`>` on name instead of `localeCompare` (collation varies by locale and
-  ICU version, and two coaches' devices disagreeing would seed the lineup
+  ICU version, and two devices disagreeing would seed the lineup
   engine differently for the same roster), and an id tie-break so the order
   can't shift between snapshots.
 - **Roster-wipe guard, re-homed.** `blockedRosterWipeReason`'s
@@ -346,7 +333,7 @@ surface keep consuming the same key. What was specific to this lane:
   a half-drained team's subdocs would never be reached by any step at all.
   The raw array is still captured BEFORE the ladder runs, so the backfill and
   the drop's coverage proof compare stored shapes against stored shapes.
-- **Rules:** member-only read/create/update/delete, member create
+- **Rules:** coach-only read/create/update/delete, coach create
   deliberately unconstrained so the backfill copies legacy entries verbatim at
   their short genId ids. `players` joins the update-rule ratchet and the
   create-rule deny (total from day one — no public lane has ever existed), and
@@ -361,7 +348,7 @@ surface keep consuming the same key. What was specific to this lane:
   persistTeam diff, not stripped, because restoring the roster is most of what
   a backup is for.
 - **No soak.** Unlike 3a, this lane ships drainable immediately. The residual
-  exposure is the window between an upgraded head's backfill and its drop
+  exposure is the window between an upgraded client's backfill and its drop
   (seconds to minutes, inside one session), during which a still-running old
   client's roster edit can be lost. After the drop the ratchet refuses that
   client's team-doc write outright, so the failure is loud rather than silent.
@@ -376,7 +363,7 @@ long a season runs.
 Firestore does not cascade-delete, and a client cannot recursively delete a
 collection — that needs the Admin SDK. So `deleteTeamCmd`'s subcollection sweep
 is best-effort by construction, and anything it misses becomes **permanently
-unreachable**: every subcollection rule resolves membership with a `get()` on
+unreachable**: every subcollection rule resolves the coach with a `get()` on
 the parent team doc, which returns null once that doc is gone, so reads _and_
 deletes are denied for every client forever.
 

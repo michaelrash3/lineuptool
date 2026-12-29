@@ -121,13 +121,6 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   // Help lives at /help and /help/:topicId (routed pages) — deep links go
   // through navigate, not provider state.
 
-  // Coach state
-  const [isAddingCoach, setIsAddingCoach] = useState(false);
-  const [newCoachForm, setNewCoachForm] = useState({
-    name: "",
-    role: "Head Coach",
-  });
-
   // Eval state
   const [teamEvalGrades, setTeamEvalGrades] = useState<
     Record<string, GradeMap>
@@ -186,8 +179,8 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   } | null>(null);
   // Which players' attendance THE COACH has changed on this game and not yet
   // written — as opposed to entries that are on screen only because they were
-  // loaded or defaulted. Attendance is one value per kid and two coaches at a
-  // game routinely mark different kids, so "who edited what" is tracked per
+  // loaded or defaulted. Attendance is one value per kid and can be marked
+  // from two devices at the same game, so "who edited what" is tracked per
   // player: a remote change to an untouched player is adopted, a touched
   // player keeps the coach's tap, and a save writes only what was touched.
   const touchedAttendanceRef = useRef<{
@@ -204,8 +197,8 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   // edit, so opening one never writes. The pending save is tied to the game
   // it was made on (captured at edit time) and is flushed on a game switch,
   // when the page hides, and on unmount — so it can never land on the wrong
-  // game or be lost. If another coach changes the same game while an edit is
-  // pending, autosave stands down for that game (see the conflict effect) and
+  // game or be lost. If the same game changes on another device while an edit
+  // is pending, autosave stands down for that game (see the conflict effect) and
   // the coach decides with the explicit Save.
   const AUTOSAVE_MS = 700;
   const selectedGameIdRef = useRef(selectedGameId);
@@ -267,8 +260,8 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
         : { lineup: true, attendance: true };
     // The attendance to store, built PER PLAYER against the freshest copy of
     // the game: the coach's own taps as tapped; every other player exactly as
-    // already stored (so this save can never revert another coach's mark from
-    // a copy that is seconds stale); and for a player nobody has recorded
+    // already stored (so this save can never revert a mark made on another
+    // device from a copy that is seconds stale); and for a player nobody has recorded
     // yet, the default on screen — the one the lineup was built against, and
     // the durable record of who was there. The provider then writes only the
     // entries that actually differ.
@@ -298,7 +291,7 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       : { attendance };
     updateGameForAutosave?.(pending.gameId, patch);
     // What's on the server is now what was written — so the write's own echo
-    // is never read as another coach's change. (The lineup baseline moves
+    // is never read as a change from another device. (The lineup baseline moves
     // only when the lineup was part of the write.)
     if (loadedGameRef.current?.id === pending.gameId) {
       loadedGameRef.current = {
@@ -409,7 +402,7 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   // Detect when a remote Firestore snapshot updates the game we're editing.
   // If the user has no unsaved local changes, silently re-sync. If they do,
   // surface a toast so they know their next save will clobber the remote
-  // edit (better than silently overwriting another coach's work).
+  // edit (better than silently overwriting what was saved elsewhere).
   //
   // All three comparisons run on lineupSignature/battingSignature — who is in
   // which slot — never on raw JSON. The in-editor lineup carries whole player
@@ -426,9 +419,9 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
     // ATTENDANCE first, and on its own terms: per player, not all-or-nothing.
     // The open editor used to ignore a remote attendance change entirely
     // (only the lineup was compared) and its next save then wrote the whole
-    // stale map back — the assistant marks three kids absent at the gate, the
-    // head's screen never shows it, and the head's next tap un-marks them.
-    // Now every player whose stored value moved is adopted unless THIS coach
+    // stale map back — three kids marked absent on a phone at the gate never
+    // showed on the tablet in the dugout, whose next tap un-marked them.
+    // Now every player whose stored value moved is adopted unless THIS device
     // has an unsaved tap on that same player, which stands (and is the only
     // thing their save will write).
     const remoteAttendance: Record<string, boolean> = game.attendance || {};
@@ -502,7 +495,7 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       // replacing the map threw away their unsaved taps every time a lineup
       // save (their own included) echoed back.
     } else {
-      // Don't let autosave silently overwrite the other coach: stand down for
+      // Don't let autosave silently overwrite the other device: stand down for
       // this game until the coach saves explicitly (or reopens the game).
       autosaveBlockedRef.current = game.id;
       const pending = pendingAutosaveRef.current;
@@ -512,9 +505,9 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       }
       toast.push({
         kind: "warn",
-        title: "Another coach changed this game",
+        title: "This game changed on another device",
         message:
-          "Their lineup is on the server; yours is still on screen and won't save automatically. Tap Save Game Data to keep yours, or reopen the game to load theirs.",
+          "That lineup is saved; the one on this screen won't save automatically. Tap Save Game Data to keep this one, or reopen the game to load the saved one.",
         duration: 8000,
       });
       // Update the snapshot so we don't fire the warning again for the
@@ -600,10 +593,9 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
   //
   // It SEEDS the form; it must never overwrite what the coach has typed
   // since. It used to re-seed on every evaluationEvents change — and that
-  // list is replaced by every eval-rounds snapshot, including one caused by
-  // an ASSISTANT saving their own round. A head coach halfway down the roster
-  // lost every unsaved grade the moment anyone else on the staff hit Save.
-  // So: a different round (or coach) always seeds; the same round re-seeds
+  // list is replaced by every eval-rounds snapshot, so a round saved on
+  // another device wiped every unsaved grade on this one.
+  // So: a different round (or account) always seeds; the same round re-seeds
   // only while the form still holds exactly what it was last seeded with.
   const teamEvalGradesRef = useRef(teamEvalGrades);
   useEffect(() => {
@@ -878,10 +870,6 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       viewingPlayerId,
       setViewingPlayerId,
       openPlayerProfile,
-      isAddingCoach,
-      setIsAddingCoach,
-      newCoachForm,
-      setNewCoachForm,
       teamEvalGrades,
       setTeamEvalGrades,
       selectedRoundId,
@@ -914,8 +902,6 @@ export const UIProvider = ({ children }: { children: React.ReactNode }) => {
       openAddPlayer,
       viewingPlayerId,
       openPlayerProfile,
-      isAddingCoach,
-      newCoachForm,
       teamEvalGrades,
       selectedRoundId,
       updateCurrentGameAttendance,

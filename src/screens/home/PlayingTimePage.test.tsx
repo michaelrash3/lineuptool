@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { PlayingTimePage } from "./PlayingTimePage";
 import { renderWithProviders } from "../../test-utils";
 
-// The fairness page: bench equity, the head-coach playing-time receipts, and
+// The fairness page: bench equity, the playing-time receipts, and
 // position variety — the three surfaces moved off the Stats tab so Stats stays
 // about hitting, pitching and fielding. The season math itself is covered in
 // utils/season.test.ts; this covers the page's own wiring.
@@ -50,14 +50,14 @@ const renderPage = (team: any = { players, games: [finalGame] }) =>
         <Route path="/playing-time" element={<PlayingTimePage />} />
       </Routes>
     </MemoryRouter>,
-    { team: { team, currentRole: "head" } as any },
+    { team: { team } as any },
   );
 
 describe("PlayingTimePage", () => {
   it("gathers all three fairness surfaces in one place", () => {
     renderPage();
     expect(screen.getByText("Playing Time")).toBeInTheDocument();
-    // The head-coach receipts card, sitting under the page title.
+    // The receipts card, sitting under the page title.
     expect(screen.getByText("Kid by Kid")).toBeInTheDocument();
     expect(screen.getByText("Bench Equity & Attendance")).toBeInTheDocument();
     expect(screen.getByText("Position Variety")).toBeInTheDocument();

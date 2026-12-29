@@ -94,23 +94,25 @@ This wraps Vitest in `firebase emulators:exec --only firestore`, so it needs:
 - A **Java runtime** (the Firestore emulator is a Java process).
 
 The suite is excluded from the default `npm test` (a pure jsdom unit run) so the
-unit suite stays emulator-free. Coverage includes: non-member vs member team
-reads, the removed join-code full-doc read, assistant `ownerId`/member-removal
-denials, owner delete, legacy sole-member auto-claim, sanitized invite read +
-self-join (only the joining user, only `assistant`, only themselves into
-`members`), the finances head-gate (owner/co-head allowed incl. dotted-path
-appends; assistant denied incl. bundled writes), coachRoles escalation denials,
-the REMOVED array-append lanes — all four of them, tryout/interest (Phase 1
+unit suite stays emulator-free. Coverage includes: who reads the team doc (the
+owner and anyone listed in `members`, with the team list query still
+provable), who the coach is and that nobody else reads or writes anything
+under or beside a team, ownership (first claim only, no hand-over, owner-only
+delete), `members` never growing, `coachRoles` / `joinCode` / `lastJoin` being
+removable only, the owner's one-time cleanup write, the removed join-by-code
+write and invite lookup, finances (owner/co-head allowed incl. dotted-path
+appends), the coach-only `evalRounds` / `games` / `players` subcollections,
+the legacy-field ratchets, the REMOVED array-append lanes — all four of them, tryout/interest (Phase 1
 exit) and player-info/availability (Phase 1b exit) — where a cached portal
 client's `arrayUnion` append is denied even while tryouts are open / a share
 link stands, public mirror read/write access, and the Phase 1 + 1b portal
-subcollections (member-only read/list/update/delete; public create gated on
+subcollections (coach-only read/list/update/delete; public create gated on
 the parent team's tryout state with a payload allowlist + size caps), and the
 security-review follow-ups in sections 12–16 below: the optional `viaSlug`
 link proof, element-checked date lists, deleted-team tombstones (including the
-exact delete batch), coaches who left, the head-only team fields, and the
-coach-only settings doc. Each of those pairs the exploit (denied) with what a
-cached client from before the change still sends (allowed).
+exact delete batch), stale roles and `members` entries, and the coach-only
+settings doc. Each of those pairs the exploit (denied) with what a cached
+client from before the change still sends (allowed).
 
 ## Local emulator test loop
 
@@ -124,48 +126,119 @@ Then verify each flow in the validation matrix below against the emulator before
 
 ## Validation matrix
 
-### 1) Head coach (owner/member)
+### 1) The coach
 
-Expected: full team read/write works.
+A team has one coach. `isCoachOf` in `firestore.rules` is the only place the
+rules decide who that is (`isCoachOf` in `src/utils/teamAccess.ts` is the
+client's copy), always against the team doc as it stands before the write:
+
+- the owner (`ownerId`); or
+- a uid in `members` whose stored `coachRoles` entry is `head` — no rule lets a
+  role be granted, so this only recognises one an older version of the app
+  recorded, and only while its holder is still in `members`; or
+- the only member of a team that has no owner yet (a team from before
+  `ownerId`, until its coach's app claims it — section 6).
+
+Expected: full team read/write works for the coach, and every private read and
+every write anywhere under or beside the team is the coach's alone.
 
 - Open app as team owner.
 - Update roster, schedule, evaluation, and settings fields.
 - Confirm writes succeed.
 
-### 2) Assistant coach (member)
+### 2) Listed in `members`, but not the coach
 
-Expected: read/write allowed on team doc, but only app-allowed actions should be visible in UI. The head-only controls are enforced by the rules too — see section 15 for the list.
+Expected: can read the team doc itself, and nothing else. Cannot write
+anything.
 
-- Join via invite or team code.
-- Confirm read access and assistant workflows succeed.
-- Confirm assistant cannot reach head-only settings routes in UI.
+The team doc's `read` rule is plain membership (`ownerId == uid || uid in
+members`) on purpose. The app finds a coach's teams with
+`where("members", "array-contains", uid)`, and Firestore only runs a query it
+can prove the rule from; a rule that also looked at `coachRoles` could not be
+proven from that query and would reject the whole list. So a uid left in
+`members` from when a team could be shared keeps reading that one document
+until the owner's app empties the list (section 3). Nobody can be added to the
+list again.
 
-### 3) Join by team code
+- As a uid listed in `members` with no `head` role: `get` the team doc, and run
+  the `members array-contains <self>` query — both succeed.
+- Read or list `games`, `players`, `evalRounds` (including a round stamped with
+  your own uid), `tryoutSignups`, `interestSignups`, `playerInfoSubmissions`,
+  `availabilitySubmissions` — each denied.
+- Write any field of the team doc, in any shape (`updateDoc`, a merge that
+  changes nothing, a delete) — denied. Create, update or delete a doc in any
+  of those subcollections — denied, except the public create lanes of the four
+  parent forms, which are open to any signed-in session (sections 4 and 9).
 
-Expected: a signed-in COACH account (Google / email link — never an anonymous
-parent-form session) resolves the code via the sanitized `teamInvites/{code}`
-lookup (only `teamId`/`teamName`/`updatedAt`; `get` only — invites can't be
-listed), then adds self to `members` + own `coachRoles` entry, carrying
-`lastJoin: { uid, code }`. The rules require that code to equal the team's
-CURRENT `joinCode` — knowing a team id is not enough. A non-member can NOT read
-the full team doc just because a code exists (that rule was removed).
+### 3) Nothing shares a team any more
 
-- Use a valid 6-char code.
-- Confirm the invite lookup exposes only sanitized fields, and that listing
-  `teamInvites` is denied.
-- Confirm join succeeds (self only, role `assistant` only — the self-join path
-  can no longer grant `head`; promotion to head is done by an existing head via
-  Settings).
-- Confirm a join without the code, with a wrong or rotated-out code, or from an
-  anonymous session is denied.
-- Confirm a non-member cannot read the full team doc, add a different user
-  (alone or alongside themselves), set a bogus role, or edit arbitrary fields.
-- Confirm an invite can only be created for the team's real current code and
-  can't be repointed at another team (only that team's members may refresh or
-  delete it).
-- Rollout note: rules and client ship together. A PWA still running a cached
-  pre-change bundle sends the join without `lastJoin` and is denied with the
-  "make sure the code is current" message until it reloads.
+Expected: there is no way for a second person to become a coach of a team.
+
+- **`members` never grows.** After any write the list holds no uid it didn't
+  hold before. The one uid that may appear is the owner's own (some old teams
+  never listed their owner). Only the owner may take anyone off it.
+- **`coachRoles` only shrinks.** The map can be removed whole, or keep some of
+  its entries unchanged; no entry can be added or altered, by anyone.
+- **`joinCode` and `lastJoin` can only be removed.**
+- **A new team** is created with `ownerId` = the caller, `members` absent or
+  exactly `[caller]`, and none of `coachRoles` / `joinCode` / `lastJoin`.
+- **`teamInvites/{code}`** — the lookup docs join codes used — has no `get`, no
+  `list`, no `create` and no `update`. The coach of the team a stored doc names
+  may delete it; deleting one that isn't there is a no-op for a coach account
+  (section 14).
+
+Validate:
+
+- As the owner, a co-head, and a uid merely listed: add a uid to `members`
+  (`arrayUnion`, a whole-list write, a swap, bundled with another field) — each
+  denied. Re-send the list unchanged in a merge — succeeds for the coach.
+- As the owner and as a co-head: add a `coachRoles` entry, change one, write a
+  map on a team that has none, or replace the map with a non-map — each denied.
+  Remove one entry, or the whole map — succeeds.
+- Set, change or null `joinCode`; write `lastJoin` — denied. Delete either —
+  succeeds.
+- As a coach account that is not on the team, send the write an older app used
+  to join (`members: arrayUnion(self)`, own `coachRoles` entry, `lastJoin` with
+  the team's real code) — denied.
+- `get` or list `teamInvites` as anyone; create or refresh an invite as the
+  team's coach — each denied. Delete the team's old invite as its coach —
+  succeeds; as anyone else — denied.
+
+**The owner's one-time cleanup.** A team that was shared is stored with other
+uids in `members`, a `coachRoles` map, a `joinCode`, perhaps a `lastJoin`. The
+owner's app clears it with one write, once the team has loaded from the server:
+
+```
+{ members: [ownerUid], coachRoles: <delete>, joinCode: <delete>, lastJoin: <delete> }
+```
+
+and then deletes `teamInvites/<the old code>`. After it, nobody but the owner
+has any access to the team — a co-head included, since the role map is gone. A
+co-head can't run it (only the owner shrinks `members`), and an unowned team is
+claimed first (section 6). The cleanup also deletes old assistant evaluation
+rounds and tryout grade entries from the team; the rules need nothing special
+for that — the coach may delete any `evalRounds` doc and remove any key of
+`tryoutGradeEntries`, and nobody else can.
+
+**Deploy order.** Either order is safe; the two orders differ only in what
+waits.
+
+- _Rules first, cached older app._ The owner's ordinary saves are narrow
+  patches and pass unchanged (a merge that re-sends `members`, `coachRoles` or
+  `joinCode` as stored passes too). The older auto-claim sends `{ ownerId }`
+  for a sole member and passes. Creating and deleting a team pass, the delete
+  batch's blind invite delete included. What is refused is exactly what was
+  removed: rotating the join code, the background refresh of the invite lookup
+  (refused silently — it is best-effort), changing a role, joining with a code,
+  leaving a team, and every write and private read by a former assistant.
+- _App first, older rules._ The cleanup write is **refused** by the older
+  rules whenever the team has a `coachRoles` map: they read
+  `request.resource.data.coachRoles` directly, which no longer exists once the
+  map is deleted, and an evaluation error denies the write. Nothing is lost —
+  the app must simply try again on a later load, by which time these rules are
+  live. The invite delete and the claim by a sole member pass under either
+  rule set; the claim by a `head` on an unowned team with other members waits
+  for these rules too.
 
 ### 4) Public Tryouts Portal
 
@@ -181,7 +254,7 @@ Expected: anonymous/signed-in parent can read the sanitized `teamPublic` mirror 
   single `arrayUnion` append (the removed lane). A stale cached portal client
   hits this and shows its inline "Submission failed — please retry, or
   contact the team's head coach directly." error.
-- As an anonymous user, attempt a direct read of `artifacts/{appId}/public/data/teams/{teamId}` — confirm it is DENIED (no more full-doc leak of evals/PII/joinCode).
+- As an anonymous user, attempt a direct read of `artifacts/{appId}/public/data/teams/{teamId}` — confirm it is DENIED (no full-doc leak of evals/PII).
 - Confirm unrelated field edits are denied.
 
 ### 5) Tryouts closed
@@ -194,56 +267,60 @@ Expected: portal submission blocked once `tryoutsOpen` is false.
 
 ### 7) Public mirror isolation (added with the tryout-portal privacy fix)
 
-Expected: the `teamPublic` mirror can be fetched by id (`get`) by any signed-in (incl. anonymous) caller but never listed, and is writable only by a member of the underlying team.
+Expected: the `teamPublic` mirror can be fetched by id (`get`) by any signed-in (incl. anonymous) caller but never listed, and is writable only by the coach of the underlying team.
 
 - As an anonymous portal user, read `artifacts/{appId}/public/data/teamPublic/{teamId}` — confirm success.
-- As an anonymous (non-member) user, attempt to write that mirror doc — confirm denial (`isTeamMember` `get()` on the real team fails).
-- As a team member, change a branding field in the app and confirm the mirror updates (the client effect upserts it).
-- Confirm the mirror never contains `players`, `games`, `evaluationEvents`, `tryoutSignups`, `interestSignups`, `members`, `ownerId`, `coachRoles`, or `joinCode`.
+- As an anonymous user, attempt to write that mirror doc — confirm denial (`isCoachOfTeam` reads the real team and the caller is not its coach).
+- As the coach, change a branding field in the app and confirm the mirror updates (the client effect upserts it).
+- Confirm the mirror never contains `players`, `games`, `evaluationEvents`, `tryoutSignups`, `interestSignups`, `members`, or `ownerId`.
 
-### 6) Ownership protection (added with the takeover-race fix)
+### 6) Ownership
 
-Expected: non-owners cannot rewrite `ownerId` or remove other members. The current owner can. A team with no existing `ownerId` AND no other members can still be claimed by its sole member (legacy auto-claim).
+Expected: a team's owner never changes. `ownerId` is set when the team is
+created and is written exactly once more on a team that has none: the first
+claim, by that team's coach, for themselves. There is no hand-over — not by the
+owner, not by a co-head. Only the owner deletes the team, and only the owner
+takes anyone off `members`.
 
-- As an assistant on a team with a different head coach, attempt a direct Firestore write that sets `ownerId` to the assistant's UID. Confirm the write is denied (`isCurrentOwner` / `isLegitimateAutoClaim` both fail).
-- As an assistant, attempt to write `members` with a different coach removed. Confirm denial unless the only removed UID is the caller's own (leave-team).
-- As the owner, change `ownerId` to a different existing member's UID — confirm success (legitimate ownership transfer).
-- As the owner, remove an assistant from `members[]` — confirm success.
-- As an assistant, remove only themselves from `members[]` — confirm success (leave-team).
-- On a freshly created team with no `ownerId` and only the caller in `members`, write `{ownerId: caller.uid}` — confirm success (legitimate auto-claim path; covers legacy unclaimed teams).
-- On a team with `ownerId` already set, attempt a delete as a non-owner member — confirm denial. As the owner — confirm success.
+- As the owner, set `ownerId` to another uid, to `null`, to `""`, or delete the
+  field — each denied. A merge that re-sends `ownerId` unchanged — succeeds.
+- As a co-head, or a uid merely listed in `members`, set `ownerId` to yourself
+  — denied.
+- On a team with no `ownerId` and only the caller in `members`, write
+  `{ownerId: caller.uid}` — succeeds (the legacy auto-claim). Writing anyone
+  else's uid there — denied. A `null` or empty `ownerId` counts as none.
+- On a team with no `ownerId` that lists several members: the one whose stored
+  role is `head` claims it — succeeds; a member without that role — denied.
+  With no `head` among them, nobody is the coach and nobody can claim.
+- As a non-owner, delete the team — denied. As the owner — succeeds.
 
-### 8) Finances head-gate (added with the finances-audit fix, finding 3.1)
+### 8) Finances (finances-audit finding 3.1)
 
-Expected: writes touching the `finances` key succeed only for a head coach —
-the owner, or a member whose `coachRoles` entry is `head` (promoted via
-Settings). Assistants are denied server-side, matching the head-only UI.
-`coachRoles` itself is equally head-gated (otherwise a member could
-self-promote and pass the finances gate), and the join-code self-join can only
-set `assistant`.
+Expected: `finances` is a field of the team doc, and the team doc is written by
+its coach alone — so nobody else can change a fee, a payment or the ledger, in
+any write shape.
 
 - As the owner, record a payment / edit the ledger in Finances — confirm success.
-- As a promoted co-head (non-owner with `coachRoles: head`), do the same — confirm success.
-- As an assistant, attempt a direct Firestore write to `finances` (whole-object
-  or dotted-path `finances.payments` append) — confirm denial. A write bundling
-  `finances` with allowed fields is denied whole.
-- As an assistant, attempt `coachRoles.{self} = 'head'` (plain write, and the
-  members+coachRoles join-clause shape) — confirm denial.
-- As the owner or a co-head, toggle a member's role in Settings — confirm success.
-- **Accepted residual:** assistants can still **read** `finances` (Firestore
-  cannot field-gate reads on a single document; full read privacy would require
-  splitting finances into its own doc). The gate protects integrity, not
-  confidentiality.
-- **Accepted edge:** on a legacy unclaimed team (no `ownerId`), the sole member
-  is head in the UI but passes `isHeadCoach` only after the auto-claim write
-  lands (it fires on team load); a finances write racing it recovers via the
-  optimistic revert + Retry toast.
+- As a co-head (non-owner with a stored `coachRoles: head`, still in `members`),
+  do the same — confirm success.
+- As a uid merely listed in `members`, attempt a direct Firestore write to
+  `finances` (whole-object or dotted-path `finances.payments` append) — confirm
+  denial. So is the same write bundled with any other field, and any other
+  field on its own.
+- As the sole member of a legacy unclaimed team (no `ownerId`), write
+  `finances` — confirm success: that member is the coach before the claim
+  lands, so nothing races it.
+- **Accepted residual:** a uid still listed in `members` can **read**
+  `finances` along with the rest of the team doc until the owner's app empties
+  the list (section 3). Firestore cannot field-gate reads on a single
+  document, and the team doc's read rule has to stay provable from the team
+  list query (section 2).
 
 ### 9) Signup subcollections (Phase 1 of docs/firestore-data-migration.md)
 
 Expected: portal submissions land as per-entry docs under
 `teams/{teamId}/tryoutSignups` and `teams/{teamId}/interestSignups`. Reads
-are member-only (signups are family PII). The legacy array-append lanes have
+are coach-only (signups are family PII). The legacy array-append lanes have
 been REMOVED (they were retained exactly one release for cached portal
 clients — Phase 1 exit). The coach client's union read + lazy backfill stays
 until every team's per-team array drop has drained; it absorbs any array
@@ -262,10 +339,10 @@ entries that landed before the lanes closed.
 - As an anonymous user, attempt to read or list either subcollection, or to
   update/delete an existing signup doc — confirm denial (a visitor can add a
   signup but never see or touch anyone else's).
-- As a team member, read/list both subcollections and update/delete an entry —
-  confirm success. A member create is NOT payload-constrained (the lazy
+- As the coach, read/list both subcollections and update/delete an entry —
+  confirm success. The coach's create is NOT payload-constrained (the lazy
   backfill copies legacy array entries verbatim) — confirm an off-allowlist
-  member write succeeds.
+  write by the coach succeeds.
 - Confirm the removed array-append lane rejects an `arrayUnion` append
   (Section 4) — and that legacy array entries appended BEFORE the removal
   still appear in the coach UI via the union read and are backfilled into the
@@ -273,8 +350,8 @@ entries that landed before the lanes closed.
 - As an anonymous user, attempt a create at a short legacy-style id
   (`ts-abc123`) — confirm denial. Public creates are pinned to Firestore
   auto-id length (20) so a portal writer can never plant a doc that shadows a
-  real family's not-yet-migrated legacy entry; a member create at that id must
-  still succeed (that is how the backfill preserves legacy ids).
+  real family's not-yet-migrated legacy entry; the coach's create at that id
+  must still succeed (that is how the backfill preserves legacy ids).
 - As an anonymous user, attempt a tryout create declaring
   `status: "accepted"` — confirm denial (curation drives roster projection and
   the advance-season deposit filters, so it is not self-declarable).
@@ -301,14 +378,14 @@ entries that landed before the lanes closed.
 Expected: a form link (the team's `tryoutShareId`) resolves through the owned
 link doc `portalLinks/{slug}` → `{ teamId }`, then that team's mirror by id.
 The link doc can be **fetched** by any signed-in session (a parent's anonymous
-one included) but never **listed**; it can only be **created** by a member of
-the team, only for the team's CURRENT share id, holding only `teamId` /
+one included) but never **listed**; it can only be **created** by the team's
+coach, only for the team's CURRENT share id, holding only `teamId` /
 `createdAt`; it can never be updated (so never repointed), and only the team's
-members may delete it. The coach app creates it on open and deletes the old one
+coach may delete it. The coach app creates it on open and deletes the old one
 when the link is rotated; the form also checks the mirror's current share id,
 so a rotated-out link stays dead.
 
-- As a member, create `portalLinks/<team share id>` — succeeds; for any other
+- As the coach, create `portalLinks/<team share id>` — succeeds; for any other
   slug — denied (no squatting).
 - As a parent's anonymous session, `get` a link doc — succeeds; list the
   collection — denied.
@@ -349,12 +426,12 @@ app (that creates the missing doc), or run the backfill workflow again.
 
 ### 11) Calendar subscription feed (`calendarFeeds`)
 
-Expected: the head coach's calendar link is `/api/calendar?feed=<teamId>.<token>`.
-The token lives on the team doc as `calendarFeedToken` and only a head coach
-may set, change or clear it (32–64 URL-safe characters, or null). The feed doc
-`calendarFeeds/<teamId>.<token>` holds `{ teamId, ics, updatedAt }` and nothing
-else; any coach on the team may write it, but only under the team's own id and
-CURRENT token; any member may delete it.
+Expected: the coach's calendar link is `/api/calendar?feed=<teamId>.<token>`.
+The token lives on the team doc as `calendarFeedToken`, written by the coach
+like the rest of the team doc and held to 32–64 URL-safe characters (or null).
+The feed doc `calendarFeeds/<teamId>.<token>` holds `{ teamId, ics, updatedAt }`
+and nothing else; the team's coach writes it, only under the team's own id and
+CURRENT token, and deletes it.
 
 **This is the one read in the rules with no sign-in requirement** (`allow get:
 if true`). A calendar app polling a link cannot sign in, even anonymously. It
@@ -362,28 +439,27 @@ is `get` only, so feed ids cannot be listed, and nothing else in the rules is
 opened to an unauthenticated session — the automated suite asserts both.
 
 - As the owner, set `calendarFeedToken` to a 32-character token — succeeds; as
-  a promoted co-head — succeeds; as an assistant — denied. A short or
-  non-URL-safe value — denied even for the owner.
-- As an assistant, save something else on a team that has a token — succeeds
-  (the gate only fires when the token itself changes).
-- As any coach on the team, write `calendarFeeds/<teamId>.<current token>` —
-  succeeds. With a retired or invented token, with extra fields, or with a body
-  over 200,000 characters — denied.
+  a co-head — succeeds; as a uid merely listed in `members` — denied. A short
+  or non-URL-safe value — denied even for the owner.
+- As the coach, write `calendarFeeds/<teamId>.<current token>` — succeeds.
+  With a retired or invented token, with extra fields, or with a body over
+  200,000 characters — denied.
 - As a coach on ANOTHER team that has set the same token as its own, write or
   delete this team's feed doc — denied.
 - As the owner, with a feed doc published: clear the token, replace it, or
   delete the team — each denied on its own; each succeeds in ONE batch that
   also deletes the feed doc. (A token is never retired while its feed stands:
   the feed is public and can only be found through its token.)
-- Delete the feed, republish it as an assistant, then clear the token as the
-  owner — the clear is denied. That is the race the one-batch rule exists for.
+- Delete the feed, republish it from the app open on another device, then
+  clear the token — the clear is denied. That is the race the one-batch rule
+  exists for.
 - With no sign-in at all, `get` the feed doc by id — succeeds; `list` the
   collection — denied; read the team doc, the mirror or a game — denied.
 - `api/calendar.js` against the emulator returns the stored text for the right
   id, and 404 for a wrong token or after the doc is deleted (this runs as part
   of `npm run test:rules`).
 
-**Deploy order does not matter.** Client ahead of rules: a head coach can
+**Deploy order does not matter.** Client ahead of rules: the coach can
 create the link (the old rules allow the extra team field), the feed write is
 denied, and the client retries every 30 seconds until the rules land; the link
 answers 404 until then. Rules ahead of client: nothing publishes, nothing is
@@ -393,7 +469,7 @@ readable.
 read, so every calendar link answers 404 within the endpoint's five-minute edge
 cache. Stored feed docs and tokens are left in place and start working again
 when these rules are re-deployed. To take one team's link down without a
-rollback, the head coach uses **Turn off link** on the Schedule tab.
+rollback, the coach uses **Turn off link** on the Schedule tab.
 
 **A stale client.** A tab still running a build that deletes the team doc on
 its own will be refused when the team has a published feed ("Delete failed");
@@ -424,7 +500,7 @@ sends it yet, so nothing changes for families today.
 - As a parent's anonymous session, submit each form with
   `viaSlug: <the team's share id>` — succeeds; with any other value, an empty
   string, `null` or a non-string — denied.
-- Rotate the link as a head coach, then submit with the OLD value — denied;
+- Rotate the link as the coach, then submit with the OLD value — denied;
   with the new one — succeeds.
 - Submit without `viaSlug` — still succeeds (phase 1 has not shipped).
 
@@ -442,7 +518,7 @@ it must not ride in the same deploy as the rules above.
    "a rotated-out link stays dead", and that moves to the link doc itself:
    `generateTryoutShareId` deletes the old link doc in the **same batch** as
    the team-doc write that changes the share id, instead of a best-effort
-   delete afterwards. (Only a head coach can delete a live link — section 15.)
+   delete afterwards. (Only the team's coach can delete a link — section 15.)
    A rotated link whose doc somehow survives fails at submit instead: the
    rules reject its `viaSlug`.
 3. Let it soak. The portals are served network-first, so a parent gets the
@@ -472,7 +548,7 @@ address, not a password.
 Expected: a public availability submission's `dates` is a list of bare
 `yyyy-mm-dd` strings (at most 400), and `blocks` is a list no longer than
 `dates`. Before, both were bounded only in length: `dates: [{ x: 1 }]` crashed
-the head coach's Availability tab, and one element could be a 900 KB string.
+the coach's Availability tab, and one element could be a 900 KB string.
 
 Rules cannot loop over a list, so `isoDateListOk()` checks the elements through
 `join(',')`: the joined string must match `date(,date)*` **and** be exactly
@@ -487,7 +563,7 @@ a parent's browser reads.
 - Submit more `blocks` than `dates`, or `blocks` with no `dates` — denied.
 - Submit what the form really sends — one day; 366 days, each with a time
   window and a 140-character reason — succeeds. Absent or empty lists succeed.
-- As a coach on the team, create a submission in any shape (the backfill
+- As the coach, create a submission in any shape (the backfill
   copies legacy entries verbatim) — succeeds.
 - The other three forms take no list a parent controls except
   `comfortablePositions`, which is pinned to the two declared positions; a map
@@ -516,7 +592,7 @@ to the allowlist with that check, (2) the portal sends `blockNotes` alongside
 ### 14) A deleted team's id can't be claimed (`deletedTeams`)
 
 Expected: once a team is deleted, nobody can create a team at its id again.
-Every rule decides who is on a team by reading `teams/{teamId}`, and Firestore
+Every rule decides who a team's coach is by reading `teams/{teamId}`, and Firestore
 does not cascade deletes — so whoever re-created a deleted team's id became
 "owner" of whatever outlived it (eval rounds, any signup the sweep missed, its
 form link and mirror). A parent who learned the team id from a form link only
@@ -529,7 +605,7 @@ Two markers close it, both checked by the team **create** rule:
   only be created by the team's owner, only in a commit that also deletes the
   team doc, and only with exactly those two fields. It is never updated,
   deleted, listed or read.
-- **`teamPublic/{teamId}`** — the public mirror. Only a member can write one,
+- **`teamPublic/{teamId}`** — the public mirror. Only a team's coach can write one,
   so a mirror with no team doc behind it marks a deleted team. This covers
   every team deleted before tombstones existed, and any team deleted by a
   cached client that doesn't write one.
@@ -550,9 +626,9 @@ client must still be able to delete.
   re-create the id — denied (its mirror still stands, and nobody can delete
   an orphaned mirror).
 - Create a team at a brand-new id — succeeds.
-- Write a tombstone without deleting the team, as a co-head or assistant, for
-  an id that was never a team, with extra fields, or naming someone else —
-  each denied.
+- Write a tombstone without deleting the team, as anyone but the owner, for an
+  id that was never a team, with extra fields, or naming someone else — each
+  denied.
 
 **Deploy order.** Rules first. The new delete batch against rules that predate
 `deletedTeams` is refused whole ("Delete failed") — it fails closed, and works
@@ -564,69 +640,33 @@ needs the Admin SDK (a one-off script, like the portal-link backfill). And a
 team deleted by a cached client whose mirror was also removed by hand has no
 marker at all.
 
-### 15) Coaches who left, and what only a head coach may change
+### 15) A stale role or a stale `members` entry opens nothing
 
-**Leaving ends access.** A `coachRoles` entry of `head` only counts while its
-holder is still in `members` (the owner is head regardless). Leaving the team
-has always removed the uid from `members` and left the role entry behind, and
-the evaluation-round rules used to check the role, or authorship, without
-checking membership — so a co-head who left kept every round, and any coach
-who left kept the rounds they wrote.
+**A stored `head` role only counts while its holder is in `members`.** The
+owner is the coach regardless (legacy teams don't always list their owner). A
+uid that is in `coachRoles` as `head` but no longer in `members` is nobody: no
+read of the team doc, no evaluation round, no sibling doc.
 
-- As a co-head, leave the way every build so far does
-  (`members: arrayRemove(self)`) — then read, list, update or delete any eval
-  round, including your own — each denied.
-- As an assistant who left or was removed, read or rewrite your own rounds —
-  denied; the head still manages them.
-- As a coach still on the team — everything works as before. An owner missing
-  from a legacy team's `members` list is still head.
-- As a leaving coach, remove yourself **and your own role entry** in one write
-  (`members: arrayRemove(self)` + `coachRoles.<self>: deleteField()`) —
-  succeeds. Touching anyone else's entry in that write, rewriting your own
-  instead of removing it, or removing it without leaving — denied.
-- As a head coach, set a role for a uid that is not on the team — denied;
-  change a member's role, or clear a departed coach's leftover entry —
-  succeeds.
+**Everything a team publishes is its coach's to write.** Each of these resolves
+the coach with a `get()` of the team doc (`isCoachOfTeam`):
 
-Client note: the leave-with-cleanup write is only accepted by these rules. A
-client that sends it should fall back to the plain `members` removal on
-`permission-denied`, so leaving still works in the minutes between the app and
-the rules deploying.
+| Doc                            | Coach may                                              |
+| ------------------------------ | ------------------------------------------------------ |
+| `teamPublic/{teamId}`          | create, update, delete                                 |
+| `portalLinks/{slug}`           | create (current share id only), delete — live or stale |
+| `portalSchedules/{slug}`       | create, update, delete                                 |
+| `calendarFeeds/{teamId.token}` | create, update (current token only), delete            |
+| `teamInvites/{code}`           | delete only (section 3)                                |
 
-**Head-only fields on the team doc.** Besides `finances`, `coachRoles`,
-`coachVenmoLink`, `letterTemplates` and `calendarFeedToken`, a change to any
-of these now needs a head coach:
-
-| Field                      | Why                                                                                      |
-| -------------------------- | ---------------------------------------------------------------------------------------- |
-| `members` (adding anyone)  | Assistants could add arbitrary uids. The join code is the one way in for a non-head.     |
-| `joinCode`                 | It is how a stranger becomes a coach; rotating it lives in Settings.                     |
-| `tryoutsOpen`              | The gate on public tryout signups.                                                       |
-| `tryoutShareId`            | The parent-form link, and the gate on the other three forms.                             |
-| the live `portalLinks` doc | Deleting it takes every parent form down. A rotated-out link any coach may still delete. |
-
-Each is checked only when the value **changes**, so an assistant's save that
-re-sends one unchanged still passes, and each matches a control the app has
-only ever shown to head coaches (Settings, the Tryouts tab's setup panel).
-
-- As an assistant, add a uid to `members`, rotate or clear `joinCode`, flip
-  `tryoutsOpen`, change `tryoutShareId`, or delete the team's current link doc
-  — each denied, alone or bundled with an allowed field.
-- As the owner or a co-head — each succeeds.
-- Join with the code as a new coach — still adds exactly yourself.
-- As the sole member of a legacy unclaimed team — claim it (succeeds), then
-  use the head-only controls (succeeds). Until the claim lands the rules don't
-  see a head; the app claims on load (same accepted edge as section 8).
-
-**Left open on purpose** — an assistant's open app really does these, so they
-stay member-level: republishing the public mirror (`teamPublic`), the calendar
-feed body (`calendarFeeds`, under the head's current token only), the
-availability-form schedule days (`portalSchedules`, now date-checked), the
-invite lookup refresh (`teamInvites`), creating the link doc for the team's
-current share id, and deleting an invite, schedule or feed doc. The first four
-are republished by effects in `TeamProvider` / `useCalendarFeed` from whichever
-coach has the app open; tightening them means moving those effects behind a
-head check first.
+- As a `head` in `coachRoles` who is not in `members` — read the team doc, read
+  or write an eval round, list players, delete the team's link doc — each
+  denied.
+- As a uid listed in `members` without a `head` role — write the mirror, create
+  or delete a link doc (the live one or a rotated-out one), publish schedule
+  days or the calendar feed — each denied.
+- As the owner, or a co-head still in `members` — each succeeds.
+- As the sole member of a legacy unclaimed team — claim it (succeeds), and use
+  the tryout controls before or after the claim (succeeds).
 
 ### 16) User settings docs, and what still needs configuration
 
@@ -650,11 +690,6 @@ decisions).**
   enabled in the Firebase Console and enforced for Firestore) bounds _who is
   calling_. Roll it out in monitor mode first: a cached client without the
   App Check SDK is rejected once enforcement is on.
-- **Join codes.** A code is 6 characters from a 32-symbol alphabet and never
-  expires. `teamInvites` is get-only, so codes can't be listed, but they can
-  be guessed at whatever rate Firestore allows. Longer codes (10+), an
-  `expiresAt` the self-join rule checks, and rotating the code after each
-  successful join would each help; all three need client changes first.
 - **Enforcing the CSP.** `vercel.json` now sends the full policy as
   `Content-Security-Policy-Report-Only`. It has no `report-uri`, so violations
   only show in the browser console (as `[Report Only]` lines). Before moving
@@ -674,8 +709,8 @@ auto-deploy on merge to `main`, **the mirror-writing client must reach
 production before (or with) the rules tightening**, or existing share links
 will 404 until each team's mirror exists.
 
-The coach client writes/backfills a team's mirror automatically the moment any
-member loads that team (the `buildPublicMirror` effect in `App.tsx`). To roll
+The coach client writes/backfills a team's mirror automatically the moment the
+coach loads that team (the `buildPublicMirror` effect in `App.tsx`). To roll
 out safely:
 
 1. Ship the client (mirror write + portal read switch) and let coaches open the
@@ -701,4 +736,4 @@ If deployed rules break access:
 
 - Keep this file and `firestore.rules` updated in the same PR.
 - Deploy rules in low-risk windows (not immediately before games).
-- After deploy, smoke-test owner, assistant, and tryout portal immediately.
+- After deploy, smoke-test the coach app and the tryout portal immediately.

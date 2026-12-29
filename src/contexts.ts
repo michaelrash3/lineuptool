@@ -18,7 +18,7 @@ export const useToast = (): ToastContextValue => useContext(ToastContext);
 
 // Team state is split across two contexts so command-only consumers don't
 // re-render on every Firestore snapshot. TeamContext carries the
-// snapshot-changing half (team, teams, user, role, loading…) — the name is
+// snapshot-changing half (team, teams, user, loading…) — the name is
 // kept so nullable direct reads (EmptyState's logo watermark, the public
 // portals) and legacy test trees keep working unchanged. TeamActionsContext
 // carries the ~90 stable command callbacks.

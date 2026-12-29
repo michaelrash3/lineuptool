@@ -13,10 +13,8 @@ import {
 // Tryout operations, IN the Tryouts tab (moved out of Settings so running a
 // tryout never detours through configuration): the public share link, tryout
 // dates, the intake open/close toggle, lifecycle actions, roster cap, and the
-// public-mirror sync status. Head-only — the tab renders this for the head
-// coach; assistants see the signup content below it. Coach identity fields
-// (phone / Venmo / public contact) stay in Settings, where account-level
-// configuration lives.
+// public-mirror sync status. Coach identity fields (phone / Venmo / public
+// contact) stay in Settings, where account-level configuration lives.
 
 const TryoutDatesPanel = memo(({ team, updateTeam, toast }: any) => {
   const fieldId = useId();
@@ -134,7 +132,7 @@ const TryoutDatesPanel = memo(({ team, updateTeam, toast }: any) => {
 });
 
 // Which season the signup page recruits for. Each option previews the exact
-// season + age group families will see, so the head can tell at a glance
+// season + age group families will see, so the coach can tell at a glance
 // whether the link says "9U" or "10U".
 const TRYOUT_TARGET_OPTIONS: Array<{ id: TryoutTarget; title: string }> = [
   { id: "current", title: "This season" },

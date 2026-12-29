@@ -47,7 +47,6 @@ const renderPage = (
     {
       team: {
         team: baseTeam(teamOver),
-        currentRole: "head",
         updateTournament,
         removeTournament,
         ...ctxOver,
@@ -96,18 +95,6 @@ describe("TournamentDetailPage", () => {
   it("redirects to the schedule when the tournaments module is off", () => {
     renderPage({ disabledFeatures: ["tournaments"] });
     expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
-  });
-
-  it("hides rename/delete/edit-games controls from assistants", () => {
-    renderPage({}, { currentRole: "assistant" });
-    expect(screen.getByText("Memorial Bash")).toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Rename Memorial Bash"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Delete Memorial Bash"),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Edit games")).not.toBeInTheDocument();
   });
 
   it("renames through promptText", async () => {

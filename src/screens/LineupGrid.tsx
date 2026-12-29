@@ -21,10 +21,10 @@ import { Icons } from "../icons";
  */
 export const LineupGrid = memo(
   ({ lineup, positions, swapSelection, onCellClick }: any) => {
-    // When onCellClick is omitted (assistant role, or the read-only lineup
-    // view), the grid is presentational: cells stop being controls, lose their
-    // press affordances, and empty slots read as unassigned instead of
-    // inviting a tap that will never do anything.
+    // When onCellClick is omitted (the read-only lineup view), the grid is
+    // presentational: cells stop being controls, lose their press affordances,
+    // and empty slots read as unassigned instead of inviting a tap that will
+    // never do anything.
     const readOnly = !onCellClick;
     const safeCellClick = onCellClick || (() => {});
     const totalInnings = lineup.length;

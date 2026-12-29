@@ -12,17 +12,17 @@ const players = [
 describe("RosterTab", () => {
   it("renders the roster header and each player's name", () => {
     renderWithProviders(<RosterTab />, {
-      team: { team: { players, games: [] }, currentRole: "head" },
+      team: { team: { players, games: [] } },
     });
     expect(screen.getByText("Team Roster")).toBeInTheDocument();
     expect(screen.getAllByText("Ava Rivera").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Mia Stone").length).toBeGreaterThan(0);
   });
 
-  it("routes to the add-player page when a head coach taps Add Player", async () => {
+  it("routes to the add-player page on Add Player", async () => {
     const openAddPlayer = jest.fn();
     renderWithProviders(<RosterTab />, {
-      team: { team: { players, games: [] }, currentRole: "head" },
+      team: { team: { players, games: [] } },
       ui: { openAddPlayer },
     });
     await userEvent.click(screen.getByRole("button", { name: /add player/i }));
@@ -31,7 +31,7 @@ describe("RosterTab", () => {
 
   it("shows the empty state when there are no players", () => {
     renderWithProviders(<RosterTab />, {
-      team: { team: { players: [], games: [] }, currentRole: "head" },
+      team: { team: { players: [], games: [] } },
     });
     expect(screen.getByText("No Roster Found")).toBeInTheDocument();
   });
@@ -49,7 +49,6 @@ describe("RosterTab", () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players: playersWithStats, games: [] },
-        currentRole: "head",
       },
     });
     // Scope to the per-row grid (a <div> label) so it doesn't match the
@@ -62,7 +61,6 @@ describe("RosterTab", () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players: playersWithStats, games: [], statDisplay: "stripped" },
-        currentRole: "head",
       },
     });
     expect(screen.getByText("AVG · OPS")).toBeInTheDocument();
@@ -71,22 +69,14 @@ describe("RosterTab", () => {
     expect(screen.queryByText("RBI", { selector: "div" })).toBeNull();
   });
 
-  it("offers Import Roster at the bottom for head coaches", () => {
+  it("offers Import Roster at the bottom", () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players, games: [] },
-        currentRole: "head",
         uploadStatsCsv: jest.fn(),
       },
     });
     expect(screen.getByText("Import Roster")).toBeInTheDocument();
-  });
-
-  it("hides Import Roster from assistant coaches", () => {
-    renderWithProviders(<RosterTab />, {
-      team: { team: { players, games: [] }, currentRole: "assistant" },
-    });
-    expect(screen.queryByText("Import Roster")).not.toBeInTheDocument();
   });
 
   it("separates departed players into their own section (no Inactive status)", async () => {
@@ -112,7 +102,6 @@ describe("RosterTab", () => {
           ],
           games: [],
         },
-        currentRole: "head",
       },
     });
 
@@ -147,7 +136,6 @@ describe("RosterTab", () => {
       renderWithProviders(<RosterTab />, {
         team: {
           team: { players: rosterWithDeparted, games: [] },
-          currentRole: "head",
           removePlayer,
         },
       });
@@ -161,27 +149,12 @@ describe("RosterTab", () => {
       await userEvent.click(del);
       expect(removePlayer).toHaveBeenCalledWith("p3");
     });
-
-    it("hides the departed delete from assistants", () => {
-      renderWithProviders(<RosterTab />, {
-        team: {
-          team: { players: rosterWithDeparted, games: [] },
-          currentRole: "assistant",
-          removePlayer: jest.fn(),
-        },
-      });
-      expect(screen.getAllByText("Zoe Kim").length).toBeGreaterThan(0);
-      expect(
-        screen.queryByRole("button", { name: /delete zoe kim/i }),
-      ).not.toBeInTheDocument();
-    });
   });
 
   it("stats side panel shows team leaders and switches to a player on jersey tap", async () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players: playersWithStats, games: [] },
-        currentRole: "head",
       },
     });
     // Default: team leaders panel.
@@ -196,7 +169,7 @@ describe("RosterTab", () => {
 
   it("opens a player's profile when their name is tapped (interaction)", async () => {
     const { uiValue } = renderWithProviders(<RosterTab />, {
-      team: { team: { players, games: [] }, currentRole: "head" },
+      team: { team: { players, games: [] } },
     });
     await userEvent.click(screen.getByRole("button", { name: "Ava Rivera" }));
     expect(uiValue.openPlayerProfile).toHaveBeenCalledWith("p1");
@@ -222,7 +195,6 @@ describe("RosterTab", () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players: injuredRoster, games: [] },
-        currentRole: "head",
       },
     });
     expect(screen.getByText("Out")).toBeInTheDocument();
@@ -247,7 +219,6 @@ describe("RosterTab", () => {
           games: [],
           disabledFeatures: ["development"],
         },
-        currentRole: "head",
       },
     });
     expect(screen.queryByText("Out")).not.toBeInTheDocument();
@@ -274,7 +245,7 @@ describe("RosterTab", () => {
     it("opens with the player-info portal link and the parent-contact tools", async () => {
       const user = userEvent.setup();
       renderWithProviders(<RosterTab />, {
-        team: { team: teamWithShare, currentRole: "head" },
+        team: { team: teamWithShare },
       });
       await user.click(
         screen.getByRole("button", { name: /player info form/i }),
@@ -308,7 +279,7 @@ describe("RosterTab", () => {
         configurable: true,
       });
       const { toastValue } = renderWithProviders(<RosterTab />, {
-        team: { team: teamWithShare, currentRole: "head" },
+        team: { team: teamWithShare },
       });
       await user.click(
         screen.getByRole("button", { name: /player info form/i }),
@@ -334,7 +305,7 @@ describe("RosterTab", () => {
         configurable: true,
       });
       const { toastValue } = renderWithProviders(<RosterTab />, {
-        team: { team: teamWithShare, currentRole: "head" },
+        team: { team: teamWithShare },
       });
       await user.click(
         screen.getByRole("button", { name: /player info form/i }),
@@ -368,7 +339,7 @@ describe("RosterTab — tournament subs are not roster", () => {
 
   it("lists subs in their own section, never among the roster", () => {
     renderWithProviders(<RosterTab />, {
-      team: { team: { players: withSub, games: [] }, currentRole: "head" },
+      team: { team: { players: withSub, games: [] } },
     });
     expect(screen.getAllByText("Ava Rivera").length).toBeGreaterThan(0);
     // The guest appears exactly once on the page, inside the subs group —
@@ -398,7 +369,6 @@ describe("RosterTab — tournament subs are not roster", () => {
           games: [],
           tournaments: [{ id: "t1", name: "Memorial Bash", gameIds: ["g1"] }],
         },
-        currentRole: "head",
       },
     });
     // Its own section, clear of the roster list above it.
@@ -420,7 +390,6 @@ describe("RosterTab — tournament subs are not roster", () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players: orphan, games: [], tournaments: [] },
-        currentRole: "head",
       },
     });
     // Survives a season rollover (which wipes tournaments) as a record
@@ -432,7 +401,6 @@ describe("RosterTab — tournament subs are not roster", () => {
     renderWithProviders(<RosterTab />, {
       team: {
         team: { players: withSub, games: [], rosterCap: 2 },
-        currentRole: "head",
       },
     });
     expect(screen.getByText("2 Active")).toBeInTheDocument();

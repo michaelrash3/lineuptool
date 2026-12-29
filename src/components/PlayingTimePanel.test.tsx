@@ -42,13 +42,11 @@ const players = [
   { id: "z", name: "Zeke" },
 ];
 
-const renderPanel = (over: any = {}, teamOver: any = {}) =>
+const renderPanel = (over: any = {}) =>
   renderWithProviders(<PlayingTimePanel />, {
     withRouter: true,
     team: {
       team: { players, games: [finalGame], ...over },
-      currentRole: "head",
-      ...teamOver,
     },
   });
 
@@ -93,11 +91,6 @@ describe("PlayingTimePanel", () => {
       "href",
       "/roster/wes",
     );
-  });
-
-  it("is head-coach only", () => {
-    const { container } = renderPanel({}, { currentRole: "assistant" });
-    expect(container).toBeEmptyDOMElement();
   });
 
   it("stays hidden until a finalized game has a lineup", () => {

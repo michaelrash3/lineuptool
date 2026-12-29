@@ -11,7 +11,7 @@ import type { TeamArrayUpdate } from "../utils/teamArrayUpdates";
 // Tournament CRUD — pure persistence for the stored Tournament entities
 // (weekend game groupings + cross-game pitching plans), following the
 // useGameCrud slice pattern: every mutation goes through the injected
-// updateTeamArrays so concurrent edits by two coaches stay confined to the
+// updateTeamArrays so concurrent edits from two devices stay confined to the
 // tournaments array. The cross-game eligibility math lives in
 // src/utils/tournamentPitching.ts, not here.
 
@@ -151,7 +151,7 @@ export const useTournamentCrud = ({
           label: "Undo",
           // Undo re-adds THIS tournament (an append — arrayUnion on the
           // server) if it is still gone. It used to write the whole
-          // pre-delete list back, which deleted a tournament another coach
+          // pre-delete list back, which deleted a tournament another device
           // had created while the toast was up and reverted any pitch plan
           // saved since.
           onClick: () => {

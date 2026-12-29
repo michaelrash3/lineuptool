@@ -41,7 +41,6 @@ const renderPanel = (over: any = {}, list: any[] = players) =>
     {
       team: {
         team: { players: list, games: [], tournaments: [tournament] },
-        currentRole: "head",
         ...over,
       },
     },
@@ -63,7 +62,7 @@ describe("TournamentSubsPanel", () => {
     expect(screen.getByText("Anywhere")).toBeInTheDocument();
   });
 
-  it("links the head to the new-sub page", () => {
+  it("links to the new-sub page", () => {
     renderPanel();
     expect(screen.getByRole("link", { name: "New sub" })).toHaveAttribute(
       "href",
@@ -114,17 +113,6 @@ describe("TournamentSubsPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides every edit control from an assistant", () => {
-    renderPanel({ currentRole: "assistant" });
-    expect(screen.queryByRole("link", { name: "New sub" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add past sub" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Remove Guest Arm/ }),
-    ).toBeNull();
-    // Read access is unaffected.
-    expect(screen.getByText("Guest Arm")).toBeInTheDocument();
-  });
-
   it("removing a sub reports the tournament it is being dropped from", async () => {
     const removeSubFromTournament = jest.fn();
     renderPanel({ removeSubFromTournament });
@@ -142,7 +130,6 @@ describe("TournamentSubsPanel", () => {
       {
         team: {
           team: { players: [players[0]], games: [], tournaments: [tournament] },
-          currentRole: "head",
         },
       },
     );

@@ -38,11 +38,13 @@ const APP_ID = "baseball_lineup_v1";
 const PROJECT_ID = "coachs-card-rules-test";
 
 const OWNER = "owner-uid";
-const ASSISTANT = "assistant-uid";
-// A non-owner member the owner promoted to 'head' via setCoachRole — has full
-// head privileges (incl. finances) without being ownerId.
+// Listed in `members` with an 'assistant' role, as on a team that was once
+// shared. Not the coach: reads the team doc itself and nothing else.
+const FORMER_ASSISTANT = "assistant-uid";
+// A member whose stored role is 'head' — the coach, without being ownerId.
 const COHEAD = "cohead-uid";
 const OUTSIDER = "outsider-uid";
+// A coach account that is on no team.
 const JOINER = "joiner-uid";
 // Sole member of a legacy unclaimed team (no ownerId) — the auto-claim path.
 const SOLO = "solo-uid";
@@ -162,17 +164,20 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await testEnv.clearFirestore();
-  // Seed a team with an owner + one assistant, a sanitized mirror, and an
-  // invite-lookup doc, all with security rules disabled.
+  // Seed team-1 the way a team that was once shared is stored until its
+  // owner's app cleans it up — the hardest case for "one coach": the owner, a
+  // second head coach and a former assistant in `members`, their roles, a
+  // join code and its lookup doc. Plus the sanitized mirror. All written with
+  // security rules disabled.
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, ...teamPath("team-1")), {
       name: "Hawks",
       ownerId: OWNER,
-      members: [OWNER, ASSISTANT, COHEAD],
+      members: [OWNER, FORMER_ASSISTANT, COHEAD],
       coachRoles: {
         [OWNER]: "head",
-        [ASSISTANT]: "assistant",
+        [FORMER_ASSISTANT]: "assistant",
         [COHEAD]: "head",
       },
       joinCode: "ABC234",
@@ -180,19 +185,18 @@ beforeEach(async () => {
       tryoutShareId: "share-1",
       tryoutSignups: [{ id: "s1", firstName: "Existing" }],
       interestSignups: [{ id: "i1", firstName: "Lead" }],
-      // Legacy Phase 1b arrays, still on the doc: the member cleanup shapes
+      // Legacy Phase 1b arrays, still on the doc: the coach's cleanup shapes
       // are exercised against these, and the ratchet tests drop them.
       playerInfoSubmissions: [{ id: "pi0", firstName: "Old" }],
       availabilitySubmissions: [{ id: "av0", firstName: "Old" }],
       // Legacy Phase 3a array — the games ratchet only admits writes carrying
-      // the key while the doc still has it, so the pre-drop member shapes
-      // below need it seeded.
+      // the key while the doc still has it, so the pre-drop shapes below need
+      // it seeded.
       games: [{ id: "g1", date: "2026-06-01", opponent: "Sharks" }],
       // Legacy Phase 3b array, same story: the players ratchet only admits a
       // write carrying the key while the doc still has it.
       players: [{ id: "p1", name: "Ada", number: "7" }],
-      // A head-coach eval round, so finding-3.1 tests can target the head's
-      // private grades from an assistant context.
+      // The legacy eval array, still on the doc for the ratchet tests.
       evaluationEvents: [
         {
           id: "ev-head",
@@ -209,9 +213,8 @@ beforeEach(async () => {
         ],
       },
     });
-    // Per-author eval rounds in the evalRounds subcollection (finding 3.1,
-    // Option A). One authored by the head/owner, one by the assistant, so the
-    // scoping tests can target each from the other's context.
+    // Eval rounds in the evalRounds subcollection: one the owner scored, and
+    // one a former assistant left behind (stamped with their uid).
     await setDoc(doc(db, ...evalRoundPath("team-1", "round-head")), {
       evaluatorId: OWNER,
       coachRole: "Head",
@@ -219,13 +222,13 @@ beforeEach(async () => {
       grades: { p1: { contact: 5 } },
     });
     await setDoc(doc(db, ...evalRoundPath("team-1", "round-asst")), {
-      evaluatorId: ASSISTANT,
+      evaluatorId: FORMER_ASSISTANT,
       coachRole: "Assistant",
       date: "2026-06-02",
       grades: { p1: { contact: 3 } },
     });
     // Per-entry signup docs (Phase 1 of docs/firestore-data-migration.md) —
-    // one in each subcollection so the member/anonymous read + update/delete
+    // one in each subcollection so the coach/anonymous read + update/delete
     // scoping tests have an existing doc to target.
     await setDoc(doc(db, ...tryoutSignupPath("team-1", "ts-doc-1")), {
       id: "ts-doc-1",
@@ -241,7 +244,7 @@ beforeEach(async () => {
       lastName: "Doc",
     });
     // Per-entry portal submissions (Phase 1b) — one in each subcollection so
-    // the member/anonymous read + update/delete scoping tests have an
+    // the coach/anonymous read + update/delete scoping tests have an
     // existing doc to target.
     await setDoc(doc(db, ...playerInfoSubPath("team-1", "pi-doc-1")), {
       id: "pi-doc-1",
@@ -257,8 +260,8 @@ beforeEach(async () => {
       lastName: "Doc",
       dates: ["2026-07-10"],
     });
-    // Legacy unclaimed team (no ownerId, no coachRoles): the sole member's
-    // auto-claim write must keep working under the new guards.
+    // Legacy unclaimed team (no ownerId, no coachRoles): its sole member is
+    // its coach, and claims it.
     await setDoc(doc(db, ...teamPath("team-legacy")), {
       name: "Legacy",
       members: [SOLO],
@@ -295,26 +298,48 @@ describe("private team doc reads", () => {
     await assertFails(getDoc(doc(dbFor(OUTSIDER), ...teamPath("team-1"))));
   });
 
-  it("allows a member to read the team doc", async () => {
-    await assertSucceeds(getDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1"))));
+  it("lets the coach read the team doc", async () => {
+    await assertSucceeds(getDoc(doc(dbFor(OWNER), ...teamPath("team-1"))));
+    await assertSucceeds(getDoc(doc(dbFor(COHEAD), ...teamPath("team-1"))));
   });
 
-  it("does NOT expose the full team doc via a join code (no code-read rule)", async () => {
-    // Regression: the old `allow read if joinCode != null` leaked the whole doc.
-    await assertFails(getDoc(doc(dbFor(JOINER), ...teamPath("team-1"))));
-  });
-
-  // The orphaned-team recovery in App.tsx (restores a settings doc whose
-  // teams list was clobbered) depends on this query being provable under the
-  // member-read rule.
-  it("allows a member to query teams by their own membership", async () => {
-    const db = dbFor(ASSISTANT);
+  // The client finds a coach's teams with this query, and Firestore only runs
+  // a query it can prove the read rule from — which is why that rule is plain
+  // membership and not the coach test.
+  it("allows the coach to query teams by their own membership", async () => {
+    const db = dbFor(OWNER);
     await assertSucceeds(
       getDocs(
         query(
           collection(db, "artifacts", APP_ID, "public", "data", "teams"),
-          where("members", "array-contains", ASSISTANT),
+          where("members", "array-contains", OWNER),
         ),
+      ),
+    );
+  });
+
+  it("the price of a provable query: anyone still listed reads the team doc itself, and nothing under it", async () => {
+    await assertSucceeds(
+      getDoc(doc(dbFor(FORMER_ASSISTANT), ...teamPath("team-1"))),
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(
+            dbFor(FORMER_ASSISTANT),
+            "artifacts",
+            APP_ID,
+            "public",
+            "data",
+            "teams",
+          ),
+          where("members", "array-contains", FORMER_ASSISTANT),
+        ),
+      ),
+    );
+    await assertFails(
+      getDoc(
+        doc(dbFor(FORMER_ASSISTANT), ...evalRoundPath("team-1", "round-head")),
       ),
     );
   });
@@ -325,44 +350,49 @@ describe("private team doc reads", () => {
       getDocs(
         query(
           collection(db, "artifacts", APP_ID, "public", "data", "teams"),
-          where("members", "array-contains", ASSISTANT),
+          where("members", "array-contains", OWNER),
         ),
       ),
     );
   });
 });
 
-describe("owner / assistant constraints", () => {
-  it("denies an assistant changing ownerId", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        ownerId: ASSISTANT,
-      }),
-    );
-  });
-
-  it("denies an assistant removing another member", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        members: [ASSISTANT], // dropped the owner
-      }),
-    );
-  });
-
-  it("lets an assistant remove only themselves (leave team)", async () => {
-    await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        members: arrayRemove(ASSISTANT),
-      }),
-    );
-  });
+describe("ownership", () => {
+  const team = (uid: string, teamId = "team-1") =>
+    doc(dbFor(uid), ...teamPath(teamId));
+  const seedTeam = (teamId: string, data: Record<string, unknown>) =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ...teamPath(teamId)), data);
+    });
 
   it("lets the owner delete the team", async () => {
-    await assertSucceeds(deleteDoc(doc(dbFor(OWNER), ...teamPath("team-1"))));
+    await assertSucceeds(deleteDoc(team(OWNER)));
   });
 
-  it("denies a non-owner deleting the team", async () => {
-    await assertFails(deleteDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1"))));
+  it("denies anyone but the owner deleting the team", async () => {
+    await assertFails(deleteDoc(team(COHEAD)));
+    await assertFails(deleteDoc(team(FORMER_ASSISTANT)));
+    await assertFails(deleteDoc(team(OUTSIDER)));
+  });
+
+  it("can never be handed to another uid — not by the owner, not by a co-head", async () => {
+    await assertFails(updateDoc(team(OWNER), { ownerId: COHEAD }));
+    await assertFails(updateDoc(team(OWNER), { ownerId: OUTSIDER }));
+    await assertFails(
+      updateDoc(team(OWNER), { name: "Hawks 2", ownerId: COHEAD }),
+    );
+    // Nor given up, which would leave the team for someone else to claim.
+    await assertFails(updateDoc(team(OWNER), { ownerId: deleteField() }));
+    await assertFails(updateDoc(team(OWNER), { ownerId: null }));
+    await assertFails(updateDoc(team(OWNER), { ownerId: "" }));
+    await assertFails(updateDoc(team(COHEAD), { ownerId: COHEAD }));
+    await assertFails(
+      updateDoc(team(FORMER_ASSISTANT), { ownerId: FORMER_ASSISTANT }),
+    );
+    // A merge that carries the owner as it already is changes nothing.
+    await assertSucceeds(
+      setDoc(team(OWNER), { name: "Hawks 2", ownerId: OWNER }, { merge: true }),
+    );
   });
 
   it("lets the sole member of a legacy unclaimed team auto-claim it", async () => {
@@ -372,12 +402,95 @@ describe("owner / assistant constraints", () => {
       }),
     );
   });
+
+  it("lets the sole member of an unowned team save before claiming it, and after", async () => {
+    await assertSucceeds(updateDoc(team(SOLO, "team-legacy"), { name: "A" }));
+    await assertSucceeds(
+      setDoc(doc(dbFor(SOLO), ...playerDocPath("team-legacy", "p-1")), {
+        id: "p-1",
+        name: "Ada",
+      }),
+    );
+    // Claiming for anyone but themselves is not a claim.
+    await assertFails(
+      updateDoc(team(SOLO, "team-legacy"), { ownerId: OUTSIDER }),
+    );
+    await assertSucceeds(
+      updateDoc(team(SOLO, "team-legacy"), { ownerId: SOLO }),
+    );
+    await assertSucceeds(updateDoc(team(SOLO, "team-legacy"), { name: "B" }));
+    // Nobody else ever could.
+    await assertFails(
+      updateDoc(team(OUTSIDER, "team-legacy"), { ownerId: OUTSIDER }),
+    );
+  });
+
+  it("treats a null or empty ownerId as no owner", async () => {
+    await seedTeam("team-null", { name: "N", ownerId: null, members: [SOLO] });
+    await seedTeam("team-empty", { name: "E", ownerId: "", members: [SOLO] });
+    for (const teamId of ["team-null", "team-empty"]) {
+      await assertSucceeds(updateDoc(team(SOLO, teamId), { name: "Saved" }));
+      await assertFails(
+        updateDoc(team(OUTSIDER, teamId), { ownerId: OUTSIDER }),
+      );
+      await assertSucceeds(updateDoc(team(SOLO, teamId), { ownerId: SOLO }));
+    }
+  });
+
+  it("on an unowned team that was shared, a coachRoles head can claim it and a plain member cannot", async () => {
+    await seedTeam("team-shared", {
+      name: "Shared",
+      members: [COHEAD, FORMER_ASSISTANT],
+      coachRoles: { [COHEAD]: "head", [FORMER_ASSISTANT]: "assistant" },
+    });
+    await assertFails(
+      updateDoc(team(FORMER_ASSISTANT, "team-shared"), {
+        ownerId: FORMER_ASSISTANT,
+      }),
+    );
+    await assertFails(
+      updateDoc(team(FORMER_ASSISTANT, "team-shared"), { name: "Mine" }),
+    );
+    await assertFails(
+      updateDoc(team(OUTSIDER, "team-shared"), { ownerId: OUTSIDER }),
+    );
+    // The head is the coach: saves, and claims — for themselves only.
+    await assertSucceeds(
+      updateDoc(team(COHEAD, "team-shared"), { name: "Still saves" }),
+    );
+    await assertFails(
+      updateDoc(team(COHEAD, "team-shared"), { ownerId: FORMER_ASSISTANT }),
+    );
+    await assertSucceeds(
+      updateDoc(team(COHEAD, "team-shared"), { ownerId: COHEAD }),
+    );
+    // ...and, now the owner, clears everyone else off it.
+    await assertSucceeds(
+      updateDoc(team(COHEAD, "team-shared"), {
+        members: [COHEAD],
+        coachRoles: deleteField(),
+        joinCode: deleteField(),
+        lastJoin: deleteField(),
+      }),
+    );
+    await assertFails(getDoc(team(FORMER_ASSISTANT, "team-shared")));
+  });
+
+  it("an unowned team with two listed members and no head has no coach at all", async () => {
+    await seedTeam("team-two", { name: "Two", members: [SOLO, OUTSIDER] });
+    for (const uid of [SOLO, OUTSIDER]) {
+      await assertFails(updateDoc(team(uid, "team-two"), { ownerId: uid }));
+      await assertFails(updateDoc(team(uid, "team-two"), { name: "Mine" }));
+      await assertFails(
+        getDoc(doc(dbFor(uid), ...playerDocPath("team-two", "p-1"))),
+      );
+    }
+  });
 });
 
-// docs/FINANCES-AUDIT.md finding 3.1: writes touching `finances` are
-// head-coach-only (owner or a coachRoles-promoted 'head'). Reads cannot be
-// field-gated on a single doc, so assistant READ access remains — accepted.
-describe("finances head-gate", () => {
+// docs/FINANCES-AUDIT.md finding 3.1: `finances` lives on the team doc, and
+// the team doc is written by the coach alone.
+describe("finances", () => {
   const financesPatch = {
     finances: { clubFee: 750, payments: [] },
   };
@@ -396,15 +509,14 @@ describe("finances head-gate", () => {
     );
   });
 
-  it("lets a promoted co-head rewrite finances", async () => {
+  it("lets a co-head (role head, not the owner) rewrite finances", async () => {
     await assertSucceeds(
       updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), financesPatch),
     );
   });
 
   it("lets a co-head append a payment via dotted-path arrayUnion", async () => {
-    // The concurrency-safe write shape (updateFinances): only `finances`
-    // lands in affectedKeys, exactly what the gate expects.
+    // The concurrency-safe write shape (updateFinances).
     await assertSucceeds(
       updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         "finances.payments": arrayUnion({
@@ -417,15 +529,11 @@ describe("finances head-gate", () => {
     );
   });
 
-  it("denies an assistant rewriting finances", async () => {
+  it("denies a listed non-head member every finances write — and the plain save beside it", async () => {
+    const team = doc(dbFor(FORMER_ASSISTANT), ...teamPath("team-1"));
+    await assertFails(updateDoc(team, financesPatch));
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), financesPatch),
-    );
-  });
-
-  it("denies an assistant dotted-path finances append", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(team, {
         "finances.expenses": arrayUnion({
           id: "exp-1",
           date: "2026-03-02",
@@ -434,55 +542,40 @@ describe("finances head-gate", () => {
         }),
       }),
     );
-  });
-
-  it("denies an assistant bundling finances with an allowed field", async () => {
-    // The whole write is denied — matching the client's optimistic-revert UX.
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        name: "Hawks Renamed",
-        ...financesPatch,
-      }),
+      updateDoc(team, { name: "Hawks Renamed", ...financesPatch }),
     );
-  });
-
-  it("still lets an assistant write non-finance fields", async () => {
-    await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        name: "Hawks Renamed",
-      }),
-    );
+    await assertFails(updateDoc(team, { name: "Hawks Renamed" }));
   });
 });
 
 // The concurrency-safe team-array writes (updateTeamArrays) use bare-key
-// dotted updateDoc paths — players/games/practices are deliberately
-// member-writable, so these payload shapes must pass the base member-update
-// rule for any member and stay closed to outsiders. (Eval rounds are NOT in
-// this facade — they live per-doc in the evalRounds subcollection.)
+// dotted updateDoc paths. These payload shapes must pass the update rule for
+// the coach and stay closed to everyone else. (Eval rounds are NOT in this
+// facade — they live per-doc in the evalRounds subcollection.)
 describe("team-array granular writes (updateTeamArrays shapes)", () => {
-  it("lets an assistant append a player via arrayUnion", async () => {
+  it("lets the coach append a player via arrayUnion", async () => {
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         players: arrayUnion({ id: "p-new", name: "Cai" }),
       }),
     );
   });
 
-  it("lets an assistant remove a game via arrayRemove and rewrite games", async () => {
+  it("lets the coach remove a game via arrayRemove and rewrite practices", async () => {
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         games: arrayRemove({ id: "g-gone" }),
       }),
     );
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         practices: [{ id: "pr-1", date: "2026-07-02" }],
       }),
     );
   });
 
-  it("lets a member merge a multi-array cascade in one updateDoc (remove-player shape)", async () => {
+  it("lets the coach merge a multi-array cascade in one updateDoc (remove-player shape)", async () => {
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         players: arrayRemove({ id: "p1" }),
@@ -499,38 +592,29 @@ describe("team-array granular writes (updateTeamArrays shapes)", () => {
     );
   });
 
-  it("still denies an assistant smuggling finances into an array write", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        players: arrayUnion({ id: "p-new", name: "Cai" }),
-        "finances.payments": arrayUnion({ id: "pay-x", amount: 1 }),
-      }),
-    );
-  });
-
   // Tryout-season arrays: the anonymous portal append lanes are REMOVED (see
-  // "public signup append constraints"), while members keep the full granular
-  // shapes — append, exact-entry arrayRemove, and whole-array rewrite —
-  // until each team's array is dropped.
-  it("lets a member use the granular shapes on tryoutSignups", async () => {
+  // "public signup append constraints"), while the coach keeps the full
+  // granular shapes — append, exact-entry arrayRemove, and whole-array
+  // rewrite — until each team's array is dropped.
+  it("lets a co-head use the granular shapes on tryoutSignups", async () => {
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         tryoutSignups: arrayUnion({ id: "ts-new", firstName: "Coach-added" }),
       }),
     );
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         tryoutSignups: arrayRemove({ id: "s1", firstName: "Existing" }),
       }),
     );
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         availabilitySubmissions: [],
       }),
     );
   });
 
-  it("lets a member convert an interest lead in one updateDoc (append + arrayRemove)", async () => {
+  it("lets the coach convert an interest lead in one updateDoc (append + arrayRemove)", async () => {
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         tryoutSignups: arrayUnion({ id: "ts-conv", firstName: "Lead" }),
@@ -550,18 +634,16 @@ describe("team-array granular writes (updateTeamArrays shapes)", () => {
   });
 });
 
-// docs/eval-authz-design.md step 5 — the finding-3.1 close-out. Eval rounds
-// live in the per-author evalRounds subcollection (next describe); the legacy
-// `evaluationEvents` array is DROPPED from the team doc. The base rules now
-// RATCHET the field: a straggler doc that still carries it may rewrite or
-// remove it (schema-ladder migration, the head's deleteField drop), but once
-// gone — or on a brand-new doc — no write may (re)create it, so scoped eval
-// data can never land back on the shared, member-readable doc. This block
-// replaces the old "pinned, not endorsed" exposure tests.
-describe("evaluationEvents legacy-field ratchet (finding 3.1 close-out)", () => {
-  it("a member may still rewrite the array while the doc carries it (schema-ladder migration)", async () => {
+// docs/eval-authz-design.md — eval rounds live in the evalRounds
+// subcollection (see its describe below); the legacy `evaluationEvents` array
+// is DROPPED from the team doc. The update rule RATCHETS the field: a
+// straggler doc that still carries it may rewrite or remove it (schema-ladder
+// migration, the deleteField drop), but once gone — or on a brand-new doc —
+// no write may (re)create it.
+describe("evaluationEvents legacy-field ratchet", () => {
+  it("the coach may still rewrite the array while the doc carries it (schema-ladder migration)", async () => {
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         evaluationEvents: [
           {
             id: "ev-head",
@@ -575,16 +657,16 @@ describe("evaluationEvents legacy-field ratchet (finding 3.1 close-out)", () => 
     );
   });
 
-  it("the head can drop the leftover field, and NOBODY can recreate it after", async () => {
+  it("the coach can drop the leftover field, and NOBODY can recreate it after", async () => {
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         evaluationEvents: deleteField(),
       }),
     );
-    // Once gone, recreation is denied for every member — assistant AND head.
+    // Once gone, recreation is denied — for a co-head and the owner alike.
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        evaluationEvents: [{ id: "ev-sneak", coachRole: "Assistant" }],
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
+        evaluationEvents: [{ id: "ev-sneak", coachRole: "Head" }],
       }),
     );
     await assertFails(
@@ -602,7 +684,7 @@ describe("evaluationEvents legacy-field ratchet (finding 3.1 close-out)", () => 
       });
     });
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         players: arrayUnion({ id: "p-post-drop", name: "Cai" }),
       }),
     );
@@ -638,19 +720,19 @@ describe("evaluationEvents legacy-field ratchet (finding 3.1 close-out)", () => 
 
 // Phase 1 close-out (docs/firestore-data-migration.md): the legacy
 // `tryoutSignups` / `interestSignups` arrays get the same ratchet as
-// evaluationEvents. While a team doc still carries an array, every MEMBER
+// evaluationEvents. While a team doc still carries an array, every coach
 // write keeps working — coach-side arrayRemove cleanup, a stale pre-#587
 // client's `tryoutSignups: []` season overwrite, and the deleteField drop
 // itself. (The deprecated PUBLIC append lanes are now REMOVED outright —
 // see "public signup append constraints".) Once a team's array is dropped
 // (the irreversible migration step), NO write may recreate the key: not the
-// base member rule, not team creation.
+// update rule, not team creation.
 describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () => {
-  it("a member may still overwrite / clean the arrays while the doc carries them", async () => {
+  it("the coach may still overwrite / clean the arrays while the doc carries them", async () => {
     // The stale pre-#587 advanceSeason shape: a merge patch carrying
     // `tryoutSignups: []` alongside the season fields. Allowed while the
     // array exists — a cached coach client keeps working until THIS team's
-    // drop lands (and the drop is issued by the head's own up-to-date app).
+    // drop lands (and the drop is issued by the coach's own up-to-date app).
     await assertSucceeds(
       setDoc(
         doc(dbFor(OWNER), ...teamPath("team-1")),
@@ -660,13 +742,13 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
     );
     // Exact-entry arrayRemove cleanup (removeLegacySignupEntries shape).
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         interestSignups: arrayRemove({ id: "i1", firstName: "Lead" }),
       }),
     );
   });
 
-  it("the head can drop both arrays in one write, and NOBODY can recreate them after", async () => {
+  it("the coach can drop both arrays in one write, and NOBODY can recreate them after", async () => {
     // dropLegacySignupArrays shape — the one irreversible step.
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
@@ -674,8 +756,7 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
         interestSignups: deleteField(),
       }),
     );
-    // The stale-client `[]` resurrection (merge and update shapes) is denied
-    // for every member — assistant AND head.
+    // The stale-client `[]` resurrection (merge and update shapes) is denied.
     await assertFails(
       setDoc(
         doc(dbFor(OWNER), ...teamPath("team-1")),
@@ -688,15 +769,15 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
         interestSignups: [],
       }),
     );
-    // A member arrayUnion append can't recreate it either (the base-rule
+    // An arrayUnion append can't recreate it either (the update-rule
     // ratchet).
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         tryoutSignups: arrayUnion({ id: "ts-sneak", firstName: "Nope" }),
       }),
     );
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         interestSignups: arrayUnion({ id: "il-sneak", firstName: "Nope" }),
       }),
     );
@@ -721,9 +802,9 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
         tryoutSignups: deleteField(),
       }),
     );
-    // Interest array still exists → MEMBER cleanup shapes still work on it.
+    // Interest array still exists → the coach's cleanup shapes still work on it.
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         interestSignups: arrayRemove({ id: "i1", firstName: "Lead" }),
       }),
     );
@@ -752,7 +833,7 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
       });
     });
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         players: arrayUnion({ id: "p-post-drop", name: "Cai" }),
       }),
     );
@@ -800,7 +881,7 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
     // Belt-and-braces regression for the neighbouring ratchet: rewrite while
     // present still works, recreation after a drop is still denied.
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         evaluationEvents: [],
       }),
     );
@@ -819,25 +900,25 @@ describe("signup-array legacy-field ratchet (Phase 1 drop irreversibility)", () 
 
 // Phase 1b: the same ratchet, extended to the last two portal-written arrays.
 // With the deprecated PUBLIC append lanes now REMOVED (the Phase 1b exit,
-// after their one compatibility release), the ratchet is total: member
+// after their one compatibility release), the ratchet is total: the coach's
 // cleanup shapes still work while a doc carries an array, and once dropped
-// NOBODY — member, head, or cached portal client — can recreate it.
+// NOBODY — the coach or a cached portal client — can recreate it.
 describe("submission-array legacy-field ratchet (Phase 1b)", () => {
-  it("member cleanup shapes still work while the doc carries the arrays", async () => {
+  it("the coach's cleanup shapes still work while the doc carries the arrays", async () => {
     // Exact-entry arrayRemove (removeLegacySignupEntries shape).
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         playerInfoSubmissions: arrayRemove({ id: "pi0", firstName: "Old" }),
       }),
     );
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         availabilitySubmissions: arrayRemove({ id: "av0", firstName: "Old" }),
       }),
     );
   });
 
-  it("the head can drop ALL FOUR arrays in one write, and no member recreates the new pair", async () => {
+  it("the coach can drop ALL FOUR arrays in one write, and nothing recreates the new pair", async () => {
     // dropLegacySignupArrays' Phase 1b shape.
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
@@ -855,7 +936,7 @@ describe("submission-array legacy-field ratchet (Phase 1b)", () => {
       }),
     );
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         availabilitySubmissions: [{ id: "av-sneak" }, { id: "av-sneak-2" }],
       }),
     );
@@ -864,7 +945,7 @@ describe("submission-array legacy-field ratchet (Phase 1b)", () => {
     // With the lane REMOVED, even that shape is denied — the drop is
     // genuinely irreversible from every caller.
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         availabilitySubmissions: arrayUnion({ id: "av-lane" }),
       }),
     );
@@ -917,10 +998,10 @@ describe("submission-array legacy-field ratchet (Phase 1b)", () => {
 // Phase 3a: the games array joins the ladder — the first COACH-written lane,
 // with no public append lane, so its ratchet is total from day one.
 describe("games legacy-field ratchet + subcollection (Phase 3a)", () => {
-  it("member shapes still work while the doc carries the games array", async () => {
+  it("the coach's shapes still work while the doc carries the games array", async () => {
     // Exact-entry arrayRemove (the deleted-game legacy-twin cleanup).
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         games: arrayRemove({
           id: "g1",
           date: "2026-06-01",
@@ -930,13 +1011,13 @@ describe("games legacy-field ratchet + subcollection (Phase 3a)", () => {
     );
     // A whole-array rewrite (a stale pre-migration coach bundle's mapEntries).
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         games: [{ id: "g1", date: "2026-06-01", opponent: "Sharks" }],
       }),
     );
   });
 
-  it("the head can drop the games array, and NOBODY can recreate it after", async () => {
+  it("the coach can drop the games array, and NOBODY can recreate it after", async () => {
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         games: deleteField(),
@@ -946,7 +1027,7 @@ describe("games legacy-field ratchet + subcollection (Phase 3a)", () => {
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), { games: [] }),
     );
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         games: arrayUnion({ id: "g-sneak", opponent: "Nope" }),
       }),
     );
@@ -973,9 +1054,9 @@ describe("games legacy-field ratchet + subcollection (Phase 3a)", () => {
     );
   });
 
-  it("scopes the games subcollection to members (read + write)", async () => {
+  it("scopes the games subcollection to the coach (read + write)", async () => {
     await assertSucceeds(
-      setDoc(doc(dbFor(ASSISTANT), ...gameDocPath("team-1", "g-doc-1")), {
+      setDoc(doc(dbFor(COHEAD), ...gameDocPath("team-1", "g-doc-1")), {
         id: "g-doc-1",
         date: "2026-06-08",
         opponent: "Comets",
@@ -993,11 +1074,11 @@ describe("games legacy-field ratchet + subcollection (Phase 3a)", () => {
       }),
     );
     await assertSucceeds(
-      deleteDoc(doc(dbFor(ASSISTANT), ...gameDocPath("team-1", "g-doc-1"))),
+      deleteDoc(doc(dbFor(COHEAD), ...gameDocPath("team-1", "g-doc-1"))),
     );
     // The lazy backfill copies legacy entries VERBATIM at their short genId
-    // ids — a member create at "g-xxxxxxxx" must work (no id-length floor on
-    // this member-only lane).
+    // ids — the coach's create at "g-xxxxxxxx" must work (no id-length floor
+    // on this coach-only lane).
     await assertSucceeds(
       setDoc(doc(dbFor(OWNER), ...gameDocPath("team-1", "g-legacy1")), {
         id: "g-legacy1",
@@ -1034,24 +1115,24 @@ describe("games legacy-field ratchet + subcollection (Phase 3a)", () => {
 
 // Phase 3b: players — the LAST array on the ladder. Same total ratchet as
 // games (no public lane has ever existed for the roster) and the same
-// member-only subcollection.
+// coach-only subcollection.
 describe("players legacy-field ratchet + subcollection (Phase 3b)", () => {
-  it("member shapes still work while the doc carries the players array", async () => {
+  it("the coach's shapes still work while the doc carries the players array", async () => {
     // Exact-entry arrayRemove (the removed-player legacy-twin cleanup).
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         players: arrayRemove({ id: "p1", name: "Ada", number: "7" }),
       }),
     );
     // A whole-array rewrite (a stale pre-migration coach bundle's mapEntries).
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         players: [{ id: "p1", name: "Ada", number: "7" }],
       }),
     );
   });
 
-  it("the head can drop the players array, and NOBODY can recreate it after", async () => {
+  it("the coach can drop the players array, and NOBODY can recreate it after", async () => {
     await assertSucceeds(
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
         players: deleteField(),
@@ -1064,7 +1145,7 @@ describe("players legacy-field ratchet + subcollection (Phase 3b)", () => {
       updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), { players: [] }),
     );
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
+      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
         players: arrayUnion({ id: "p-sneak", name: "Nope" }),
       }),
     );
@@ -1093,9 +1174,9 @@ describe("players legacy-field ratchet + subcollection (Phase 3b)", () => {
     );
   });
 
-  it("scopes the players subcollection to members (read + write)", async () => {
+  it("scopes the players subcollection to the coach (read + write)", async () => {
     await assertSucceeds(
-      setDoc(doc(dbFor(ASSISTANT), ...playerDocPath("team-1", "p-doc-1")), {
+      setDoc(doc(dbFor(COHEAD), ...playerDocPath("team-1", "p-doc-1")), {
         id: "p-doc-1",
         name: "Grace",
         number: "12",
@@ -1111,11 +1192,11 @@ describe("players legacy-field ratchet + subcollection (Phase 3b)", () => {
       }),
     );
     await assertSucceeds(
-      deleteDoc(doc(dbFor(ASSISTANT), ...playerDocPath("team-1", "p-doc-1"))),
+      deleteDoc(doc(dbFor(COHEAD), ...playerDocPath("team-1", "p-doc-1"))),
     );
     // The lazy backfill copies legacy roster entries VERBATIM at their short
-    // genId ids — a member create at "p-xxxxxxxx" must work (no id-length
-    // floor on this member-only lane).
+    // genId ids — the coach's create at "p-xxxxxxxx" must work (no id-length
+    // floor on this coach-only lane).
     await assertSucceeds(
       setDoc(doc(dbFor(OWNER), ...playerDocPath("team-1", "p-legacy1")), {
         id: "p-legacy1",
@@ -1155,12 +1236,10 @@ describe("players legacy-field ratchet + subcollection (Phase 3b)", () => {
   });
 });
 
-// docs/eval-authz-design.md, Option A — the REAL fix for finding 3.1. Rounds
-// move off the shared `evaluationEvents` array into per-author documents so
-// reads AND writes are authorization-scoped: a head coach manages every round,
-// an assistant only their own. These tests prove the scoping the array can't
-// express (contrast the "pinned, not endorsed" block above). Rules-only step —
-// no client writes here yet.
+// docs/eval-authz-design.md — evaluation rounds live one per document in the
+// evalRounds subcollection, and they are the coach's alone: the coach reads,
+// lists and deletes every round on the team; nobody else touches one, whatever
+// uid it is stamped with.
 const roundsCol = (uid: string) =>
   collection(
     dbFor(uid),
@@ -1173,29 +1252,20 @@ const roundsCol = (uid: string) =>
     "evalRounds",
   );
 
-describe("evalRounds subcollection scoping (audit finding 3.1 — Option A)", () => {
-  it("lets a head coach (owner) read any author's round", async () => {
-    await assertSucceeds(
-      getDoc(doc(dbFor(OWNER), ...evalRoundPath("team-1", "round-asst"))),
-    );
+describe("evalRounds subcollection (the coach's alone)", () => {
+  const round = (uid: string, id: string) =>
+    doc(dbFor(uid), ...evalRoundPath("team-1", id));
+
+  it("lets the coach read every round, whoever it is stamped with", async () => {
+    for (const uid of [OWNER, COHEAD]) {
+      await assertSucceeds(getDoc(round(uid, "round-head")));
+      await assertSucceeds(getDoc(round(uid, "round-asst")));
+    }
   });
 
-  it("lets a promoted co-head read any author's round", async () => {
-    await assertSucceeds(
-      getDoc(doc(dbFor(COHEAD), ...evalRoundPath("team-1", "round-asst"))),
-    );
-  });
-
-  it("lets an assistant read their OWN round", async () => {
-    await assertSucceeds(
-      getDoc(doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-asst"))),
-    );
-  });
-
-  it("DENIES an assistant reading the head's private round (the core fix)", async () => {
-    await assertFails(
-      getDoc(doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-head"))),
-    );
+  it("lets the coach list every round", async () => {
+    await assertSucceeds(getDocs(query(roundsCol(OWNER))));
+    await assertSucceeds(getDocs(query(roundsCol(COHEAD))));
   });
 
   it("denies an outsider reading any round", async () => {
@@ -1204,22 +1274,55 @@ describe("evalRounds subcollection scoping (audit finding 3.1 — Option A)", ()
     );
   });
 
-  it("lets an assistant create a round stamped with their own uid", async () => {
-    await assertSucceeds(
-      setDoc(
-        doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-asst-2")),
-        {
-          evaluatorId: ASSISTANT,
-          coachRole: "Assistant",
-          grades: {},
-        },
+  it("DENIES a listed non-head member every round — even the one stamped with their own uid", async () => {
+    await assertFails(getDoc(round(FORMER_ASSISTANT, "round-head")));
+    await assertFails(getDoc(round(FORMER_ASSISTANT, "round-asst")));
+    await assertFails(getDocs(query(roundsCol(FORMER_ASSISTANT))));
+    await assertFails(
+      getDocs(
+        query(
+          roundsCol(FORMER_ASSISTANT),
+          where("evaluatorId", "==", FORMER_ASSISTANT),
+        ),
       ),
     );
+    await assertFails(
+      setDoc(round(FORMER_ASSISTANT, "round-asst-2"), {
+        evaluatorId: FORMER_ASSISTANT,
+        coachRole: "Assistant",
+        grades: {},
+      }),
+    );
+    await assertFails(
+      updateDoc(round(FORMER_ASSISTANT, "round-asst"), {
+        grades: { p1: { contact: 4 } },
+      }),
+    );
+    await assertFails(deleteDoc(round(FORMER_ASSISTANT, "round-asst")));
   });
 
-  it("denies planting a round under someone else's uid", async () => {
+  it("lets the coach create a round stamped with their own uid", async () => {
+    for (const uid of [OWNER, COHEAD]) {
+      await assertSucceeds(
+        setDoc(round(uid, `round-new-${uid}`), {
+          evaluatorId: uid,
+          coachRole: "Head",
+          grades: {},
+        }),
+      );
+    }
+  });
+
+  it("denies stamping a new round with someone else's uid", async () => {
     await assertFails(
-      setDoc(doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-spoof")), {
+      setDoc(round(OWNER, "round-spoof"), {
+        evaluatorId: FORMER_ASSISTANT,
+        coachRole: "Assistant",
+        grades: {},
+      }),
+    );
+    await assertFails(
+      setDoc(round(COHEAD, "round-spoof"), {
         evaluatorId: OWNER,
         coachRole: "Head",
         grades: {},
@@ -1236,79 +1339,47 @@ describe("evalRounds subcollection scoping (audit finding 3.1 — Option A)", ()
     );
   });
 
-  it("lets an assistant update their own round", async () => {
+  it("lets the coach update any round, but never re-stamp one", async () => {
     await assertSucceeds(
-      updateDoc(
-        doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-asst")),
-        {
-          grades: { p1: { contact: 4 } },
-        },
-      ),
+      updateDoc(round(OWNER, "round-head"), { grades: { p1: { contact: 4 } } }),
     );
-  });
-
-  it("DENIES an assistant rewriting the head's round (no more clobbering)", async () => {
-    await assertFails(
-      updateDoc(
-        doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-head")),
-        {
-          grades: { p1: { contact: 1 } },
-        },
-      ),
-    );
-  });
-
-  it("denies reassigning a round to a different author (evaluatorId immutable)", async () => {
-    await assertFails(
-      updateDoc(
-        doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-asst")),
-        {
-          evaluatorId: OWNER,
-        },
-      ),
-    );
-  });
-
-  it("lets the head update AND delete an assistant's round", async () => {
     await assertSucceeds(
-      updateDoc(doc(dbFor(OWNER), ...evalRoundPath("team-1", "round-asst")), {
-        grades: { p1: { contact: 2 } },
+      updateDoc(round(COHEAD, "round-head"), {
+        grades: { p1: { contact: 3 } },
       }),
     );
-    await assertSucceeds(
-      deleteDoc(doc(dbFor(COHEAD), ...evalRoundPath("team-1", "round-asst"))),
+    await assertFails(
+      updateDoc(round(OWNER, "round-asst"), { evaluatorId: OWNER }),
+    );
+    await assertFails(
+      updateDoc(round(OWNER, "round-head"), { evaluatorId: COHEAD }),
     );
   });
 
-  it("lets an assistant delete their own round but not the head's", async () => {
+  it("lets the coach delete any round — including one a former assistant left behind", async () => {
+    // What the owner's app does once to every old assistant round.
+    await assertSucceeds(deleteDoc(round(OWNER, "round-asst")));
+    await assertSucceeds(deleteDoc(round(COHEAD, "round-head")));
+  });
+
+  it("lets nobody else delete a round", async () => {
+    await assertFails(deleteDoc(round(FORMER_ASSISTANT, "round-asst")));
+    await assertFails(deleteDoc(round(OUTSIDER, "round-asst")));
     await assertFails(
       deleteDoc(
-        doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-head")),
+        doc(anonFor("parent-uid"), ...evalRoundPath("team-1", "round-asst")),
       ),
     );
-    await assertSucceeds(
-      deleteDoc(
-        doc(dbFor(ASSISTANT), ...evalRoundPath("team-1", "round-asst")),
-      ),
-    );
-  });
-
-  it("scopes list queries: head lists all, assistant only a self-filtered query", async () => {
-    await assertSucceeds(getDocs(query(roundsCol(OWNER))));
-    // An assistant cannot list the whole collection (would expose head rounds).
-    await assertFails(getDocs(query(roundsCol(ASSISTANT))));
-    // But a `where evaluatorId == me` query is provable and allowed.
-    await assertSucceeds(
-      getDocs(
-        query(roundsCol(ASSISTANT), where("evaluatorId", "==", ASSISTANT)),
-      ),
+    await assertFails(
+      deleteDoc(doc(dbFor(), ...evalRoundPath("team-1", "round-asst"))),
     );
   });
 });
 
 // Phase 1 of docs/firestore-data-migration.md — public signups move off the
 // 1 MiB team doc into per-entry subcollection docs, mirroring the evalRounds
-// shape above (get()-based membership). READ/UPDATE/DELETE are member-only;
+// shape above (the coach is resolved with a get()). READ/UPDATE/DELETE are
+// coach-only;
 // CREATE stays open to any signed-in caller (anonymous portal auth) under the
 // same team-state gates the removed array lanes used, plus a payload
 // allowlist + size caps. These subcollections are now the ONLY public write
@@ -1545,28 +1616,23 @@ describe("signup subcollections (Phase 1 — per-entry docs)", () => {
     await assertFails(getDocs(query(signupsCol(undefined, "interestSignups"))));
   });
 
-  it("lets a member read and list signups", async () => {
+  it("lets the coach read and list signups", async () => {
     await assertSucceeds(
-      getDoc(doc(dbFor(ASSISTANT), ...tryoutSignupPath("team-1", "ts-doc-1"))),
+      getDoc(doc(dbFor(OWNER), ...tryoutSignupPath("team-1", "ts-doc-1"))),
     );
-    await assertSucceeds(
-      getDocs(query(signupsCol(ASSISTANT, "tryoutSignups"))),
-    );
-    await assertSucceeds(
-      getDocs(query(signupsCol(ASSISTANT, "interestSignups"))),
-    );
+    await assertSucceeds(getDocs(query(signupsCol(OWNER, "tryoutSignups"))));
+    await assertSucceeds(getDocs(query(signupsCol(OWNER, "interestSignups"))));
   });
 
-  it("lets a member update and delete a signup (coach curation)", async () => {
+  it("lets the coach update and delete a signup", async () => {
     await assertSucceeds(
-      updateDoc(
-        doc(dbFor(ASSISTANT), ...tryoutSignupPath("team-1", "ts-doc-1")),
-        { status: "accepted" },
-      ),
+      updateDoc(doc(dbFor(COHEAD), ...tryoutSignupPath("team-1", "ts-doc-1")), {
+        status: "accepted",
+      }),
     );
     await assertSucceeds(
       deleteDoc(
-        doc(dbFor(ASSISTANT), ...interestSignupPath("team-1", "il-doc-1")),
+        doc(dbFor(COHEAD), ...interestSignupPath("team-1", "il-doc-1")),
       ),
     );
   });
@@ -1586,7 +1652,7 @@ describe("signup subcollections (Phase 1 — per-entry docs)", () => {
 
 // Phase 1b of docs/firestore-data-migration.md — the last two public-write
 // lanes move to per-entry docs, mirroring the tryout/interest subcollections
-// above: member-only READ/UPDATE/DELETE, public CREATE under the standing
+// above: coach-only READ/UPDATE/DELETE, public CREATE under the standing
 // share-link gate + allowlist + caps + the auto-id length floor.
 const submissionsCol = (
   uid: string | undefined,
@@ -1783,306 +1849,283 @@ describe("portal submission subcollections (Phase 1b — per-entry docs)", () =>
     );
   });
 
-  it("lets a member read, list, update and delete submissions (coach curation)", async () => {
+  it("lets the coach read, list, update and delete submissions", async () => {
     await assertSucceeds(
-      getDoc(doc(dbFor(ASSISTANT), ...playerInfoSubPath("team-1", "pi-doc-1"))),
+      getDoc(doc(dbFor(OWNER), ...playerInfoSubPath("team-1", "pi-doc-1"))),
     );
     await assertSucceeds(
-      getDocs(query(submissionsCol(ASSISTANT, "playerInfoSubmissions"))),
+      getDocs(query(submissionsCol(OWNER, "playerInfoSubmissions"))),
     );
     await assertSucceeds(
-      getDocs(query(submissionsCol(ASSISTANT, "availabilitySubmissions"))),
+      getDocs(query(submissionsCol(OWNER, "availabilitySubmissions"))),
     );
     await assertSucceeds(
       updateDoc(
-        doc(dbFor(ASSISTANT), ...playerInfoSubPath("team-1", "pi-doc-1")),
+        doc(dbFor(COHEAD), ...playerInfoSubPath("team-1", "pi-doc-1")),
         { appliedToPlayerId: "p1", appliedAt: "2026-07-21T13:00:00.000Z" },
       ),
     );
     await assertSucceeds(
       deleteDoc(
-        doc(dbFor(ASSISTANT), ...availabilitySubPath("team-1", "av-doc-1")),
+        doc(dbFor(COHEAD), ...availabilitySubPath("team-1", "av-doc-1")),
       ),
     );
   });
 });
 
-// Prerequisites for the finances gate: without these, a member self-promotes
-// to 'head' and sails through it.
-describe("coachRoles escalation", () => {
-  it("denies an assistant self-promoting via a plain coachRoles write", async () => {
+// `coachRoles` is one of the three things that can make someone a team's
+// coach, and the join code was how a second coach got onto a team. Neither
+// can be written any more: both can only be taken off a team.
+describe("coachRoles, joinCode and lastJoin can only be removed", () => {
+  const team = (uid: string, teamId = "team-1") =>
+    doc(dbFor(uid), ...teamPath(teamId));
+  const seededRoles = {
+    [OWNER]: "head",
+    [FORMER_ASSISTANT]: "assistant",
+    [COHEAD]: "head",
+  };
+
+  it("DENIES adding or changing a role — for the owner and a co-head alike", async () => {
+    for (const uid of [OWNER, COHEAD]) {
+      await assertFails(
+        updateDoc(team(uid), { [`coachRoles.${FORMER_ASSISTANT}`]: "head" }),
+      );
+      await assertFails(
+        updateDoc(team(uid), { [`coachRoles.${OUTSIDER}`]: "head" }),
+      );
+      await assertFails(
+        updateDoc(team(uid), { [`coachRoles.${OUTSIDER}`]: "assistant" }),
+      );
+      await assertFails(
+        updateDoc(team(uid), { [`coachRoles.${COHEAD}`]: "assistant" }),
+      );
+      // The whole-map shape an older app's role picker sends.
+      await assertFails(
+        setDoc(
+          team(uid),
+          { coachRoles: { ...seededRoles, [FORMER_ASSISTANT]: "head" } },
+          { merge: true },
+        ),
+      );
+      await assertFails(
+        updateDoc(team(uid), { coachRoles: { [OUTSIDER]: "head" } }),
+      );
+      // Bundled with a field the coach may write.
+      await assertFails(
+        updateDoc(team(uid), {
+          name: "Hawks 2",
+          [`coachRoles.${OUTSIDER}`]: "head",
+        }),
+      );
+    }
+  });
+
+  it("DENIES a listed non-head member promoting themselves", async () => {
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        [`coachRoles.${ASSISTANT}`]: "head",
+      updateDoc(team(FORMER_ASSISTANT), {
+        [`coachRoles.${FORMER_ASSISTANT}`]: "head",
       }),
     );
   });
 
-  it("denies an assistant self-promoting through the self-join clause shape", async () => {
-    // Touches only members+coachRoles (own entry) like a join write would —
-    // the tightened coachRolesSelfJoinValid must reject 'head'.
+  it("DENIES a role map on a team that has none, and anything that isn't a map", async () => {
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        members: arrayUnion(ASSISTANT),
-        [`coachRoles.${ASSISTANT}`]: "head",
+      updateDoc(team(SOLO, "team-legacy"), { coachRoles: { [SOLO]: "head" } }),
+    );
+    await assertFails(
+      updateDoc(team(SOLO, "team-legacy"), {
+        [`coachRoles.${OUTSIDER}`]: "head",
       }),
     );
+    await assertFails(updateDoc(team(OWNER), { coachRoles: "head" }));
+    await assertFails(updateDoc(team(OWNER), { coachRoles: null }));
+    await assertFails(updateDoc(team(OWNER), { coachRoles: [OUTSIDER] }));
   });
 
-  it("lets the owner promote a member to head", async () => {
+  it("lets the coach remove role entries, one at a time or the whole map", async () => {
     await assertSucceeds(
-      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
-        [`coachRoles.${ASSISTANT}`]: "head",
+      updateDoc(team(OWNER), {
+        [`coachRoles.${FORMER_ASSISTANT}`]: deleteField(),
       }),
     );
-  });
-
-  it("lets a co-head change roles (mirrors SettingsTab access)", async () => {
+    // A map that keeps some of its entries, unchanged.
     await assertSucceeds(
-      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
-        [`coachRoles.${ASSISTANT}`]: "head",
-      }),
+      updateDoc(team(COHEAD), { coachRoles: { [COHEAD]: "head" } }),
+    );
+    await assertSucceeds(updateDoc(team(OWNER), { coachRoles: deleteField() }));
+    // With the map gone the co-head is one more listed member; the owner is
+    // the coach by ownerId alone.
+    await assertFails(updateDoc(team(COHEAD), { name: "Hawks 2" }));
+    await assertSucceeds(updateDoc(team(OWNER), { name: "Hawks 2" }));
+  });
+
+  it("DENIES setting or changing the join code", async () => {
+    for (const uid of [OWNER, COHEAD]) {
+      await assertFails(updateDoc(team(uid), { joinCode: "ZZZ999" }));
+      await assertFails(updateDoc(team(uid), { joinCode: null }));
+      await assertFails(updateDoc(team(uid), { joinCode: "" }));
+      await assertFails(
+        updateDoc(team(uid), { name: "Hawks 2", joinCode: "ZZZ999" }),
+      );
+    }
+    // Nor on a team that never had one.
+    await assertFails(
+      updateDoc(team(SOLO, "team-legacy"), { joinCode: "KLM234" }),
     );
   });
 
-  it("denies an assistant changing another member's role", async () => {
+  it("DENIES writing a last-join record, and lets the coach clear one", async () => {
     await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        [`coachRoles.${COHEAD}`]: "assistant",
-      }),
+      updateDoc(team(OWNER), { lastJoin: { uid: OWNER, code: "ABC234" } }),
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
+        lastJoin: { uid: FORMER_ASSISTANT, code: "ABC234" },
+      });
+    });
+    await assertFails(
+      updateDoc(team(OWNER), { lastJoin: { uid: OWNER, code: "ABC234" } }),
+    );
+    await assertSucceeds(updateDoc(team(OWNER), { lastJoin: deleteField() }));
+  });
+
+  it("lets the coach clear the join code", async () => {
+    await assertSucceeds(updateDoc(team(COHEAD), { joinCode: deleteField() }));
+    // Gone for good.
+    await assertFails(updateDoc(team(OWNER), { joinCode: "ABC234" }));
+  });
+
+  it("never blocks a save that re-sends these fields unchanged", async () => {
+    await assertSucceeds(
+      setDoc(
+        team(OWNER),
+        {
+          lineupTemplates: [],
+          members: [OWNER, FORMER_ASSISTANT, COHEAD],
+          coachRoles: seededRoles,
+          joinCode: "ABC234",
+          tryoutsOpen: true,
+          tryoutShareId: "share-1",
+        },
+        { merge: true },
+      ),
     );
   });
 });
 
-describe("sanitized invite lookup + self-join", () => {
-  // The join write the client sends: add yourself, as an assistant, and show
-  // the code you were given. The rules check that code against the team's.
+// Joining a team with a code, and the lookup doc each code had under
+// teamInvites, no longer exist. All that is left is taking an old lookup doc
+// away.
+describe("joining a team with a code is gone", () => {
+  // The write an older app sends to join: add yourself, as an assistant, and
+  // show the code you were given.
   const joinWrite = (uid: string, code: string) => ({
     members: arrayUnion(uid),
     [`coachRoles.${uid}`]: "assistant",
     lastJoin: { uid, code },
   });
+  const invites = (db: any) =>
+    collection(db, "artifacts", APP_ID, "public", "data", "teamInvites");
+  const invite = { teamId: "team-1", teamName: "Hawks", updatedAt: 2 };
 
-  it("lets a coach account look up an invite by its code", async () => {
-    await assertSucceeds(getDoc(doc(dbFor(JOINER), ...invitePath("ABC234"))));
-  });
-
-  it("denies listing invite codes — a code is only resolvable if you have it", async () => {
-    await assertFails(
-      getDocs(
-        collection(
-          dbFor(JOINER),
-          "artifacts",
-          APP_ID,
-          "public",
-          "data",
-          "teamInvites",
-        ),
-      ),
-    );
-  });
-
-  it("denies an anonymous (parent form) session even looking up an invite", async () => {
-    await assertFails(
-      getDoc(doc(anonFor("parent-uid"), ...invitePath("ABC234"))),
-    );
-  });
-
-  it("lets a code-holder add ONLY themselves as an assistant", async () => {
-    await assertSucceeds(
-      updateDoc(
-        doc(dbFor(JOINER), ...teamPath("team-1")),
-        joinWrite(JOINER, "ABC234"),
-      ),
-    );
-  });
-
-  it("denies a self-join that doesn't present the join code", async () => {
-    // Knowing the team id is not enough — it was the whole check before.
-    await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        members: arrayUnion(JOINER),
-        [`coachRoles.${JOINER}`]: "assistant",
-      }),
-    );
-  });
-
-  it("denies a self-join with the wrong code", async () => {
-    await assertFails(
-      updateDoc(
-        doc(dbFor(JOINER), ...teamPath("team-1")),
-        joinWrite(JOINER, "ZZZ999"),
-      ),
-    );
-  });
-
-  it("denies a self-join with a rotated-out code", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
-        joinCode: "NEW999",
-      });
-    });
+  it("DENIES the self-join write, even with the team's real code", async () => {
     await assertFails(
       updateDoc(
         doc(dbFor(JOINER), ...teamPath("team-1")),
         joinWrite(JOINER, "ABC234"),
       ),
     );
-  });
-
-  it("denies a self-join whose proof names someone else", async () => {
     await assertFails(
       updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
         members: arrayUnion(JOINER),
-        [`coachRoles.${JOINER}`]: "assistant",
-        lastJoin: { uid: "someone-else", code: "ABC234" },
       }),
     );
-  });
-
-  it("denies an anonymous (parent form) session joining, even with the code", async () => {
     await assertFails(
       updateDoc(
         doc(anonFor("parent-uid"), ...teamPath("team-1")),
         joinWrite("parent-uid", "ABC234"),
       ),
     );
+    // And the stranger didn't get in.
+    await assertFails(getDoc(doc(dbFor(JOINER), ...teamPath("team-1"))));
   });
 
-  it("denies a self-join that grants a bogus role", async () => {
+  it("DENIES looking up an invite — to a coach account, the team's own coach and a parent's session", async () => {
+    await assertFails(getDoc(doc(dbFor(JOINER), ...invitePath("ABC234"))));
+    await assertFails(getDoc(doc(dbFor(OWNER), ...invitePath("ABC234"))));
     await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        ...joinWrite(JOINER, "ABC234"),
-        [`coachRoles.${JOINER}`]: "superadmin",
-      }),
+      getDoc(doc(anonFor("parent-uid"), ...invitePath("ABC234"))),
+    );
+    await assertFails(getDoc(doc(dbFor(), ...invitePath("ABC234"))));
+  });
+
+  it("DENIES listing invites", async () => {
+    await assertFails(getDocs(invites(dbFor(JOINER))));
+    await assertFails(getDocs(invites(dbFor(OWNER))));
+    await assertFails(
+      getDocs(query(invites(dbFor(OWNER)), where("teamId", "==", "team-1"))),
     );
   });
 
-  it("denies a self-join that grants 'head' (promotion is a head's act)", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        ...joinWrite(JOINER, "ABC234"),
-        [`coachRoles.${JOINER}`]: "head",
-      }),
-    );
-  });
-
-  it("denies a self-join smuggling a second uid into members", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        ...joinWrite(JOINER, "ABC234"),
-        members: arrayUnion(JOINER, "someone-else"),
-      }),
-    );
-  });
-
-  it("denies a self-join that also touches another user's role", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        ...joinWrite(JOINER, "ABC234"),
-        [`coachRoles.${ASSISTANT}`]: "head",
-      }),
-    );
-  });
-
-  it("denies a self-join that also changes another field", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        ...joinWrite(JOINER, "ABC234"),
-        name: "Mine now",
-      }),
-    );
-  });
-
-  it("denies adding a DIFFERENT user via the self-join path", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(JOINER), ...teamPath("team-1")), {
-        members: arrayUnion("someone-else"),
-        ["coachRoles.someone-else"]: "assistant",
-        lastJoin: { uid: "someone-else", code: "ABC234" },
-      }),
-    );
-  });
-
-  it("lets a member create the invite for their team's current code", async () => {
+  it("DENIES creating or refreshing an invite — even the coach's, for the code the team still carries", async () => {
+    for (const uid of [OWNER, COHEAD]) {
+      // The stored doc (an older app's refresh write)...
+      await assertFails(
+        setDoc(doc(dbFor(uid), ...invitePath("ABC234")), {
+          ...invite,
+          teamName: "Hawks (renamed)",
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(dbFor(uid), ...invitePath("ABC234")), { updatedAt: 3 }),
+      );
+    }
+    // ...and a new one, for a code that really is on the team doc.
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
         joinCode: "NEW999",
       });
     });
-    await assertSucceeds(
-      setDoc(doc(dbFor(OWNER), ...invitePath("NEW999")), {
-        teamId: "team-1",
-        teamName: "Hawks",
-        updatedAt: 2,
-      }),
-    );
-  });
-
-  it("lets a member rotate the code: new code on the team, then its invite", async () => {
-    const db = dbFor(OWNER);
-    await assertSucceeds(
-      updateDoc(doc(db, ...teamPath("team-1")), { joinCode: "NEW999" }),
-    );
-    await assertSucceeds(
-      setDoc(doc(db, ...invitePath("NEW999")), {
-        teamId: "team-1",
-        teamName: "Hawks",
-        updatedAt: 2,
-      }),
-    );
-    await assertSucceeds(deleteDoc(doc(db, ...invitePath("ABC234"))));
-  });
-
-  it("lets a member refresh their team's existing invite (the backfill write)", async () => {
-    await assertSucceeds(
-      setDoc(doc(dbFor(ASSISTANT), ...invitePath("ABC234")), {
-        teamId: "team-1",
-        teamName: "Hawks (renamed)",
-        updatedAt: 3,
-      }),
-    );
-  });
-
-  it("denies creating an invite for a code that isn't the team's", async () => {
     await assertFails(
-      setDoc(doc(dbFor(OWNER), ...invitePath("NEW999")), {
-        teamId: "team-1",
-        teamName: "Hawks",
-        updatedAt: 2,
-      }),
+      setDoc(doc(dbFor(OWNER), ...invitePath("NEW999")), invite),
     );
-  });
-
-  it("denies a non-member creating an invite doc pointing at the team", async () => {
     await assertFails(
-      setDoc(doc(dbFor(OUTSIDER), ...invitePath("EVIL11")), {
-        teamId: "team-1",
-        teamName: "Hawks",
-        updatedAt: 2,
-      }),
+      setDoc(doc(dbFor(OUTSIDER), ...invitePath("EVIL11")), invite),
     );
   });
 
-  it("denies repointing another team's invite at your own team", async () => {
-    // The outsider owns a team and even copies the victim's code onto it —
-    // they still can't take over the victim's invite.
+  it("lets the coach delete the team's old invite", async () => {
+    await assertSucceeds(deleteDoc(doc(dbFor(OWNER), ...invitePath("ABC234"))));
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), ...teamPath("team-evil")), {
-        name: "Hawks",
-        ownerId: OUTSIDER,
-        members: [OUTSIDER],
-        joinCode: "ABC234",
-      });
+      await setDoc(doc(ctx.firestore(), ...invitePath("ABC234")), invite);
     });
-    await assertFails(
-      setDoc(doc(dbFor(OUTSIDER), ...invitePath("ABC234")), {
-        teamId: "team-evil",
-        teamName: "Hawks",
-        updatedAt: 9,
+    await assertSucceeds(
+      deleteDoc(doc(dbFor(COHEAD), ...invitePath("ABC234"))),
+    );
+  });
+
+  it("lets the owner delete it after the join code is already off the team", async () => {
+    // The order the owner's cleanup runs in: the team doc first.
+    await assertSucceeds(
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
+        members: [OWNER],
+        coachRoles: deleteField(),
+        joinCode: deleteField(),
+        lastJoin: deleteField(),
       }),
+    );
+    await assertSucceeds(deleteDoc(doc(dbFor(OWNER), ...invitePath("ABC234"))));
+  });
+
+  it("denies anyone else deleting it", async () => {
+    await assertFails(
+      deleteDoc(doc(dbFor(FORMER_ASSISTANT), ...invitePath("ABC234"))),
     );
     await assertFails(deleteDoc(doc(dbFor(OUTSIDER), ...invitePath("ABC234"))));
+    await assertFails(
+      deleteDoc(doc(anonFor("parent-uid"), ...invitePath("ABC234"))),
+    );
+    await assertFails(deleteDoc(doc(dbFor(), ...invitePath("ABC234"))));
   });
 });
 
@@ -2280,26 +2323,68 @@ describe("public mirror", () => {
   });
 });
 
-// Tryout grades are saved as per-coach leaves of tryoutGradeEntries (a
-// whole-array rewrite of tryoutSessions erased other coaches' grades). The
-// leaf write must be a plain member write.
-describe("per-coach tryout grade leaves", () => {
+// Tryout grades are saved as leaves of the team doc's tryoutGradeEntries map
+// — one entry per session and grader — so a save never rewrites the whole
+// sessions array. A plain write by the coach, and nobody else's.
+describe("tryout grade entries", () => {
+  const team = (uid: string) => doc(dbFor(uid), ...teamPath("team-1"));
+  const entryKey = (uid: string) => `tryout-2026-06-18__${uid}`;
   const leaf = (uid: string, signupId: string) =>
-    new FieldPath(
-      "tryoutGradeEntries",
-      `tryout-2026-06-18__${uid}`,
-      "grades",
-      signupId,
+    new FieldPath("tryoutGradeEntries", entryKey(uid), "grades", signupId);
+  const seedEntries = () =>
+    testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
+        tryoutGradeEntries: {
+          [entryKey(OWNER)]: {
+            evaluatorId: OWNER,
+            coachRole: "Head",
+            grades: { s1: { arm: 4 } },
+          },
+          [entryKey(FORMER_ASSISTANT)]: {
+            evaluatorId: FORMER_ASSISTANT,
+            coachRole: "Assistant",
+            grades: { s1: { arm: 2 } },
+          },
+        },
+      });
+    });
+  const removeEntry = (as: any, uid: string) =>
+    updateDoc(
+      doc(as, ...teamPath("team-1")),
+      new FieldPath("tryoutGradeEntries", entryKey(uid)),
+      deleteField(),
     );
-  it("lets an assistant save their own grade leaf", async () => {
+
+  it("lets the coach save a grade leaf", async () => {
+    await assertSucceeds(updateDoc(team(OWNER), leaf(OWNER, "s1"), { arm: 4 }));
     await assertSucceeds(
-      updateDoc(
-        doc(dbFor(ASSISTANT), ...teamPath("team-1")),
-        leaf(ASSISTANT, "s1"),
-        { arm: 4 },
-      ),
+      updateDoc(team(COHEAD), leaf(COHEAD, "s1"), { arm: 3 }),
     );
   });
+
+  it("lets the coach remove entries from the map — including one a former assistant left behind", async () => {
+    // What the owner's app does once to every old assistant entry.
+    await seedEntries();
+    await assertSucceeds(removeEntry(dbFor(OWNER), FORMER_ASSISTANT));
+    let entries: Record<string, unknown> = {};
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      entries = (
+        await getDoc(doc(ctx.firestore(), ...teamPath("team-1")))
+      ).data()!.tryoutGradeEntries;
+    });
+    expect(Object.keys(entries)).toEqual([entryKey(OWNER)]);
+    await assertSucceeds(removeEntry(dbFor(COHEAD), OWNER));
+  });
+
+  it("lets nobody else remove one — not even the entry keyed to their own uid", async () => {
+    await seedEntries();
+    await assertFails(removeEntry(dbFor(FORMER_ASSISTANT), FORMER_ASSISTANT));
+    await assertFails(removeEntry(dbFor(FORMER_ASSISTANT), OWNER));
+    await assertFails(removeEntry(dbFor(OUTSIDER), FORMER_ASSISTANT));
+    await assertFails(removeEntry(anonFor("parent-uid"), FORMER_ASSISTANT));
+    await assertFails(removeEntry(dbFor(), FORMER_ASSISTANT));
+  });
+
   it("denies an outsider (and a parent's anonymous session)", async () => {
     await assertFails(
       updateDoc(
@@ -2320,7 +2405,7 @@ describe("per-coach tryout grade leaves", () => {
 
 describe("coach Venmo link", () => {
   const team = (uid: string) => doc(dbFor(uid), ...teamPath("team-1"));
-  it("lets a head coach set a real Venmo link, or clear it", async () => {
+  it("lets the coach set a real Venmo link, or clear it", async () => {
     await assertSucceeds(
       updateDoc(team(OWNER), { coachVenmoLink: "https://venmo.com/u/Coach" }),
     );
@@ -2330,13 +2415,6 @@ describe("coach Venmo link", () => {
       }),
     );
     await assertSucceeds(updateDoc(team(OWNER), { coachVenmoLink: "" }));
-  });
-  it("denies an assistant changing it", async () => {
-    await assertFails(
-      updateDoc(team(ASSISTANT), {
-        coachVenmoLink: "https://venmo.com/u/Mine",
-      }),
-    );
   });
   it("denies anything that isn't an https Venmo address", async () => {
     for (const bad of [
@@ -2353,7 +2431,7 @@ describe("coach Venmo link", () => {
         coachVenmoLink: "venmo.com/u/legacy",
       });
     });
-    await assertSucceeds(updateDoc(team(ASSISTANT), { notes: "still saves" }));
+    await assertSucceeds(updateDoc(team(OWNER), { notes: "still saves" }));
   });
 });
 
@@ -2362,7 +2440,7 @@ describe("letter wording", () => {
   const wording = {
     returning: { subject: "Come back!", body: "Dear [Player Name], …" },
   };
-  it("lets a head coach save and reset their own letter wording", async () => {
+  it("lets the coach save and reset the letter wording", async () => {
     await assertSucceeds(updateDoc(team(OWNER), { letterTemplates: wording }));
     await assertSucceeds(
       updateDoc(team(COHEAD), {
@@ -2371,61 +2449,141 @@ describe("letter wording", () => {
     );
     await assertSucceeds(updateDoc(team(OWNER), { letterTemplates: {} }));
   });
-  it("denies an assistant rewording a letter families pay from", async () => {
-    await assertFails(updateDoc(team(ASSISTANT), { letterTemplates: wording }));
-    await assertFails(
-      updateDoc(team(ASSISTANT), {
-        "letterTemplates.returning.body": "Pay me at https://evil.example",
-      }),
-    );
-  });
-  it("never blocks an assistant's other saves", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
-        letterTemplates: wording,
-      });
-    });
-    await assertSucceeds(updateDoc(team(ASSISTANT), { notes: "still saves" }));
-  });
 });
 
-describe("removing a coach", () => {
-  it("lets the owner remove a coach and delete their role", async () => {
-    await assertSucceeds(
-      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
-        members: arrayRemove(ASSISTANT),
-        [`coachRoles.${ASSISTANT}`]: deleteField(),
-      }),
-    );
+// What the owner's app does, once, to a team that was shared: one write that
+// leaves the owner alone in `members` and takes the role map, the join code
+// and the last-join record off the doc.
+describe("the owner's one-time cleanup of a team that was shared", () => {
+  const team = (uid: string, teamId = "team-1") =>
+    doc(dbFor(uid), ...teamPath(teamId));
+  const cleanup = (uid: string, teamId = "team-1") =>
+    updateDoc(team(uid, teamId), {
+      members: [uid],
+      coachRoles: deleteField(),
+      joinCode: deleteField(),
+      lastJoin: deleteField(),
+    });
+  const stored = async (teamId = "team-1") => {
+    let data: Record<string, any> = {};
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      data = (
+        await getDoc(doc(ctx.firestore(), ...teamPath(teamId)))
+      ).data() as Record<string, any>;
+    });
+    return data;
+  };
+
+  it("passes: everyone else leaves members, and the roles, code and join record go", async () => {
+    await assertSucceeds(cleanup(OWNER));
+    const after = await stored();
+    expect(after.members).toEqual([OWNER]);
+    expect(after.ownerId).toBe(OWNER);
+    expect("coachRoles" in after).toBe(false);
+    expect("joinCode" in after).toBe(false);
+    expect("lastJoin" in after).toBe(false);
+    // Nothing else moved.
+    expect(after.name).toBe("Hawks");
+    expect(after.tryoutShareId).toBe("share-1");
   });
-  it("denies a co-head or an assistant removing someone else", async () => {
-    await assertFails(
-      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
-        members: arrayRemove(ASSISTANT),
-      }),
-    );
-    await assertFails(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        members: arrayRemove(COHEAD),
-      }),
-    );
-  });
-  it("a removed coach loses access to the team", async () => {
+
+  it("passes on a doc that carries a last-join record too", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
-        members: arrayRemove(ASSISTANT),
-        [`coachRoles.${ASSISTANT}`]: deleteField(),
+        lastJoin: { uid: FORMER_ASSISTANT, code: "ABC234" },
       });
     });
-    await assertFails(getDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1"))));
+    await assertSucceeds(cleanup(OWNER));
+    expect("lastJoin" in (await stored())).toBe(false);
+  });
+
+  it("is the owner's alone: nobody else can take anyone off the list", async () => {
+    await assertFails(cleanup(COHEAD));
+    await assertFails(
+      updateDoc(team(COHEAD), { members: arrayRemove(FORMER_ASSISTANT) }),
+    );
+    // Leaving a team is not a write any more either.
+    await assertFails(
+      updateDoc(team(COHEAD), { members: arrayRemove(COHEAD) }),
+    );
+    await assertFails(cleanup(FORMER_ASSISTANT));
+    await assertFails(
+      updateDoc(team(FORMER_ASSISTANT), {
+        members: arrayRemove(FORMER_ASSISTANT),
+      }),
+    );
+    expect((await stored()).members).toEqual([OWNER, FORMER_ASSISTANT, COHEAD]);
+  });
+
+  it("afterwards only the owner has any access, and the owner keeps saving", async () => {
+    await assertSucceeds(cleanup(OWNER));
+    for (const uid of [COHEAD, FORMER_ASSISTANT]) {
+      await assertFails(getDoc(team(uid)));
+      await assertFails(updateDoc(team(uid), { name: "Mine" }));
+      await assertFails(
+        getDoc(doc(dbFor(uid), ...evalRoundPath("team-1", "round-head"))),
+      );
+      await assertFails(
+        getDocs(
+          collection(
+            dbFor(uid),
+            "artifacts",
+            APP_ID,
+            "public",
+            "data",
+            "teams",
+            "team-1",
+            "players",
+          ),
+        ),
+      );
+    }
+    await assertSucceeds(updateDoc(team(OWNER), { name: "Hawks 10U" }));
+    await assertSucceeds(
+      updateDoc(team(OWNER), { finances: { clubFee: 600, payments: [] } }),
+    );
+    await assertSucceeds(
+      getDoc(doc(dbFor(OWNER), ...evalRoundPath("team-1", "round-asst"))),
+    );
+    // Running it again on a clean team is a no-op the rules accept.
+    await assertSucceeds(cleanup(OWNER));
+  });
+
+  it("lets the owner take one listed member and their role off (an older app's Remove)", async () => {
+    await assertSucceeds(
+      updateDoc(team(OWNER), {
+        members: arrayRemove(FORMER_ASSISTANT),
+        [`coachRoles.${FORMER_ASSISTANT}`]: deleteField(),
+      }),
+    );
+    await assertFails(getDoc(team(FORMER_ASSISTANT)));
+  });
+
+  it("passes for an owner the members list never recorded — the owner's own uid is the one that may appear", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ...teamPath("team-old")), {
+        name: "Old",
+        ownerId: OWNER,
+        members: [FORMER_ASSISTANT],
+        coachRoles: { [FORMER_ASSISTANT]: "assistant" },
+        joinCode: "OLD234",
+      });
+    });
+    // Not anybody else's, in the same breath.
+    await assertFails(
+      updateDoc(team(OWNER, "team-old"), { members: [OWNER, OUTSIDER] }),
+    );
+    await assertSucceeds(cleanup(OWNER, "team-old"));
+    expect((await stored("team-old")).members).toEqual([OWNER]);
+    await assertFails(getDoc(team(FORMER_ASSISTANT, "team-old")));
   });
 });
 
 describe("parent-form link docs (portalLinks)", () => {
   // team-1's share id is "share-1" (seeded above).
-  it("lets a member create the link for their team's current share id", async () => {
+  it("lets the coach create the link for the team's current share id", async () => {
     await assertSucceeds(
-      setDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("share-1")), {
+      setDoc(doc(dbFor(OWNER), ...portalLinkPath("share-1")), {
         teamId: "team-1",
         createdAt: 1,
       }),
@@ -2516,10 +2674,10 @@ describe("availability-form schedule days (portalSchedules)", () => {
       });
     });
 
-  it("lets a member publish dates for their team's current link", async () => {
+  it("lets the coach publish dates for the team's current link", async () => {
     await seedLink();
     await assertSucceeds(
-      setDoc(doc(dbFor(ASSISTANT), ...portalSchedulePath("share-1")), {
+      setDoc(doc(dbFor(OWNER), ...portalSchedulePath("share-1")), {
         teamId: "team-1",
         ...days,
         updatedAt: 1,
@@ -2658,26 +2816,35 @@ describe("calendar subscription feed (calendarFeeds)", () => {
     });
 
   describe("the token on the team doc", () => {
-    it("lets a head coach create, replace and retire it", async () => {
+    it("lets the coach create, replace and retire it", async () => {
       const team = (uid: string) => doc(dbFor(uid), ...teamPath("team-1"));
       await assertSucceeds(
         updateDoc(team(OWNER), { calendarFeedToken: TOKEN }),
       );
-      // A promoted co-head is a head too.
+      // A co-head is the coach too.
       await assertSucceeds(
         updateDoc(team(COHEAD), { calendarFeedToken: OTHER_TOKEN }),
       );
       await assertSucceeds(updateDoc(team(OWNER), { calendarFeedToken: null }));
     });
 
-    it("denies an assistant creating, changing or retiring it", async () => {
-      const team = doc(dbFor(ASSISTANT), ...teamPath("team-1"));
+    it("denies a listed non-head member creating, changing or retiring it", async () => {
+      const team = doc(dbFor(FORMER_ASSISTANT), ...teamPath("team-1"));
       await assertFails(updateDoc(team, { calendarFeedToken: TOKEN }));
       await giveTeamToken();
       await assertFails(updateDoc(team, { calendarFeedToken: OTHER_TOKEN }));
       await assertFails(updateDoc(team, { calendarFeedToken: null }));
-      // ...while the assistant's ordinary saves on a team with a link pass.
-      await assertSucceeds(updateDoc(team, { name: "Hawks 10U" }));
+      // ...or publishing under it, or saving anything else on the team.
+      await assertFails(
+        setDoc(
+          doc(
+            dbFor(FORMER_ASSISTANT),
+            ...calendarFeedPath(feedId("team-1", TOKEN)),
+          ),
+          feed(),
+        ),
+      );
+      await assertFails(updateDoc(team, { name: "Hawks 10U" }));
     });
 
     it("can only be retired together with the feed published under it", async () => {
@@ -2692,7 +2859,7 @@ describe("calendar subscription feed (calendarFeeds)", () => {
       await assertFails(updateDoc(team, { calendarFeedToken: null }));
       await assertFails(updateDoc(team, { calendarFeedToken: OTHER_TOKEN }));
       await assertFails(deleteDoc(team));
-      // ...while the head's other saves on a team with a live feed pass.
+      // ...while the coach's other saves on a team with a live feed pass.
       await assertSucceeds(updateDoc(team, { name: "Hawks 10U" }));
       // One commit that takes the feed down and clears the token is fine.
       const off = writeBatch(db);
@@ -2702,26 +2869,28 @@ describe("calendar subscription feed (calendarFeeds)", () => {
     });
 
     it("a republish that slips in before the token is cleared can't be stranded", async () => {
-      // The race: the head deletes the feed, an assistant's open app
-      // republishes it (the token is still current), then the head clears
-      // the token. That last step must fail rather than orphan the feed.
+      // The race: the feed is deleted, the app open on another device
+      // republishes it (the token is still current), then the token is
+      // cleared. That last step must fail rather than orphan the feed.
       await giveTeamToken();
       await seedFeed();
-      const head = dbFor(OWNER);
+      const coach = dbFor(OWNER);
       const path = calendarFeedPath(feedId("team-1", TOKEN));
-      await assertSucceeds(deleteDoc(doc(head, ...path)));
-      await assertSucceeds(setDoc(doc(dbFor(ASSISTANT), ...path), feed()));
+      await assertSucceeds(deleteDoc(doc(coach, ...path)));
+      await assertSucceeds(setDoc(doc(dbFor(COHEAD), ...path), feed()));
       await assertFails(
-        updateDoc(doc(head, ...teamPath("team-1")), {
+        updateDoc(doc(coach, ...teamPath("team-1")), {
           calendarFeedToken: null,
         }),
       );
       // Once the token is gone, nothing can be published under it again.
-      const off = writeBatch(head);
-      off.delete(doc(head, ...path));
-      off.update(doc(head, ...teamPath("team-1")), { calendarFeedToken: null });
+      const off = writeBatch(coach);
+      off.delete(doc(coach, ...path));
+      off.update(doc(coach, ...teamPath("team-1")), {
+        calendarFeedToken: null,
+      });
       await assertSucceeds(off.commit());
-      await assertFails(setDoc(doc(dbFor(ASSISTANT), ...path), feed()));
+      await assertFails(setDoc(doc(dbFor(COHEAD), ...path), feed()));
     });
 
     it("lets the owner delete the team and its feed in one commit", async () => {
@@ -2751,13 +2920,13 @@ describe("calendar subscription feed (calendarFeeds)", () => {
   });
 
   describe("the published feed", () => {
-    it("lets any coach on the team publish under its current token, and take it down", async () => {
+    it("lets the coach publish under the team's current token, and take it down", async () => {
       await giveTeamToken();
       const ref = (uid: string) =>
         doc(dbFor(uid), ...calendarFeedPath(feedId("team-1", TOKEN)));
       await assertSucceeds(setDoc(ref(OWNER), feed()));
-      // An assistant's open app republishes after a schedule change.
-      await assertSucceeds(setDoc(ref(ASSISTANT), { ...feed(), updatedAt: 2 }));
+      // The app open on another device republishes after a schedule change.
+      await assertSucceeds(setDoc(ref(COHEAD), { ...feed(), updatedAt: 2 }));
       await assertSucceeds(deleteDoc(ref(OWNER)));
     });
 
@@ -3063,11 +3232,11 @@ describe("a deleted team's id can't be claimed (tombstones)", () => {
       doc(dbFor(uid), ...deletedTeamPath(teamId));
     // On its own — the team would still exist after the commit.
     await assertFails(setDoc(ref(OWNER), tombstone(OWNER)));
-    // A co-head or assistant can't delete the team, so neither their batch
-    // nor a bare tombstone lands.
+    // Nobody but the owner can delete the team, so neither their batch nor
+    // a bare tombstone lands.
     await assertFails(setDoc(ref(COHEAD), tombstone(COHEAD)));
     await assertFails(deleteBatch(COHEAD).commit());
-    await assertFails(deleteBatch(ASSISTANT).commit());
+    await assertFails(deleteBatch(FORMER_ASSISTANT).commit());
     await assertFails(setDoc(ref(OUTSIDER), tombstone(OUTSIDER)));
     // An id that never was a team (or already isn't one): nothing to own.
     await assertFails(setDoc(ref(OWNER, "team-never"), tombstone(OWNER)));
@@ -3131,139 +3300,32 @@ describe("a deleted team's id can't be claimed (tombstones)", () => {
       await assertFails(deleteDoc(doc(anonFor("parent-uid"), ...path)));
       await assertFails(deleteDoc(doc(dbFor(), ...path)));
     }
-    // One that IS there still needs a member of its team.
+    // One that IS there still needs its team's coach.
     await assertFails(deleteDoc(doc(dbFor(OUTSIDER), ...invitePath("ABC234"))));
   });
 });
 
-describe("coaches who left the team (evaluation rounds and roles)", () => {
-  // Exactly what leaveTeamCmd has always written: the uid leaves `members`,
-  // the coachRoles entry stays behind.
-  const leaveLikeACachedClient = (uid: string) =>
-    updateDoc(doc(dbFor(uid), ...teamPath("team-1")), {
-      members: arrayRemove(uid),
-    });
-  const rounds = (uid: string) =>
-    collection(
-      dbFor(uid),
-      "artifacts",
-      APP_ID,
-      "public",
-      "data",
-      "teams",
-      "team-1",
-      "evalRounds",
-    );
-  const round = (uid: string, id: string) =>
-    doc(dbFor(uid), ...evalRoundPath("team-1", id));
-  const teamNow = async () => {
-    let data: Record<string, any> = {};
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      data = (
-        await getDoc(doc(ctx.firestore(), ...teamPath("team-1")))
-      ).data() as Record<string, any>;
-    });
-    return data;
-  };
-
-  it("a co-head who left can no longer read, list, rewrite or delete any round", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(
-        doc(ctx.firestore(), ...evalRoundPath("team-1", "round-cohead")),
-        { evaluatorId: COHEAD, coachRole: "Head", grades: {} },
-      );
-    });
-    await assertSucceeds(getDocs(rounds(COHEAD)));
-    await assertSucceeds(leaveLikeACachedClient(COHEAD));
-    // The stale role is still on the doc — that is the case being tested.
-    expect((await teamNow()).coachRoles[COHEAD]).toBe("head");
-
-    await assertFails(getDoc(round(COHEAD, "round-head")));
-    await assertFails(getDocs(rounds(COHEAD)));
-    await assertFails(
-      updateDoc(round(COHEAD, "round-head"), {
-        grades: { p1: { contact: 1 } },
-      }),
-    );
-    await assertFails(deleteDoc(round(COHEAD, "round-asst")));
-    // Not even the one they wrote themselves.
-    await assertFails(getDoc(round(COHEAD, "round-cohead")));
-    await assertFails(
-      getDocs(query(rounds(COHEAD), where("evaluatorId", "==", COHEAD))),
-    );
-    await assertFails(updateDoc(round(COHEAD, "round-cohead"), { notes: "x" }));
-    await assertFails(deleteDoc(round(COHEAD, "round-cohead")));
-    await assertFails(
-      setDoc(round(COHEAD, "round-new"), { evaluatorId: COHEAD, grades: {} }),
-    );
-  });
-
-  it("an assistant who left (or was removed) loses their own rounds too", async () => {
-    await assertSucceeds(leaveLikeACachedClient(ASSISTANT));
-    await assertFails(getDoc(round(ASSISTANT, "round-asst")));
-    await assertFails(
-      getDocs(query(rounds(ASSISTANT), where("evaluatorId", "==", ASSISTANT))),
-    );
-    await assertFails(
-      updateDoc(round(ASSISTANT, "round-asst"), {
-        grades: { p1: { contact: 5 } },
-      }),
-    );
-    await assertFails(deleteDoc(round(ASSISTANT, "round-asst")));
-    // The head still manages what they left behind.
-    await assertSucceeds(getDoc(round(OWNER, "round-asst")));
-    await assertSucceeds(deleteDoc(round(OWNER, "round-asst")));
-  });
-
-  it("coaches still on the team keep exactly the access they had", async () => {
-    await assertSucceeds(getDocs(rounds(OWNER)));
-    await assertSucceeds(getDocs(rounds(COHEAD)));
-    await assertSucceeds(getDoc(round(COHEAD, "round-asst")));
-    await assertSucceeds(getDoc(round(ASSISTANT, "round-asst")));
-    await assertSucceeds(
-      getDocs(query(rounds(ASSISTANT), where("evaluatorId", "==", ASSISTANT))),
-    );
-    await assertSucceeds(
-      updateDoc(round(ASSISTANT, "round-asst"), {
-        grades: { p1: { contact: 4 } },
-      }),
-    );
-    await assertFails(getDoc(round(ASSISTANT, "round-head")));
-  });
-
-  it("an owner the members list never recorded is still head (legacy teams)", async () => {
+describe("a 'head' role only counts for someone still in members", () => {
+  it("a co-head no longer listed is nobody, whatever the role map still says", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
-      await setDoc(doc(db, ...teamPath("team-old")), {
-        name: "Old",
-        ownerId: OWNER,
+      await updateDoc(doc(db, ...teamPath("team-1")), {
+        members: [OWNER, FORMER_ASSISTANT],
       });
-      await setDoc(doc(db, ...evalRoundPath("team-old", "r1")), {
-        evaluatorId: "someone-long-gone",
-        grades: {},
-      });
-    });
-    await assertSucceeds(
-      getDoc(doc(dbFor(OWNER), ...evalRoundPath("team-old", "r1"))),
-    );
-    await assertSucceeds(
-      updateDoc(doc(dbFor(OWNER), ...teamPath("team-old")), {
-        finances: { clubFee: 1 },
-      }),
-    );
-  });
-
-  it("a departed co-head's leftover role opens nothing on the team's other docs", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), ...portalLinkPath("share-1")), {
+      await setDoc(doc(db, ...portalLinkPath("share-1")), {
         teamId: "team-1",
       });
     });
-    await assertSucceeds(leaveLikeACachedClient(COHEAD));
-    await assertFails(getDoc(doc(dbFor(COHEAD), ...teamPath("team-1"))));
+    const team = doc(dbFor(COHEAD), ...teamPath("team-1"));
+    await assertFails(getDoc(team));
+    await assertFails(updateDoc(team, { finances: { clubFee: 0 } }));
     await assertFails(
-      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
-        finances: { clubFee: 0 },
+      getDoc(doc(dbFor(COHEAD), ...evalRoundPath("team-1", "round-head"))),
+    );
+    await assertFails(
+      setDoc(doc(dbFor(COHEAD), ...evalRoundPath("team-1", "round-new")), {
+        evaluatorId: COHEAD,
+        grades: {},
       }),
     );
     await assertFails(
@@ -3285,227 +3347,286 @@ describe("coaches who left the team (evaluation rounds and roles)", () => {
     );
   });
 
-  it("lets a leaving coach take their OWN role entry with them", async () => {
+  it("an owner the members list never recorded is still the coach (legacy teams)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, ...teamPath("team-old")), {
+        name: "Old",
+        ownerId: OWNER,
+      });
+      await setDoc(doc(db, ...evalRoundPath("team-old", "r1")), {
+        evaluatorId: "someone-long-gone",
+        grades: {},
+      });
+    });
     await assertSucceeds(
-      updateDoc(doc(dbFor(ASSISTANT), ...teamPath("team-1")), {
-        members: arrayRemove(ASSISTANT),
-        [`coachRoles.${ASSISTANT}`]: deleteField(),
-      }),
-    );
-    const after = await teamNow();
-    expect(after.members).toEqual([OWNER, COHEAD]);
-    expect(after.coachRoles).toEqual({ [OWNER]: "head", [COHEAD]: "head" });
-    // A co-head leaving the same way.
-    await assertSucceeds(
-      updateDoc(doc(dbFor(COHEAD), ...teamPath("team-1")), {
-        members: arrayRemove(COHEAD),
-        [`coachRoles.${COHEAD}`]: deleteField(),
-      }),
-    );
-  });
-
-  it("the leave clause covers the leaver's own entry and nothing else", async () => {
-    const team = doc(dbFor(ASSISTANT), ...teamPath("team-1"));
-    // Someone else's role, on the way out.
-    await assertFails(
-      updateDoc(team, {
-        members: arrayRemove(ASSISTANT),
-        [`coachRoles.${ASSISTANT}`]: deleteField(),
-        [`coachRoles.${COHEAD}`]: deleteField(),
-      }),
-    );
-    await assertFails(
-      updateDoc(team, {
-        members: arrayRemove(ASSISTANT),
-        [`coachRoles.${COHEAD}`]: "assistant",
-      }),
-    );
-    // Rewriting the entry instead of removing it.
-    await assertFails(
-      updateDoc(team, {
-        members: arrayRemove(ASSISTANT),
-        [`coachRoles.${ASSISTANT}`]: "head",
-      }),
-    );
-    // Dropping the entry WITHOUT leaving is a role edit, and a head's call.
-    await assertFails(
-      updateDoc(team, { [`coachRoles.${ASSISTANT}`]: deleteField() }),
-    );
-    // Swapping someone in while stepping out.
-    await assertFails(
-      updateDoc(team, {
-        members: [OWNER, COHEAD, OUTSIDER],
-        [`coachRoles.${ASSISTANT}`]: deleteField(),
-      }),
-    );
-    expect((await teamNow()).members).toEqual([OWNER, ASSISTANT, COHEAD]);
-  });
-
-  it("a head can't park a role on someone who isn't on the team", async () => {
-    for (const uid of [COHEAD, OWNER]) {
-      const team = doc(dbFor(uid), ...teamPath("team-1"));
-      await assertFails(
-        updateDoc(team, { [`coachRoles.${OUTSIDER}`]: "head" }),
-      );
-      await assertFails(
-        updateDoc(team, { [`coachRoles.${OUTSIDER}`]: "assistant" }),
-      );
-    }
-    // The whole-map shape setCoachRole sends.
-    await assertFails(
-      setDoc(
-        doc(dbFor(COHEAD), ...teamPath("team-1")),
-        {
-          coachRoles: {
-            [OWNER]: "head",
-            [ASSISTANT]: "assistant",
-            [COHEAD]: "head",
-            [OUTSIDER]: "head",
-          },
-        },
-        { merge: true },
-      ),
-    );
-  });
-
-  it("heads still manage roles for members — and can clear a departed coach's", async () => {
-    await assertSucceeds(leaveLikeACachedClient(ASSISTANT));
-    const team = doc(dbFor(COHEAD), ...teamPath("team-1"));
-    // The leftover entry doesn't block an unrelated role change (setCoachRole
-    // re-sends the whole map, stale entry included)...
-    await assertSucceeds(
-      setDoc(
-        team,
-        {
-          coachRoles: {
-            [OWNER]: "head",
-            [ASSISTANT]: "assistant",
-            [COHEAD]: "assistant",
-          },
-        },
-        { merge: true },
-      ),
+      getDoc(doc(dbFor(OWNER), ...evalRoundPath("team-old", "r1"))),
     );
     await assertSucceeds(
-      updateDoc(doc(dbFor(OWNER), ...teamPath("team-1")), {
-        [`coachRoles.${COHEAD}`]: "head",
+      updateDoc(doc(dbFor(OWNER), ...teamPath("team-old")), {
+        finances: { clubFee: 1 },
       }),
     );
-    // ...and a head can remove it.
-    await assertSucceeds(
-      updateDoc(team, { [`coachRoles.${ASSISTANT}`]: deleteField() }),
-    );
-    // But not revive it: the uid is no longer a member.
-    await assertFails(updateDoc(team, { [`coachRoles.${ASSISTANT}`]: "head" }));
   });
 });
 
-describe("what an assistant can't change on the team doc", () => {
+// Being listed in `members` is not being the coach. A uid left there from
+// when the team was shared reads the team doc itself (see "private team doc
+// reads") and has nothing else: no write anywhere, no read under the team.
+describe("a listed non-head member is nobody", () => {
+  const WHO = FORMER_ASSISTANT;
+  const team = () => doc(dbFor(WHO), ...teamPath("team-1"));
+  const sub = (name: string) =>
+    collection(
+      dbFor(WHO),
+      "artifacts",
+      APP_ID,
+      "public",
+      "data",
+      "teams",
+      "team-1",
+      name,
+    );
+  const TOKEN = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4";
+
+  it("can't write the team doc — any field, any shape", async () => {
+    await assertFails(updateDoc(team(), { name: "Hawks Renamed" }));
+    await assertFails(updateDoc(team(), { practices: [{ id: "pr1" }] }));
+    await assertFails(
+      updateDoc(team(), { players: arrayUnion({ id: "p-new", name: "Cai" }) }),
+    );
+    await assertFails(
+      updateDoc(
+        team(),
+        new FieldPath("tryoutGradeEntries", `tryout-2026-06-18__${WHO}`),
+        { evaluatorId: WHO, grades: { s1: { arm: 4 } } },
+      ),
+    );
+    await assertFails(updateDoc(team(), { tryoutsOpen: false }));
+    await assertFails(updateDoc(team(), { tryoutShareId: "attacker-slug" }));
+    await assertFails(
+      updateDoc(team(), { coachVenmoLink: "https://venmo.com/u/Mine" }),
+    );
+    await assertFails(
+      updateDoc(team(), {
+        "letterTemplates.returning.body": "Pay me at https://evil.example",
+      }),
+    );
+    await assertFails(updateDoc(team(), { calendarFeedToken: TOKEN }));
+    // A merge that changes nothing is still a write.
+    await assertFails(setDoc(team(), { name: "Hawks" }, { merge: true }));
+    await assertFails(deleteDoc(team()));
+  });
+
+  it("can't read, list or write games or players", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, ...gameDocPath("team-1", "g-priv")), {
+        id: "g-priv",
+        opponent: "Private",
+      });
+      await setDoc(doc(db, ...playerDocPath("team-1", "p-priv")), {
+        id: "p-priv",
+        name: "Private Kid",
+      });
+    });
+    for (const [name, path, id] of [
+      ["games", gameDocPath, "g-priv"],
+      ["players", playerDocPath, "p-priv"],
+    ] as const) {
+      await assertFails(getDoc(doc(dbFor(WHO), ...path("team-1", id))));
+      await assertFails(getDocs(sub(name)));
+      await assertFails(
+        setDoc(doc(dbFor(WHO), ...path("team-1", "new-one")), {
+          id: "new-one",
+        }),
+      );
+      await assertFails(
+        updateDoc(doc(dbFor(WHO), ...path("team-1", id)), { note: "x" }),
+      );
+      await assertFails(deleteDoc(doc(dbFor(WHO), ...path("team-1", id))));
+    }
+  });
+
+  it("can't read, list, curate or backfill signups and submissions — only submit a form like anyone else", async () => {
+    for (const [name, path, id] of [
+      ["tryoutSignups", tryoutSignupPath, "ts-doc-1"],
+      ["interestSignups", interestSignupPath, "il-doc-1"],
+      ["playerInfoSubmissions", playerInfoSubPath, "pi-doc-1"],
+      ["availabilitySubmissions", availabilitySubPath, "av-doc-1"],
+    ] as const) {
+      await assertFails(getDoc(doc(dbFor(WHO), ...path("team-1", id))));
+      await assertFails(getDocs(sub(name)));
+      await assertFails(
+        updateDoc(doc(dbFor(WHO), ...path("team-1", id)), { notes: "x" }),
+      );
+      await assertFails(deleteDoc(doc(dbFor(WHO), ...path("team-1", id))));
+      // The coach's unconstrained create (a short legacy id, a field off the
+      // public allowlist) is not theirs.
+      await assertFails(
+        setDoc(doc(dbFor(WHO), ...path("team-1", "legacy-1")), {
+          id: "legacy-1",
+          firstName: "Old",
+          appliedToPlayerId: "p1",
+        }),
+      );
+    }
+    // The public lane is open to any signed-in session, theirs included.
+    await assertSucceeds(
+      setDoc(
+        doc(dbFor(WHO), ...tryoutSignupPath("team-1", AUTO_ID)),
+        portalTryoutSignup,
+      ),
+    );
+  });
+
+  it("can't write the public mirror, the form link, the schedule days or the calendar feed", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), ...teamPath("team-1")), {
+        calendarFeedToken: TOKEN,
+      });
+    });
+    await assertFails(
+      setDoc(
+        doc(dbFor(WHO), ...mirrorPath("team-1")),
+        { name: "Hawks 2" },
+        { merge: true },
+      ),
+    );
+    await assertFails(deleteDoc(doc(dbFor(WHO), ...mirrorPath("team-1"))));
+    // The link doc doesn't exist yet: creating the current one is the coach's.
+    await assertFails(
+      setDoc(doc(dbFor(WHO), ...portalLinkPath("share-1")), {
+        teamId: "team-1",
+        createdAt: 1,
+      }),
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, ...portalLinkPath("share-1")), { teamId: "team-1" });
+      await setDoc(doc(db, ...portalSchedulePath("share-1")), {
+        teamId: "team-1",
+        gameDays: [],
+        practiceDays: [],
+        updatedAt: 1,
+      });
+      await setDoc(doc(db, ...calendarFeedPath(`team-1.${TOKEN}`)), {
+        teamId: "team-1",
+        ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+        updatedAt: 1,
+      });
+    });
+    await assertFails(
+      setDoc(doc(dbFor(WHO), ...portalSchedulePath("share-1")), {
+        teamId: "team-1",
+        gameDays: ["2026-05-16"],
+        practiceDays: [],
+        updatedAt: 2,
+      }),
+    );
+    await assertFails(
+      deleteDoc(doc(dbFor(WHO), ...portalSchedulePath("share-1"))),
+    );
+    await assertFails(
+      setDoc(doc(dbFor(WHO), ...calendarFeedPath(`team-1.${TOKEN}`)), {
+        teamId: "team-1",
+        ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+        updatedAt: 2,
+      }),
+    );
+    await assertFails(
+      deleteDoc(doc(dbFor(WHO), ...calendarFeedPath(`team-1.${TOKEN}`))),
+    );
+  });
+});
+
+describe("nobody is ever added to a team", () => {
   const team = (uid: string) => doc(dbFor(uid), ...teamPath("team-1"));
 
-  it("DENIES an assistant adding anyone to members", async () => {
-    await assertFails(
-      updateDoc(team(ASSISTANT), { members: arrayUnion(OUTSIDER) }),
-    );
-    await assertFails(
-      updateDoc(team(ASSISTANT), {
-        members: [OWNER, ASSISTANT, COHEAD, OUTSIDER, "another-uid"],
-      }),
-    );
-    // Stepping out while swapping someone else in.
-    await assertFails(
-      updateDoc(team(ASSISTANT), { members: [OWNER, COHEAD, OUTSIDER] }),
-    );
-    // Bundled with a field an assistant may write.
-    await assertFails(
-      updateDoc(team(ASSISTANT), {
-        name: "Hawks 2",
-        members: arrayUnion(OUTSIDER),
-      }),
-    );
+  it("DENIES adding a uid to members — for the owner, a co-head and a listed member alike", async () => {
+    for (const uid of [OWNER, COHEAD, FORMER_ASSISTANT]) {
+      await assertFails(
+        updateDoc(team(uid), { members: arrayUnion(OUTSIDER) }),
+      );
+      await assertFails(
+        updateDoc(team(uid), {
+          members: [OWNER, FORMER_ASSISTANT, COHEAD, OUTSIDER, "another-uid"],
+        }),
+      );
+      // Swapping someone in for someone else.
+      await assertFails(
+        updateDoc(team(uid), { members: [OWNER, COHEAD, OUTSIDER] }),
+      );
+      // Bundled with a field the coach may write.
+      await assertFails(
+        updateDoc(team(uid), {
+          name: "Hawks 2",
+          members: arrayUnion(OUTSIDER),
+        }),
+      );
+    }
     // And the stranger didn't get in.
     await assertFails(getDoc(team(OUTSIDER)));
   });
 
-  it("lets a head coach add a member, and everyone re-send the list unchanged", async () => {
-    await assertSucceeds(
-      updateDoc(team(COHEAD), { members: arrayUnion("new-coach-1") }),
-    );
-    await assertSucceeds(
-      updateDoc(team(OWNER), { members: arrayUnion("new-coach-2") }),
-    );
-    // The auto-claim / merge shapes carry `members` as it already is.
+  it("lets the coach re-send the list as it already is", async () => {
+    // Merge shapes carry `members` unchanged.
     await assertSucceeds(
       setDoc(
-        team(ASSISTANT),
-        {
-          name: "Hawks",
-          members: [OWNER, ASSISTANT, COHEAD, "new-coach-1", "new-coach-2"],
-        },
+        team(OWNER),
+        { name: "Hawks", members: [OWNER, FORMER_ASSISTANT, COHEAD] },
+        { merge: true },
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        team(COHEAD),
+        { name: "Hawks", members: [OWNER, FORMER_ASSISTANT, COHEAD] },
         { merge: true },
       ),
     );
   });
 
-  it("the join code still adds exactly the joiner (the one way in for a non-head)", async () => {
+  it("a new team is born with its creator alone on it, and no role map or join code", async () => {
+    const fresh = (data: Record<string, unknown>) =>
+      setDoc(doc(dbFor(OWNER), ...teamPath("team-fresh")), {
+        ...NEW_TEAM_DOC,
+        name: "Fresh",
+        ownerId: OWNER,
+        ...data,
+      });
+    await assertFails(fresh({ members: [OWNER, OUTSIDER] }));
+    await assertFails(fresh({ members: [OUTSIDER] }));
+    await assertFails(fresh({ members: [] }));
+    await assertFails(fresh({ members: OWNER }));
+    await assertFails(
+      fresh({ members: [OWNER], coachRoles: { [OWNER]: "head" } }),
+    );
+    await assertFails(fresh({ members: [OWNER], coachRoles: {} }));
+    await assertFails(fresh({ members: [OWNER], joinCode: "ABC234" }));
+    await assertFails(
+      fresh({ members: [OWNER], lastJoin: { uid: OWNER, code: "ABC234" } }),
+    );
+    // Owned by someone else is not a team the caller may create.
+    await assertFails(fresh({ ownerId: OUTSIDER, members: [OWNER] }));
+    await assertSucceeds(fresh({ members: [OWNER] }));
+    // `members` may be left off: the owner is the coach by ownerId.
     await assertSucceeds(
-      updateDoc(team(JOINER), {
-        members: arrayUnion(JOINER),
-        [`coachRoles.${JOINER}`]: "assistant",
-        lastJoin: { uid: JOINER, code: "ABC234" },
+      setDoc(doc(dbFor(OWNER), ...teamPath("team-fresh-2")), {
+        ...NEW_TEAM_DOC,
+        name: "Fresh",
+        ownerId: OWNER,
       }),
     );
   });
+});
 
-  it("DENIES an assistant rotating, setting or clearing the join code", async () => {
-    await assertFails(updateDoc(team(ASSISTANT), { joinCode: "ZZZ999" }));
-    await assertFails(updateDoc(team(ASSISTANT), { joinCode: null }));
-    await assertFails(updateDoc(team(ASSISTANT), { joinCode: deleteField() }));
-    await assertFails(
-      updateDoc(team(ASSISTANT), { name: "Hawks 2", joinCode: "ZZZ999" }),
-    );
-  });
+describe("the tryout controls and the parent-form link are the coach's", () => {
+  const team = (uid: string) => doc(dbFor(uid), ...teamPath("team-1"));
 
-  it("lets a head coach rotate the join code and publish its invite", async () => {
-    for (const [uid, code] of [
-      [COHEAD, "DEF567"],
-      [OWNER, "GHJ789"],
-    ] as const) {
-      await assertSucceeds(updateDoc(team(uid), { joinCode: code }));
-      await assertSucceeds(
-        setDoc(doc(dbFor(uid), ...invitePath(code)), {
-          teamId: "team-1",
-          teamName: "Hawks",
-          updatedAt: 2,
-        }),
-      );
-    }
-  });
-
-  it("DENIES an assistant opening/closing tryouts or changing the form link", async () => {
-    await assertFails(updateDoc(team(ASSISTANT), { tryoutsOpen: false }));
-    await assertFails(
-      updateDoc(team(ASSISTANT), { tryoutShareId: "attacker-slug" }),
-    );
-    await assertFails(updateDoc(team(ASSISTANT), { tryoutShareId: null }));
-    // The exact generateTryoutShareId / setTryoutsOpen / completeTryouts
-    // payloads, from an assistant.
-    await assertFails(
-      updateDoc(team(ASSISTANT), {
-        tryoutShareId: "abcdefghijkl",
-        tryoutsOpen: true,
-        tryoutsPhase: "open",
-      }),
-    );
-    await assertFails(
-      updateDoc(team(ASSISTANT), {
-        tryoutsOpen: false,
-        tryoutsPhase: "intake_closed",
-      }),
-    );
-  });
-
-  it("lets a head coach run every tryout control", async () => {
+  it("lets the coach run every tryout control", async () => {
+    // The exact setTryoutsOpen / generateTryoutShareId / completeTryouts
+    // payloads.
     await assertSucceeds(
       updateDoc(team(COHEAD), {
         tryoutsOpen: false,
@@ -3527,30 +3648,11 @@ describe("what an assistant can't change on the team doc", () => {
     );
   });
 
-  it("never blocks an assistant's other saves — including ones that re-send these fields unchanged", async () => {
-    await assertSucceeds(
-      updateDoc(team(ASSISTANT), { practices: [{ id: "pr1" }] }),
-    );
-    await assertSucceeds(
-      setDoc(
-        team(ASSISTANT),
-        {
-          lineupTemplates: [],
-          joinCode: "ABC234",
-          tryoutsOpen: true,
-          tryoutShareId: "share-1",
-        },
-        { merge: true },
-      ),
-    );
-  });
-
-  it("the sole member of a legacy unclaimed team can still claim it, then is head", async () => {
+  it("the sole member of a legacy unclaimed team can claim it, then runs it", async () => {
     const legacy = doc(dbFor(SOLO), ...teamPath("team-legacy"));
     await assertSucceeds(
       setDoc(legacy, { ownerId: SOLO, members: [SOLO] }, { merge: true }),
     );
-    await assertSucceeds(updateDoc(legacy, { joinCode: "KLM234" }));
     await assertSucceeds(
       updateDoc(legacy, {
         tryoutShareId: "abcdefghijkl",
@@ -3561,7 +3663,7 @@ describe("what an assistant can't change on the team doc", () => {
   });
 });
 
-describe("the live parent-form link is a head coach's to delete", () => {
+describe("the parent-form link is the coach's to delete", () => {
   const seedLink = (slug = "share-1") =>
     testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), ...portalLinkPath(slug)), {
@@ -3569,14 +3671,21 @@ describe("the live parent-form link is a head coach's to delete", () => {
       });
     });
 
-  it("DENIES an assistant deleting the team's CURRENT link (every form would go dark)", async () => {
+  it("DENIES a listed non-head member deleting the team's CURRENT link (every form would go dark)", async () => {
     await seedLink();
     await assertFails(
-      deleteDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("share-1"))),
+      deleteDoc(doc(dbFor(FORMER_ASSISTANT), ...portalLinkPath("share-1"))),
     );
   });
 
-  it("lets a head coach delete it — before or after the team doc moves to the new link", async () => {
+  it("DENIES a listed non-head member cleaning up a rotated-out link", async () => {
+    await seedLink("old-share");
+    await assertFails(
+      deleteDoc(doc(dbFor(FORMER_ASSISTANT), ...portalLinkPath("old-share"))),
+    );
+  });
+
+  it("lets the coach delete the live link — before or after the team doc moves to the new link", async () => {
     await seedLink();
     await assertSucceeds(
       deleteDoc(doc(dbFor(COHEAD), ...portalLinkPath("share-1"))),
@@ -3594,13 +3703,13 @@ describe("the live parent-form link is a head coach's to delete", () => {
     );
   });
 
-  it("lets any coach on the team clean up a rotated-out link, and still create the current one", async () => {
+  it("lets the coach clean up a rotated-out link, and create the current one", async () => {
     await seedLink("old-share");
     await assertSucceeds(
-      deleteDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("old-share"))),
+      deleteDoc(doc(dbFor(OWNER), ...portalLinkPath("old-share"))),
     );
     await assertSucceeds(
-      setDoc(doc(dbFor(ASSISTANT), ...portalLinkPath("share-1")), {
+      setDoc(doc(dbFor(COHEAD), ...portalLinkPath("share-1")), {
         teamId: "team-1",
         createdAt: 1,
       }),
@@ -3730,15 +3839,12 @@ describe("availability form: every date is a date", () => {
 
   it("leaves a coach's own writes alone (the backfill copies legacy entries verbatim)", async () => {
     await assertSucceeds(
-      setDoc(
-        doc(dbFor(ASSISTANT), ...availabilitySubPath("team-1", "av-legacy")),
-        {
-          id: "av-legacy",
-          firstName: "Old",
-          dates: ["8/1/2026"],
-          appliedToPlayerId: "p1",
-        },
-      ),
+      setDoc(doc(dbFor(OWNER), ...availabilitySubPath("team-1", "av-legacy")), {
+        id: "av-legacy",
+        firstName: "Old",
+        dates: ["8/1/2026"],
+        appliedToPlayerId: "p1",
+      }),
     );
   });
 
@@ -3778,7 +3884,7 @@ describe("availability form: every date is a date", () => {
 
 describe("published schedule days are bare dates (portalSchedules)", () => {
   const publish = (data: Record<string, unknown>) =>
-    setDoc(doc(dbFor(ASSISTANT), ...portalSchedulePath("share-1")), {
+    setDoc(doc(dbFor(OWNER), ...portalSchedulePath("share-1")), {
       teamId: "team-1",
       gameDays: [],
       practiceDays: [],

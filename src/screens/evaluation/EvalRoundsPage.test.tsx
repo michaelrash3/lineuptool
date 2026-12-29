@@ -65,7 +65,6 @@ const renderPage = (
       team: {
         team,
         user: { uid: "u1" },
-        currentRole: "head",
         deleteEvaluation,
         ...ctxOver,
       },
@@ -104,11 +103,6 @@ describe("EvalRoundsPage", () => {
     expect(deleteEvaluation).toHaveBeenCalledWith("r2");
     expect(setSelectedRoundId).toHaveBeenCalledWith(null);
   });
-
-  it("redirects assistants to the evaluation tab", () => {
-    renderPage("/evaluation/rounds", <></>, { currentRole: "assistant" });
-    expect(screen.getByText("EVAL TAB")).toBeInTheDocument();
-  });
 });
 
 describe("EvalComparePage", () => {
@@ -125,11 +119,6 @@ describe("EvalComparePage", () => {
     renderPage("/evaluation/compare", <></>, {
       team: { ...team, evaluationEvents: [rounds[0]] },
     });
-    expect(screen.getByText("EVAL TAB")).toBeInTheDocument();
-  });
-
-  it("redirects assistants to the evaluation tab", () => {
-    renderPage("/evaluation/compare", <></>, { currentRole: "assistant" });
     expect(screen.getByText("EVAL TAB")).toBeInTheDocument();
   });
 });

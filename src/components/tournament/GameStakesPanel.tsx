@@ -26,8 +26,7 @@ const STRENGTH_CHIPS: Array<{ id: OpponentStrength; label: string }> = [
 // stakes framing from the tournament's structure and tiebreaker ladder.
 // The opponent read never touches the lineup engine; it shifts guidance.
 export const GameStakesPanel = memo(({ game }: { game: Game }) => {
-  const { team, currentRole, updateGame } = useTeam();
-  const canEdit = currentRole !== "assistant";
+  const { team, updateGame } = useTeam();
 
   const isTournamentGame =
     (game.leagueRuleSet || team.leagueRuleSet) === "USSSA";
@@ -104,10 +103,9 @@ export const GameStakesPanel = memo(({ game }: { game: Game }) => {
               <button
                 key={id}
                 type="button"
-                disabled={!canEdit}
                 onClick={() => setStrength(id)}
                 aria-pressed={active}
-                className={`tap-h t-chip px-3 py-1.5 rounded-lg border transition-colors disabled:cursor-not-allowed ${
+                className={`tap-h t-chip px-3 py-1.5 rounded-lg border transition-colors ${
                   active
                     ? "border-transparent"
                     : "border-line text-ink-2 hover:bg-surface-2"

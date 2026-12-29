@@ -203,32 +203,6 @@ describe("DepthChartTab", () => {
     expect(items[1]).toHaveTextContent("Abel");
   });
 
-  it("is read-only for assistant coaches (no reorder controls)", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <DepthChartTab />
-      </MemoryRouter>,
-      {
-        team: { team: pitcherTeam, currentRole: "assistant" },
-      },
-    );
-    expect(screen.queryByLabelText(/^Move /)).toBeNull();
-  });
-
-  it("shows the export button to assistants too (export is read-only)", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <DepthChartTab />
-      </MemoryRouter>,
-      {
-        team: { team: pitcherTeam, currentRole: "assistant" },
-      },
-    );
-    expect(
-      screen.getByLabelText("Download depth chart PDF"),
-    ).toBeInTheDocument();
-  });
-
   it("hides the export button when there's no roster to chart", () => {
     renderWithProviders(
       <MemoryRouter>

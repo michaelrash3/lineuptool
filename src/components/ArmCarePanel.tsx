@@ -212,13 +212,13 @@ const OutingAddRow = ({
 };
 
 // Stats-tab arm-care dashboard: season workload per pitcher + overuse flags
-// (pitched several days running, came back on short rest). Kid Pitch + head
-// coach only; hidden until at least one pitcher has logged an outing. The
-// numbers come straight from each player's pitching.log, rule-set aware.
+// (pitched several days running, came back on short rest). Kid Pitch only;
+// hidden until at least one pitcher has logged an outing. The numbers come
+// straight from each player's pitching.log, rule-set aware.
 export const ArmCarePanel = memo(() => {
-  const { team, currentRole, updatePlayer } = useTeam();
+  const { team, updatePlayer } = useTeam();
   const { players, pitchingFormat, teamAge } = team as any;
-  const eligible = currentRole === "head" && isKidPitchFormat(pitchingFormat);
+  const eligible = isKidPitchFormat(pitchingFormat);
   const ruleSet = useMemo(() => resolvePitchRuleSet(team), [team]);
   const today = getLocalDateString();
   // Which pitcher's outing log is open for editing (one at a time).

@@ -7,8 +7,8 @@
 // calendarFeeds/{teamId}.{token}, and a tiny Vercel function (api/calendar.js)
 // hands that text to calendar apps. The doc is readable WITHOUT sign-in — a
 // calendar app can't sign in — so the token is the whole secret: 24 random
-// bytes, known only to the team, and replaced when the head coach turns the
-// link off and on again. It is `get`-only, so ids can't be listed, and the
+// bytes, known only to the team, and replaced when the coach turns the link
+// off and on again. It is `get`-only, so ids can't be listed, and the
 // team id in the doc id means no other team can publish under it. See
 // firestore.rules.
 import { doc, type Firestore } from "firebase/firestore";

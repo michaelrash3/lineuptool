@@ -1,5 +1,4 @@
 import React, { memo, useState } from "react";
-import { Navigate } from "react-router-dom";
 import { useTeam, useToast } from "../../contexts";
 import { PageShell } from "../../components/PageShell";
 import { useBackOrFallback } from "../../hooks/usePageNav";
@@ -22,14 +21,10 @@ const BLANK_FORM = {
 };
 
 export const TryoutAddPage = memo(() => {
-  const { team, currentRole, appendTryoutSignup } = useTeam();
+  const { team, appendTryoutSignup } = useTeam();
   const toast = useToast();
   const back = useBackOrFallback("/tryouts");
   const [form, setForm] = useState(BLANK_FORM);
-
-  if (currentRole === "assistant") {
-    return <Navigate to="/tryouts" replace />;
-  }
 
   const tryoutSignups: TryoutSignup[] = team.tryoutSignups || [];
 

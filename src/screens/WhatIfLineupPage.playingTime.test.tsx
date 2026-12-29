@@ -72,7 +72,7 @@ describe("What-If sandbox — Tournament playing-time mode", () => {
       <MemoryRouter>
         <WhatIfLineupPage />
       </MemoryRouter>,
-      { team: { team: t, currentRole: "head", realRole: "head" } },
+      { team: { team: t } },
     );
 
   it("asks for the team's mode", () => {
@@ -105,8 +105,6 @@ describe("Optimal lineup preview — Tournament playing-time mode", () => {
       {
         team: {
           team: team({ tournamentPlayingTime: "min2" }),
-          currentRole: "head",
-          realRole: "head",
         },
       },
     );

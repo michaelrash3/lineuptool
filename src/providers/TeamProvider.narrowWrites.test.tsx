@@ -4,8 +4,8 @@ import { render, act, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // Writes that used to send a WHOLE list or map from this device's copy, and
-// so silently undid whatever another coach had changed in the seconds since
-// that copy was read — plus the backup restore's second half, which writes
+// so silently undid whatever had changed elsewhere in the seconds since that
+// copy was read — plus the backup restore's second half, which writes
 // the per-entry lanes a team-doc write cannot carry.
 //
 // Provider-level because the point is the exact Firestore call: which doc,
@@ -241,64 +241,6 @@ beforeEach(() => {
   window.confirm = () => true;
 });
 
-describe("removing a coach — one uid, never the member list", () => {
-  it("removes exactly that uid and exactly their role key", async () => {
-    await mountLoaded(
-      teamDoc({
-        members: ["u1", "a1", "a2"],
-        coachRoles: { a1: "assistant", a2: "head" },
-      }),
-    );
-    let ok = false;
-    await act(async () => {
-      ok = teamApi.removeMember("a2");
-    });
-    expect(ok).toBe(true);
-    const writes = teamDocWrites();
-    expect(writes).toHaveLength(1);
-    const [, field1, value1, field2, value2] = writes[0];
-    // arrayRemove of the one uid: a coach who joined since this device last
-    // heard from the server is not in this write, so cannot be dropped by it.
-    expect(field1).toBe("members");
-    expect(value1).toEqual({ __arrayRemove: "a2" });
-    // A delete of the one role key (as a FieldPath — a uid is opaque).
-    expect(field2.segments).toEqual(["coachRoles", "a2"]);
-    expect(value2).toEqual({ __deleteField: true });
-    // Optimistic state reflects it straight away.
-    expect(teamApi.team.members).toEqual(["u1", "a1"]);
-    expect(teamApi.team.coachRoles).toEqual({ a1: "assistant" });
-  });
-
-  it("leaves coachRoles out of the write entirely when the coach had no role", async () => {
-    await mountLoaded(
-      teamDoc({ members: ["u1", "a1"], coachRoles: { other: "assistant" } }),
-    );
-    await act(async () => {
-      teamApi.removeMember("a1");
-    });
-    const writes = teamDocWrites();
-    expect(writes).toHaveLength(1);
-    expect(writes[0].slice(1)).toEqual(["members", { __arrayRemove: "a1" }]);
-  });
-
-  it("puts the coach back on screen, and says so, when the write is rejected", async () => {
-    await mountLoaded(
-      teamDoc({ members: ["u1", "a1"], coachRoles: { a1: "assistant" } }),
-    );
-    updateDocMock.mockImplementationOnce(() =>
-      Promise.reject(
-        Object.assign(new Error("nope"), { code: "permission-denied" }),
-      ),
-    );
-    await act(async () => {
-      teamApi.removeMember("a1");
-    });
-    expect(teamApi.team.members).toEqual(["u1", "a1"]);
-    expect(teamApi.team.coachRoles).toEqual({ a1: "assistant" });
-    expect(await screen.findByText("Couldn't remove that coach")).toBeTruthy();
-  });
-});
-
 describe("game attendance — one player's entry per write", () => {
   const game = {
     id: "g1",
@@ -320,7 +262,7 @@ describe("game attendance — one player's entry per write", () => {
     );
     expect(updates).toHaveLength(1);
     // Not `attendance: {...}` — that would carry this device's copy of p1
-    // and p3 and revert another coach's tap on either.
+    // and p3 and revert a tap made on another device on either.
     expect(updates[0].data).toEqual({ "attendance.p2": false });
     expect(batchOps("set")).toEqual([]);
   });
@@ -379,7 +321,14 @@ describe("backup restore — the lanes outside the team doc", () => {
     evaluationEvents: [
       { id: "r-mine-lost", evaluatorId: "u1", grades: {} },
       { id: "r-mine-kept", evaluatorId: "u1", grades: {} },
-      { id: "r-theirs", evaluatorId: "a1", grades: {} },
+      { id: "r-other-account", evaluatorId: "a1", grades: {} },
+      // Filed by an assistant coach: not part of a team any more.
+      {
+        id: "r-assistant",
+        evaluatorId: "a2",
+        coachRole: "Assistant",
+        grades: {},
+      },
     ],
   };
 
@@ -399,7 +348,8 @@ describe("backup restore — the lanes outside the team doc", () => {
     expect(laneWrites("tryoutSignups")).not.toContain("s-kept");
     expect(laneWrites("availabilitySubmissions")).toEqual(["av-lost"]);
     // Own round that is gone comes back; own round that exists is left
-    // alone; another coach's round cannot be written from this account.
+    // alone; a round stamped with another account cannot be written from
+    // this one; an assistant's round is not restored at all.
     expect(laneWrites("evalRounds")).toEqual(["r-mine-lost"]);
     // And the lanes never ride the team-doc write (the rules ratchet forbids
     // re-creating those keys there).
@@ -413,7 +363,7 @@ describe("backup restore — the lanes outside the team doc", () => {
     ).toBeTruthy();
     expect(
       await screen.findByText(
-        /Not restored: 1 evaluation round entered by other coaches/,
+        /Not restored: 1 evaluation round entered from a different account/,
       ),
     ).toBeTruthy();
   });

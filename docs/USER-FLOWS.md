@@ -31,53 +31,7 @@ click Create Team ────────────────────�
 Failure modes:
 
 - Popup blocked / closed: handler counts consecutive dismissals; on the 2nd one a tip about third-party cookies / in-app browsers surfaces in the bottom-left error toast.
-- `createTeam` Firestore error: toast pushed, chooser shows inline error, stays open for retry.
-- `joinTeamByCode` invalid code: chooser shows "Code not recognized." stays open.
-
----
-
-## Join an existing team (head coach already set it up)
-
-Two entrypoints lead to the same effect:
-
-1. **Via the /welcome page** (the brand-new user case above): code field + Join Team button.
-2. **Via the header** (a user who already has a team): `AppHeader` → "Join Team" → 6-char input.
-
-Both routes call `joinTeamByCode(rawCode)` in `src/hooks/useInviteFlows.js`:
-
-```
-joinTeamByCode(code)
-  ├─ validate /^[A-HJ-NP-Z2-9]{6}$/
-  ├─ check teams the user already belongs to (fast path: switch instead of join)
-  ├─ get teamInvites/{code} → { teamId, teamName } (a lookup, never a query)
-  │   └─ append uid to members + coachRoles[uid]="assistant" (head stays head),
-  │      with lastJoin { uid, code } — the rules check the code is the team's
-  │      current joinCode, and refuse anonymous (parent-form) sessions
-  ├─ update users/{uid}/settings/teams to include the new team + make it active
-  └─ switchTeam(teamId)
-```
-
-The active-team subscription has a one-shot retry on `permission-denied` because membership changes haven't always propagated to the rules engine by the time the snapshot fires.
-
----
-
-## Join via emailed link (`?join=<code>`)
-
-The legacy `?invite=` token flow was retired (PR #117); only the durable 6-char codes work now. When a coach taps an emailed link before signing in:
-
-```
-?join=ABC234 in URL
-  └─ App.tsx puts ABC234 into sessionStorage("pendingJoin")
-     and bypasses the /welcome page (needsWelcomeChooser=false)
-  ↓
-sign in
-  ↓
-auth ready effect at App.tsx ~2576:
-  ├─ joinTeamByCode(pendingJoin)
-  ├─ if join fails (unknown code, denied lookup): bootstrapDefaultTeam()
-  │    so the user lands somewhere useful instead of staring at an empty shell
-  └─ clear pendingJoin
-```
+- `createTeam` Firestore error: toast pushed, the welcome page shows an inline error and stays open for retry.
 
 ---
 
@@ -98,11 +52,11 @@ parent opens /tryouts-portal/<slug>
   └─ success toast; portal continues to accept further signups
 ```
 
-When the head coach toggles `tryoutsOpen` off, the same submit returns a permission-denied error.
+When the coach toggles `tryoutsOpen` off, the same submit returns a permission-denied error.
 
 ---
 
-## Eval round (head coach grades after a game)
+## Eval round (the coach grades after a game)
 
 ```
 EvaluationTab → New Round
@@ -112,12 +66,10 @@ EvaluationTab → New Round
        ├─ saveTeamEvaluation in src/hooks/useEvaluationCrud.ts
        │    ├─ build the round (id, date, grades, evaluator stamp)
        │    └─ saveEvalRound → setDoc teams/{id}/evalRounds/{roundId}
-       └─ the role-scoped evalRounds subscription in TeamProvider streams
+       └─ the evalRounds subscription in TeamProvider streams
           the new doc into teamData.evaluationEvents, and the EvaluationTab
           leaderboards + sparklines recompute from it
 ```
-
-Assistant coaches use `AssistantEvalTab.tsx` instead — same shape, but each assistant's round lands in their own `evalRounds` doc (readable only by its author and the head), and the head sees assistant submissions inline on the dashboard.
 
 ---
 
@@ -149,7 +101,7 @@ Home → Live Game card
 
 Game day also drives `record` (W/L/RS/RA) which feeds the AppHeader badge.
 
-**Tournament playing time.** Rec games always rotate fairly. For Tournament-style (USSSA) games the head coach picks how much the bench fields — Settings → "Tournament playing time", stored as `team.tournamentPlayingTime`: `balanced` (default — nobody sits more than a third of the game), `min2` / `min1` (starters stay in; each bench player gets at least 2 / 1 innings in the field) or `starters` (the starting lineup plays every inning; the coach subs by hand). A single game can override it from the game editor's Game details → "Playing time" (`game.playingTime`; "Team default" stores nothing, which clears the field). Generate, the What-If sandbox and the Optimal Lineup panel all resolve the mode the same way — `game.playingTime || team.tournamentPlayingTime || "balanced"` — and the labels live in one table, `PLAYING_TIME_MODES` in `src/constants/ui.ts`. The mode also holds for the rest of a game already under way: removing a player or editing the inning in play (a move, a pitching change) re-plans the innings left with the tournament planner on `min2` / `min1` / `starters`, with the lineup on the field as the starting lineup. Balanced Tournament games and Rec games re-plan as before.
+**Tournament playing time.** Rec games always rotate fairly. For Tournament-style (USSSA) games the coach picks how much the bench fields — Settings → "Tournament playing time", stored as `team.tournamentPlayingTime`: `balanced` (default — nobody sits more than a third of the game), `min2` / `min1` (starters stay in; each bench player gets at least 2 / 1 innings in the field) or `starters` (the starting lineup plays every inning; the coach subs by hand). A single game can override it from the game editor's Game details → "Playing time" (`game.playingTime`; "Team default" stores nothing, which clears the field). Generate, the What-If sandbox and the Optimal Lineup panel all resolve the mode the same way — `game.playingTime || team.tournamentPlayingTime || "balanced"` — and the labels live in one table, `PLAYING_TIME_MODES` in `src/constants/ui.ts`. The mode also holds for the rest of a game already under way: removing a player or editing the inning in play (a move, a pitching change) re-plans the innings left with the tournament planner on `min2` / `min1` / `starters`, with the lineup on the field as the starting lineup. Balanced Tournament games and Rec games re-plan as before.
 
 **Playing Time Tracking** (Settings → Features, id `playingTime`, on by default) is a separate, reporting-only switch. Off, the Bench Equity tile leaves Home, `/playing-time` bounces to `/` like any other feature-off route, and the playing-time Help article is hidden; lineup generation is not affected in any way. The Stats switch likewise takes `/season-report`, `/awards` and `/roster/:id/trend/:stat` with it.
 
@@ -157,7 +109,7 @@ Game day also drives `record` (W/L/RS/RA) which feeds the AppHeader badge.
 
 ## Switch teams
 
-A coach belonging to multiple teams uses the team dropdown in `AppHeader`. `switchTeam(teamId)`:
+A coach with more than one team uses the team dropdown in `AppHeader`. `switchTeam(teamId)`:
 
 1. Updates `users/{uid}/settings/teams.activeTeamId`
 2. Triggers the active-team subscription to unsubscribe + re-subscribe on the new id

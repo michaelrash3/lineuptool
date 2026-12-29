@@ -20,13 +20,12 @@ const ageNumOf = (age: string | undefined): number => {
 // doubleheader deducts rather than excludes: the opener's planned pitches come
 // off the nightcap's budget and the arm stays offerable until the day's max is
 // gone. Only rendered for Kid-Pitch 9U+ teams (pitch limits don't exist
-// elsewhere). Heads edit; assistants read. The per-game body is shared with the week
-// planner (PitchPlanGameBody) so both surfaces render plans identically.
+// elsewhere). The per-game body is shared with the week planner
+// (PitchPlanGameBody) so both surfaces render plans identically.
 export const TournamentPitchPlanPanel = memo(
   ({ tournament }: { tournament: Tournament }) => {
-    const { team, currentRole, setPlannedOutings } = useTeam();
+    const { team, setPlannedOutings } = useTeam();
     const { players, games, teamAge, pitchingFormat } = team;
-    const canEdit = currentRole === "head";
 
     const applies = /kid/i.test(pitchingFormat || "") && ageNumOf(teamAge) >= 9;
     const ruleSet = useMemo(() => resolvePitchRuleSet(team), [team]);
@@ -110,7 +109,6 @@ export const TournamentPitchPlanPanel = memo(
                   dailyMax={dailyMax}
                   pitchers={pitchers}
                   playerById={playerById}
-                  canEdit={canEdit}
                   onSetEntries={(next) =>
                     setPlannedOutings(tournament.id, gameId, next)
                   }

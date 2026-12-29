@@ -15,14 +15,9 @@ import {
 // that player's record. Two-tap-confirmed delete. Schema: PlayerInfoSubmission
 // in types.ts.
 export const PlayerInfoTab = memo(() => {
-  const {
-    team,
-    currentRole,
-    applyPlayerInfoToPlayer,
-    deletePlayerInfoSubmission,
-  } = useTeam();
+  const { team, applyPlayerInfoToPlayer, deletePlayerInfoSubmission } =
+    useTeam();
   const toast = useToast();
-  const isHead = currentRole !== "assistant";
 
   const players = useMemo(
     () => (Array.isArray(team?.players) ? team.players : []),
@@ -97,14 +92,6 @@ export const PlayerInfoTab = memo(() => {
       return blob.includes(q);
     });
   }, [submissions, search]);
-
-  if (!isHead) {
-    return (
-      <div className="max-w-3xl mx-auto py-12 text-center text-ink-3 italic">
-        Player info submissions are only visible to the head coach.
-      </div>
-    );
-  }
 
   const Chip = ({ label, value }: { label: string; value?: string }) =>
     value ? (

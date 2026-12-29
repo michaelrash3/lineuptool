@@ -44,7 +44,7 @@ export const HelpPage = ({
 }: {
   onOpenTutorial: () => void;
 }) => {
-  const { team, currentRole } = useTeam();
+  const { team } = useTeam();
   const { setActiveTab, openAddPlayer, setIsAddingGame } = useUI();
   const { topicId } = useParams();
   const navigate = useNavigate();
@@ -66,14 +66,8 @@ export const HelpPage = ({
   // Mobile is single-pane: false shows the rail, true the topic/article pane.
   const [mobileContent, setMobileContent] = useState(false);
 
-  const topics = useMemo(
-    () => visibleHelpTopics(team, currentRole),
-    [team, currentRole],
-  );
-  const tours = useMemo(
-    () => visibleTours(team, currentRole),
-    [team, currentRole],
-  );
+  const topics = useMemo(() => visibleHelpTopics(team), [team]);
+  const tours = useMemo(() => visibleTours(team), [team]);
   const categories = useMemo(
     () =>
       HELP_CATEGORIES.filter((c) => topics.some((t) => t.category === c.id)),
@@ -104,9 +98,6 @@ export const HelpPage = ({
     // "today" for the game-day CTA.
     const today = getLocalDateString();
     const games = team?.games || [];
-    // Add-flows are head-coach actions (their editors are role-gated at the
-    // destination); assistant CTAs still navigate but skip the editor flag.
-    const isAssistant = currentRole === "assistant";
     return {
       hasPlayers: (team?.players || []).length > 0,
       hasGames: games.length > 0,
@@ -115,18 +106,18 @@ export const HelpPage = ({
           g.date === today && g.status !== "final" && g.status !== "postponed",
       ),
       setActiveTab,
-      openAddPlayer: isAssistant ? () => {} : openAddPlayer,
-      setIsAddingGame: isAssistant ? () => {} : setIsAddingGame,
+      openAddPlayer,
+      setIsAddingGame,
     };
-  }, [team, currentRole, setActiveTab, openAddPlayer, setIsAddingGame]);
+  }, [team, setActiveTab, openAddPlayer, setIsAddingGame]);
 
   const tourSteps = useMemo(
     () => (activeTour ? attachStepNumbers(activeTour.buildSteps(tourCtx)) : []),
     [activeTour, tourCtx],
   );
 
-  // A dead or role-hidden article link lands on the browse view instead of a
-  // blank page.
+  // A dead link, or one to an article whose feature is switched off, lands on
+  // the browse view instead of a blank page.
   if (topicId && !activeTopic) {
     return <Navigate to="/help" replace />;
   }
@@ -152,12 +143,8 @@ export const HelpPage = ({
     // setActiveTab routes to the tab (useMainShellRouting mirrors it), so
     // the CTA is itself the navigation away from Help.
     setActiveTab(cta.tab);
-    // Add-flows are head-coach actions (/roster/new and the ScheduleTab
-    // editor both role-gate); for assistants the CTA just navigates.
-    if (currentRole !== "assistant") {
-      if (cta.uiAction === "addPlayer") openAddPlayer();
-      if (cta.uiAction === "addGame") setIsAddingGame(true);
-    }
+    if (cta.uiAction === "addPlayer") openAddPlayer();
+    if (cta.uiAction === "addGame") setIsAddingGame(true);
   };
 
   const goBack = () => {

@@ -31,7 +31,7 @@ export const csvEscape = csvCell;
 // teamDataRef.current at call time so they keep a stable identity across
 // Firestore snapshots (same pattern as updateTeam in TeamProvider). The team
 // carries more fields at runtime than the strict Team interface models
-// (coachContacts, lastCsvImportDate, etc.). Typed permissively for now and
+// (lastCsvImportDate, etc.). Typed permissively for now and
 // meant to tighten as the data model is fully modeled in TS.
 interface UseImportExportFlowsArgs {
   teamDataRef: React.MutableRefObject<any>;
@@ -118,7 +118,7 @@ export const useImportExportFlows = ({
             });
           }
           // Bulk append → one variadic arrayUnion, so a big CSV import can't
-          // erase games another coach adds at the same time.
+          // erase games added on another device at the same time.
           if (newGames.length > 0) {
             updateTeamArrays({ op: "append", key: "games", entries: newGames });
           }
@@ -207,14 +207,9 @@ export const useImportExportFlows = ({
           }
 
           const next: any[] = [...teamData.players];
-          // Coach rows from TeamSnap are skipped from the roster but
-          // captured here so the head coach has real coach contact
-          // info (not parent emails) on file. Deduped by email.
-          const nextCoachContacts: any[] = [...(teamData.coachContacts || [])];
           let updated = 0,
             added = 0,
-            skipped = 0,
-            coachesCaptured = 0;
+            skipped = 0;
           const dataStartIndex = headerRowIndex + 1;
 
           for (let i = dataStartIndex; i < rows.length; i++) {
@@ -239,30 +234,10 @@ export const useImportExportFlows = ({
               }
             }
 
-            // TeamSnap coach rows: skipped from the roster (they aren't
-            // players), but captured into team.coachContacts so the
-            // invite panel can use their real coach email instead of a
-            // parent's. Dedupe by email so re-imports are idempotent.
+            // TeamSnap coach rows are skipped: they aren't players.
             if (isTeamSnap && idx.position !== -1) {
               const role = (cols[idx.position] || "").toLowerCase();
               if (role.includes("coach") || role.includes("manager")) {
-                const coachEmail =
-                  idx.email !== -1 ? (cols[idx.email] || "").trim() : "";
-                if (coachEmail) {
-                  const lower = coachEmail.toLowerCase();
-                  const exists = nextCoachContacts.some(
-                    (c) => (c.email || "").toLowerCase() === lower,
-                  );
-                  if (!exists) {
-                    nextCoachContacts.push({
-                      id: genId("cc"),
-                      name,
-                      email: coachEmail,
-                      sourceRole: cols[idx.position],
-                    });
-                    coachesCaptured++;
-                  }
-                }
                 skipped++;
                 continue;
               }
@@ -386,23 +361,12 @@ export const useImportExportFlows = ({
           // aggregate stat; nothing to reconcile here.
           const todayIso = new Date().toISOString().slice(0, 10);
 
-          const patch: Record<string, any> = {
-            players: next,
-            lastCsvImportDate: todayIso,
-          };
-          if (coachesCaptured > 0) patch.coachContacts = nextCoachContacts;
-          updateTeam(patch);
+          updateTeam({ players: next, lastCsvImportDate: todayIso });
           const kind = isTeamSnap ? "Roster" : "Stats";
           let message = `${updated} updated, ${added} added.`;
           if (skipped > 0)
             message += ` (Skipped ${skipped} coach row${
               skipped === 1 ? "" : "s"
-            }${
-              coachesCaptured > 0
-                ? `; captured ${coachesCaptured} coach email${
-                    coachesCaptured === 1 ? "" : "s"
-                  } for invites`
-                : ""
             }.)`;
           toast.push({ kind: "success", title: `${kind} imported`, message });
         } catch (err: any) {
@@ -814,12 +778,14 @@ export const useImportExportFlows = ({
           if (!looksLikeBackup) {
             throw new Error("This file doesn't look like a LineupTool backup.");
           }
-          // Strip ACL keys (a restore replaces content, never access control)
+          // Strip the ownership keys (a restore replaces content, never who
+          // the team belongs to), leave out grades that are not the coach's,
           // and repair malformed finance-entry dates — the restore path was
           // the one vector that could write undated money records.
           const { data: sanitized, repairedFinanceDates } = sanitizeBackup(
             data as Record<string, unknown>,
             dateToIsoLocal(new Date()),
+            teamDataRef.current?.ownerId,
           );
           // allowEmptyPlayers: restoring a backup is an explicitly-confirmed
           // full replace, so the persistTeam roster-wipe guard must defer to

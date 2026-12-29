@@ -187,13 +187,14 @@ describe("restoring the per-entry lanes from a backup", () => {
   });
 
   it("restores only the caller's own evaluation rounds and counts the rest", () => {
-    // The rules stamp a round with the coach who creates it; another coach's
-    // grades cannot be written from this account and must not be re-stamped.
+    // The rules stamp a round with the account that creates it; a round
+    // stamped with another account cannot be written from this one and must
+    // not be re-stamped.
     const plan = planBackupLaneRestore(
       {
         evaluationEvents: [
           { id: "r1", evaluatorId: "u1" },
-          { id: "r2", evaluatorId: "assistant" },
+          { id: "r2", evaluatorId: "old-account" },
           { id: "r3" },
         ],
       },
@@ -202,7 +203,35 @@ describe("restoring the per-entry lanes from a backup", () => {
     );
     expect(plan.evalRounds.map((r) => r.id)).toEqual(["r1"]);
     expect(plan.evalRounds[0].evaluatorId).toBe("u1");
-    expect(plan.otherCoachRounds).toBe(2);
+    expect(plan.otherAccountRounds).toBe(2);
+  });
+
+  it("leaves assistant rounds out entirely — not restored, not counted", () => {
+    const plan = planBackupLaneRestore(
+      {
+        evaluationEvents: [
+          { id: "r1", evaluatorId: "u1", coachRole: "Head" },
+          { id: "r2", evaluatorId: "asst", coachRole: "Assistant" },
+          // Even one stamped with the caller's own uid.
+          { id: "r3", evaluatorId: "u1", coachRole: "Assistant" },
+        ],
+      },
+      nothingYet,
+      "u1",
+    );
+    expect(plan.evalRounds.map((r) => r.id)).toEqual(["r1"]);
+    expect(plan.otherAccountRounds).toBe(0);
+    // A file holding nothing but assistant rounds plans nothing at all.
+    const onlyAssistants = planBackupLaneRestore(
+      {
+        evaluationEvents: [
+          { id: "r2", evaluatorId: "asst", coachRole: "Assistant" },
+        ],
+      },
+      { ...nothingYet, evalRounds: null },
+      "u1",
+    );
+    expect(backupLanePlanIsEmpty(onlyAssistants)).toBe(true);
   });
 
   it("skips a lane whose current contents are unknown, and says so", () => {
@@ -309,7 +338,7 @@ describe("restoring the per-entry lanes from a backup", () => {
     );
     expect(said.message).toContain("1 entry could not be saved");
     expect(said.message).toContain(
-      "Not restored: 1 evaluation round entered by other coaches",
+      "Not restored: 1 evaluation round entered from a different account",
     );
   });
 

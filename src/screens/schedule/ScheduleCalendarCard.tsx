@@ -20,16 +20,11 @@ const BUTTON =
 //
 // Two ways in. The download is a one-time copy. The subscription link is a
 // URL a calendar app keeps re-checking, so a rescheduled game moves by itself
-// — the head coach creates it, any coach can copy it, and turning it off
-// stops it for everyone following it. See src/utils/calendarFeed.ts.
+// — and turning it off stops it for everyone following it. See
+// src/utils/calendarFeed.ts.
 export const ScheduleCalendarCard = memo(({ games }: { games: Game[] }) => {
-  const {
-    team,
-    activeTeamId,
-    currentRole,
-    enableCalendarFeed,
-    disableCalendarFeed,
-  } = useTeam();
+  const { team, activeTeamId, enableCalendarFeed, disableCalendarFeed } =
+    useTeam();
   const toast = useToast();
   const { confirm } = useConfirm();
   const linkFieldId = useId();
@@ -44,7 +39,6 @@ export const ScheduleCalendarCard = memo(({ games }: { games: Game[] }) => {
   // be found and turned off.
   if (!hasUpcoming && !token) return null;
 
-  const isHead = currentRole === "head";
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const linked = !!token && !!activeTeamId;
   const url = linked ? calendarFeedUrl(activeTeamId, token, origin) : "";
@@ -152,19 +146,17 @@ export const ScheduleCalendarCard = memo(({ games }: { games: Game[] }) => {
               >
                 <Icons.Calendar className="w-4 h-4" /> Subscribe on this device
               </a>
-              {isHead && (
-                <button
-                  type="button"
-                  onClick={turnOff}
-                  disabled={turningOff}
-                  className={`${BUTTON} sm:ml-auto text-loss`}
-                >
-                  {turningOff ? "Turning off…" : "Turn off link"}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={turnOff}
+                disabled={turningOff}
+                className={`${BUTTON} sm:ml-auto text-loss`}
+              >
+                {turningOff ? "Turning off…" : "Turn off link"}
+              </button>
             </div>
           </>
-        ) : isHead ? (
+        ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 mt-1">
             <p className="min-w-0 flex-1 basis-64 text-[11px] font-medium text-ink-3">
               Create one link for coaches and families to subscribe to. Their
@@ -188,11 +180,6 @@ export const ScheduleCalendarCard = memo(({ games }: { games: Game[] }) => {
               <Icons.Link className="w-4 h-4" /> Create calendar link
             </button>
           </div>
-        ) : (
-          <p className="text-[11px] font-medium text-ink-3 mt-1">
-            Your head coach can create a link that calendars subscribe to, so a
-            rescheduled game updates on its own.
-          </p>
         )}
       </div>
     </div>

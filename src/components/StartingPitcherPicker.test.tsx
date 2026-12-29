@@ -51,7 +51,6 @@ describe("StartingPitcherPicker", () => {
           team: withTournament({
             g2: [{ playerId: "p2", role: "start", plannedPitches: 50 }],
           }),
-          currentRole: "head",
           generateLineup: jest.fn(),
         },
       },
@@ -68,7 +67,6 @@ describe("StartingPitcherPicker", () => {
           team: withTournament({
             g1: [{ playerId: "p1", role: "start", plannedPitches: 60 }],
           }),
-          currentRole: "head",
           generateLineup: jest.fn(),
         },
       },
@@ -90,7 +88,6 @@ describe("StartingPitcherPicker", () => {
     renderWithProviders(<StartingPitcherPicker game={planned} />, {
       team: {
         team: baseTeam({ games: [g1, planned] }),
-        currentRole: "head",
         generateLineup: jest.fn(),
       },
     });
@@ -111,7 +108,6 @@ describe("StartingPitcherPicker", () => {
       {
         team: {
           team: baseTeam({ games: [wed, g2] }),
-          currentRole: "head",
           generateLineup: jest.fn(),
         },
       },
@@ -146,7 +142,6 @@ describe("StartingPitcherPicker", () => {
             },
           ],
         }),
-        currentRole: "head",
         generateLineup: jest.fn(),
       },
     });
@@ -178,7 +173,6 @@ describe("StartingPitcherPicker", () => {
             },
           ],
         }),
-        currentRole: "head",
         generateLineup: jest.fn(),
       },
     });
@@ -192,7 +186,6 @@ describe("StartingPitcherPicker", () => {
       {
         team: {
           team: baseTeam(),
-          currentRole: "head",
           generateLineup: jest.fn(),
         },
       },
@@ -207,7 +200,6 @@ describe("StartingPitcherPicker", () => {
       {
         team: {
           team: baseTeam(),
-          currentRole: "head",
           generateLineup: jest.fn(),
         },
       },
@@ -227,7 +219,6 @@ describe("StartingPitcherPicker", () => {
       {
         team: {
           team: withTournament({}),
-          currentRole: "head",
           generateLineup: jest.fn(),
         },
       },

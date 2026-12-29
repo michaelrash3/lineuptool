@@ -485,9 +485,7 @@ describe("useTryoutFlows", () => {
         { id: "s2", tryoutDate: "2026-06-18" },
       ],
     });
-    act(() =>
-      result.current.saveTryoutEvaluation("s1", { fielding: 4 }, "Head"),
-    );
+    act(() => result.current.saveTryoutEvaluation("s1", { fielding: 4 }));
     // Never a whole-array rewrite any more.
     expect(updateTeamArrays).not.toHaveBeenCalled();
     const doc = applyFieldPaths({}, updateTeamFieldPaths.mock.calls[0][0]);
@@ -499,75 +497,97 @@ describe("useTryoutFlows", () => {
     expect(session.gradesByEvaluator.u1).toMatchObject({
       evaluatorId: "u1",
       coachRole: "Head",
-      // Denormalized display name for the shared coach-evals panel; a bare
-      // uid-only auth user falls back to "Coach".
+      // A bare uid-only auth user falls back to "Coach".
       evaluatorName: "Coach",
     });
     expect(session.gradesByEvaluator.u1.grades.s1).toEqual({ fielding: 4 });
   });
 
-  it("saveTryoutEvaluation stamps the coach's display last name for the staff panel", () => {
+  it("saveTryoutEvaluation stamps the coach's display last name", () => {
     const { result, updateTeamFieldPaths } = setup(
       { tryoutSignups: [{ id: "s1", tryoutDate: "2026-06-18" }] },
       { uid: "u1", displayName: "Mike Rash" },
     );
-    act(() =>
-      result.current.saveTryoutEvaluation("s1", { approach: 4 }, "Head"),
-    );
+    act(() => result.current.saveTryoutEvaluation("s1", { approach: 4 }));
     const doc = applyFieldPaths({}, updateTeamFieldPaths.mock.calls[0][0]);
     expect(sessionsAfter(doc)[0].gradesByEvaluator.u1.evaluatorName).toBe(
       "Rash",
     );
   });
 
-  it("two coaches grading at once never erase each other — in either save order", () => {
+  it("a save never erases a grade already stored — on the entry map or in the legacy array", () => {
     // The bug this fixes: each save rewrote the WHOLE sessions array from
-    // that device's copy, so the later save erased the earlier coach.
-    const signups = [{ id: "s1", tryoutDate: "2026-06-18" }];
-    const head = setup({ tryoutSignups: signups }, { uid: "head-1" });
-    const asst = setup({ tryoutSignups: signups }, { uid: "asst-1" });
-    act(() =>
-      head.result.current.saveTryoutEvaluation("s1", { arm: 5 }, "Head"),
-    );
-    act(() =>
-      asst.result.current.saveTryoutEvaluation("s1", { arm: 3 }, "Assistant"),
-    );
-    const headPairs = head.updateTeamFieldPaths.mock.calls[0][0];
-    const asstPairs = asst.updateTeamFieldPaths.mock.calls[0][0];
-    // A legacy grade already in the array must survive too.
-    const legacy = {
-      tryoutSessions: [
-        {
-          id: "tryout-2026-06-18",
-          date: "2026-06-18",
-          signupIds: ["s9"],
-          gradesByEvaluator: {
-            "old-1": { evaluatorId: "old-1", grades: { s9: { arm: 4 } } },
-          },
-        },
-      ],
-    };
-    for (const order of [
-      [headPairs, asstPairs],
-      [asstPairs, headPairs],
-    ]) {
-      const doc = applyFieldPaths(applyFieldPaths(legacy, order[0]), order[1]);
-      const g = sessionsAfter(doc)[0].gradesByEvaluator;
-      expect(g["head-1"].grades.s1).toEqual({ arm: 5 });
-      expect(g["asst-1"].grades.s1).toEqual({ arm: 3 });
-      expect(g["old-1"].grades.s9).toEqual({ arm: 4 });
-    }
-  });
-
-  it("one coach grading two kids in two saves keeps both", () => {
+    // that device's copy, so a save from a stale copy erased what was there.
     const { result, updateTeamFieldPaths } = setup({
       tryoutSignups: [
         { id: "s1", tryoutDate: "2026-06-18" },
         { id: "s2", tryoutDate: "2026-06-18" },
       ],
     });
-    act(() => result.current.saveTryoutEvaluation("s1", { arm: 5 }, "Head"));
-    act(() => result.current.saveTryoutEvaluation("s2", { arm: 2 }, "Head"));
+    act(() => result.current.saveTryoutEvaluation("s1", { arm: 5 }));
+    const stored = {
+      // Saved earlier from another device.
+      tryoutGradeEntries: {
+        "tryout-2026-06-18__u1": {
+          sessionId: "tryout-2026-06-18",
+          date: "2026-06-18",
+          evaluatorId: "u1",
+          coachRole: "Head",
+          grades: { s2: { arm: 2 } },
+        },
+      },
+      // A legacy grade still in the array.
+      tryoutSessions: [
+        {
+          id: "tryout-2026-06-18",
+          date: "2026-06-18",
+          signupIds: ["s9"],
+          gradesByEvaluator: {
+            u1: { evaluatorId: "u1", grades: { s9: { arm: 4 } } },
+          },
+        },
+      ],
+    };
+    const doc = applyFieldPaths(stored, updateTeamFieldPaths.mock.calls[0][0]);
+    expect(sessionsAfter(doc)[0].gradesByEvaluator.u1.grades).toEqual({
+      s1: { arm: 5 },
+      s2: { arm: 2 },
+      s9: { arm: 4 },
+    });
+  });
+
+  it("always stamps a saved grade as the coach's own", () => {
+    const { result, updateTeamFieldPaths } = setup({
+      tryoutSignups: [{ id: "s1", tryoutDate: "2026-06-18" }],
+    });
+    act(() => result.current.saveTryoutEvaluation("s1", { arm: 5 }));
+    act(() =>
+      result.current.saveTryoutEvaluations([
+        { signupId: "s1", date: "2026-06-18", grades: { arm: 4 } },
+      ]),
+    );
+    for (const [pairs] of updateTeamFieldPaths.mock.calls) {
+      const role = pairs.find(
+        ([path]: [string[]]) => path[path.length - 1] === "coachRole",
+      );
+      expect(role[1]).toBe("Head");
+      expect(role[0]).toEqual([
+        "tryoutGradeEntries",
+        "tryout-2026-06-18__u1",
+        "coachRole",
+      ]);
+    }
+  });
+
+  it("grading two kids in two saves keeps both", () => {
+    const { result, updateTeamFieldPaths } = setup({
+      tryoutSignups: [
+        { id: "s1", tryoutDate: "2026-06-18" },
+        { id: "s2", tryoutDate: "2026-06-18" },
+      ],
+    });
+    act(() => result.current.saveTryoutEvaluation("s1", { arm: 5 }));
+    act(() => result.current.saveTryoutEvaluation("s2", { arm: 2 }));
     const doc = applyFieldPaths(
       applyFieldPaths({}, updateTeamFieldPaths.mock.calls[0][0]),
       updateTeamFieldPaths.mock.calls[1][0],
@@ -586,13 +606,10 @@ describe("useTryoutFlows", () => {
       ],
     });
     act(() =>
-      result.current.saveTryoutEvaluations(
-        [
-          { signupId: "s1", date: "2026-06-18", grades: { fielding: 4 } },
-          { signupId: "s2", date: "2026-06-18", grades: { fielding: 5 } },
-        ],
-        "Head",
-      ),
+      result.current.saveTryoutEvaluations([
+        { signupId: "s1", date: "2026-06-18", grades: { fielding: 4 } },
+        { signupId: "s2", date: "2026-06-18", grades: { fielding: 5 } },
+      ]),
     );
     expect(updateTeamFieldPaths).toHaveBeenCalledTimes(1);
     const doc = applyFieldPaths({}, updateTeamFieldPaths.mock.calls[0][0]);
@@ -831,7 +848,7 @@ describe("useTryoutFlows", () => {
     expect(updateTeamArrays).toHaveBeenCalledTimes(1);
     const op = updateTeamArrays.mock.calls[0][0];
     expect([op.op, op.key]).toEqual(["mapEntries", "players"]);
-    // Another coach added an absence AFTER this screen rendered — the union
+    // An absence was added on another device AFTER this screen rendered — the union
     // runs over the latest record, so both survive alongside the submission.
     const serverState = {
       players: [

@@ -103,10 +103,10 @@ describe("PlayerAvatar", () => {
 // to consumers — guards against future provider regressions.
 describe("renderWithProviders", () => {
   const TeamProbe = () => {
-    const { team, currentRole } = useTeam();
+    const { team, gamesReady } = useTeam();
     return (
       <div>
-        <span>role:{currentRole}</span>
+        <span>gamesReady:{String(gamesReady)}</span>
         <span>name:{team?.name ?? "none"}</span>
       </div>
     );
@@ -114,9 +114,9 @@ describe("renderWithProviders", () => {
 
   it("provides team context with overrides applied", () => {
     renderWithProviders(<TeamProbe />, {
-      team: { currentRole: "assistant", team: { name: "Hawks" } },
+      team: { gamesReady: false, team: { name: "Hawks" } },
     });
-    expect(screen.getByText("role:assistant")).toBeInTheDocument();
+    expect(screen.getByText("gamesReady:false")).toBeInTheDocument();
     expect(screen.getByText("name:Hawks")).toBeInTheDocument();
   });
 

@@ -13,9 +13,6 @@ export interface Tour {
   title: string;
   description: string;
   icon: ComponentType<any>;
-  // Hidden from assistant coaches (required when a step's CTA targets a
-  // head-only tab).
-  headOnly?: boolean;
   // Hidden when the team has this feature toggled off in Settings.
   featureId?: TeamFeatureId;
   buildSteps: (ctx: TourCtaCtx) => TourStep[];
@@ -81,7 +78,7 @@ export const TOURS: Tour[] = [
         numbered: true,
         title: "Save and print the card",
         icon: Icons.Printer,
-        body: "Happy with it? Save, then export the lineup card as a PDF — batting order plus the inning-by-inning grid, ready for the dugout fence or a text to your assistants.",
+        body: "Happy with it? Save, then export the lineup card as a PDF — batting order plus the inning-by-inning grid, ready for the dugout fence.",
       },
       {
         numbered: true,
@@ -106,7 +103,6 @@ export const TOURS: Tour[] = [
     description:
       "Publish dates, grade at stations, rank the field, and build next season's roster.",
     icon: Icons.UserPlus,
-    headOnly: true,
     featureId: "tryouts",
     buildSteps: (ctx) => [
       {
@@ -126,7 +122,7 @@ export const TOURS: Tour[] = [
         numbered: true,
         title: "Grade at the stations",
         icon: Icons.Edit,
-        body: "On tryout day, take attendance and grade kids station by station. Each signup gets a tryout number, so graders never need to know names.",
+        body: "On tryout day, take attendance and grade kids station by station. Each signup gets a tryout number, so you never need to know names.",
         cta: [
           {
             label: "Open Tryouts",
@@ -155,7 +151,6 @@ export const TOURS: Tour[] = [
     description:
       "Bring your GameChanger numbers in and light up every analytics view.",
     icon: Icons.Upload,
-    headOnly: true,
     featureId: "stats",
     buildSteps: (ctx) => [
       {
@@ -203,7 +198,6 @@ export const TOURS: Tour[] = [
     title: "Advance to a new season",
     description: "Archive this season per player and start the next one clean.",
     icon: Icons.Refresh,
-    headOnly: true,
     buildSteps: (ctx) => [
       {
         numbered: true,
@@ -240,15 +234,9 @@ export const TOURS: Tour[] = [
   },
 ];
 
-// The tours a given viewer should see: assistants lose headOnly tours, and a
-// feature toggled off in Settings takes its tour with it (same rules as
-// visibleHelpTopics).
+// The tours the coach should see: a feature toggled off in Settings takes its
+// tour with it (the same rule as visibleHelpTopics).
 export const visibleTours = (
   team: { disabledFeatures?: string[] } | null | undefined,
-  role: string | null | undefined,
 ): Tour[] =>
-  TOURS.filter(
-    (t) =>
-      !(t.headOnly && role === "assistant") &&
-      (!t.featureId || featureEnabled(team, t.featureId)),
-  );
+  TOURS.filter((t) => !t.featureId || featureEnabled(team, t.featureId));

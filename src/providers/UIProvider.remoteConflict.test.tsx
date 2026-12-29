@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, act, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// Coverage for the "another coach changed this game" warning in UIProvider.
+// Coverage for the "this game changed on another device" warning in UIProvider.
 //
 // The warning used to fire on EVERY save. The editor holds whole player
 // objects straight off the engine; persistTeam slims them to
@@ -186,7 +186,7 @@ const Probe = () => {
   return null;
 };
 
-const WARNING = /another coach changed this game/i;
+const WARNING = /this game changed on another device/i;
 
 // Once the games lane has landed, team.games is assembled from the
 // subcollection — so a "remote" edit arrives as a games-doc snapshot, not as
@@ -300,7 +300,7 @@ describe("UIProvider — remote game-conflict warning", () => {
       uiApi.setLineup(fatLineup(swapped));
       uiApi.setBattingLineup(swapped);
     });
-    // Meanwhile another coach saved a third arrangement.
+    // Meanwhile a third arrangement was saved on another device.
     const theirs = [roster[2], roster[1], roster[0], ...roster.slice(3)];
     await emitGame(gameWith(slimLineup(theirs), slimBatting(theirs)));
 

@@ -42,7 +42,7 @@ const coveredFromBudget = (finances: {
 };
 
 // Build the placeholder context for a recruiting/offer letter from the team
-// doc + signed-in head coach. Offer letters are for NEXT season, so money
+// doc + signed-in coach. Offer letters are for NEXT season, so money
 // fields prefer Budget Planner values. Empty money strings signal "not set
 // yet" so the modal can ask the coach to fill in next-season planning.
 export const makeOfferLetterContext = (

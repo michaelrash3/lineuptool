@@ -149,7 +149,7 @@ const SETTINGS = "artifacts/test-app/users/u1/settings/teams";
 const teamPath = (id: string) => `artifacts/test-app/public/data/teams/${id}`;
 const subPath = (id: string, key: string) => `${teamPath(id)}/${key}`;
 
-// The signup lanes must be quiet for this long before the head's client drops
+// The signup lanes must be quiet for this long before the client drops
 // the legacy arrays — mirrors SIGNUP_ARRAY_DROP_SETTLE_MS in TeamProvider.
 const SETTLE_MS = 5000;
 
@@ -228,9 +228,8 @@ const failFieldDrop = (field: "tryoutSignups" | "evaluationEvents") => {
   return () => failed.length;
 };
 
-// A team doc the provider treats as fully loaded and owned by the test user
-// (ownerId ⇒ realRole "head", the only role allowed to drop the arrays), at the
-// current eval schema so the migration ladder never fires a write.
+// A team doc the provider treats as fully loaded and owned by the test user,
+// at the current eval schema so the migration ladder never fires a write.
 const teamDoc = (over: Record<string, unknown> = {}) => ({
   name: "Test Team",
   ownerId: "u1",
@@ -788,19 +787,16 @@ describe("TeamProvider signup subcollections — migration writes", () => {
     expect(tryoutIds()).toBe("legacy-a,legacy-late");
   });
 
-  // The head-only gate is the ONLY thing electing a single dropper. The rules
-  // grant every team member update on the team doc, so an assistant's client
-  // that reached this code would issue the deleteField itself — and nothing
-  // server-side would refuse it. Identical setup to the passing drop test
-  // above, changed in exactly one way: this user is an assistant.
-  it("never lets an assistant issue the irreversible drop", async () => {
+  // Identical setup to the passing drop test above, changed in exactly one
+  // way: this user is only LISTED on the team, they do not coach it. Such a
+  // team is never loaded, so no migration write can be aimed at it.
+  it("never issues the irreversible drop on a team the user does not coach", async () => {
     await mountProvider();
     await emitDoc(
       teamPath("t1"),
       teamDoc({
         ownerId: "u2",
         members: ["u2", "u1"],
-        coachRoles: { u2: "head", u1: "assistant" },
         tryoutSignups: [{ id: "legacy-a" }],
       }),
     );
@@ -814,9 +810,10 @@ describe("TeamProvider signup subcollections — migration writes", () => {
     });
     expect(dropWrites()).toHaveLength(0);
     // The setup is proven droppable by "drops the legacy arrays only after the
-    // signup lanes settle" above, which differs only in who is signed in — so
-    // the role, not a missing precondition, is what held the write back.
-    expect(teamApi.realRole).toBe("assistant");
+    // signup lanes settle" above, which differs only in whose team it is.
+    // None of it was published either.
+    expect(teamApi.team.name).not.toBe("Test Team");
+    expect(teamApi.team.tryoutSignups || []).toEqual([]);
   });
 
   it("keeps the once-guard for the write, not for the attempt", async () => {
@@ -913,10 +910,11 @@ describe("TeamProvider signup subcollections — drop write failure", () => {
     expect(evalDropWrites()).toHaveLength(1);
     expect(failures()).toBe(1);
 
-    // The array is still there (the delete never landed), so the next
-    // subcollection snapshot must be able to try again.
+    // The array is still there (the delete never landed), so the next change
+    // to the rounds must be able to try again.
     await emitCollection(`${teamPath("t1")}/evalRounds`, [
       { id: "r1", data: { evaluatorId: "u1" } },
+      { id: "r2", data: { evaluatorId: "u1" } },
     ]);
     expect(evalDropWrites()).toHaveLength(2);
   });
@@ -941,21 +939,24 @@ describe("TeamProvider signup subcollections — drop write failure", () => {
     expect(evalDropWrites()).toHaveLength(1);
 
     // Two more qualifying snapshots. The drop already landed, so the guard has
-    // to hold — exactly once, no matter how many snapshots follow.
+    // to hold — exactly once, no matter how many snapshots follow. (Each one
+    // changes the rounds, so the effect really does re-run.)
     await emitCollection(`${teamPath("t1")}/evalRounds`, [
       { id: "r1", data: { evaluatorId: "u1" } },
+      { id: "r2", data: { evaluatorId: "u1" } },
     ]);
     await emitCollection(`${teamPath("t1")}/evalRounds`, [
       { id: "r1", data: { evaluatorId: "u1" } },
+      { id: "r2", data: { evaluatorId: "u1" } },
+      { id: "r3", data: { evaluatorId: "u1" } },
     ]);
     expect(evalDropWrites()).toHaveLength(1);
   });
 });
 
 // The signup subscriptions' error arm. Firestore delivers it for a rules lag
-// (a member added to the team doc before the rules deploy that grants the
-// subcollection read), for a member removed mid-session, and for a
-// transiently unreachable backend. The source's whole justification for
+// (the client loaded before the rules deploy that grants the subcollection
+// read) and for a transiently unreachable backend. The source's whole justification for
 // keeping the legacy array authoritative until a lane LANDS — "a rules lag
 // that denies the subcollection read can't freeze a stale list" — is asserted
 // in a comment and was exercised nowhere: no test in this file had ever
@@ -1514,9 +1515,9 @@ describe("TeamProvider games translation (Phase 3a)", () => {
   });
 
   it("an edit to one field of a game never rewrites its other fields", async () => {
-    // Two coaches, one game: this device saves the score while its copy of
+    // Two devices, one game: this device saves the score while its copy of
     // the lineup is stale. Only teamScore may go out — a full-doc set would
-    // put the stale lineup back over the other coach's swap.
+    // put the stale lineup back over the other device's swap.
     await mountProvider();
     await emitDoc(teamPath("t1"), teamDoc({ games: [] }));
     await emitCollection(subPath("t1", "games"), [

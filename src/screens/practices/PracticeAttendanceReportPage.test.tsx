@@ -38,7 +38,6 @@ const renderPage = (ctxOver: any = {}) =>
     {
       team: {
         team: { players, practices },
-        currentRole: "head",
         ...ctxOver,
       },
     },
@@ -62,11 +61,6 @@ describe("PracticeAttendanceReportPage", () => {
     expect(
       screen.getByText(/No completed practices with attendance taken yet/),
     ).toBeInTheDocument();
-  });
-
-  it("redirects assistants to the practices list", () => {
-    renderPage({ currentRole: "assistant" });
-    expect(screen.getByText("PRACTICES LIST")).toBeInTheDocument();
   });
 
   it("Back falls back to the practices list on a deep link", () => {

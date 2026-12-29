@@ -52,7 +52,6 @@ const LateSignups = ({ children }: { children: React.ReactNode }) => {
 
 const pageRoutes = (
   <Routes>
-    <Route path="/" element={<div>HOME</div>} />
     <Route path="/settings" element={<div>SETTINGS</div>} />
     <Route path="/settings/advance-season" element={<AdvanceSeasonPage />} />
   </Routes>
@@ -73,7 +72,6 @@ const renderPage = (
       team: {
         team: { currentSeason: "Spring 2026", players, tryoutSignups },
         user: { uid: "u1", email: "coach@x.com" },
-        currentRole: "head",
         advanceSeason,
         setPlayerReturning,
         updateFinances,
@@ -254,11 +252,6 @@ describe("AdvanceSeasonPage", () => {
       publish.current([...tryoutSignups]);
     });
     expect(screen.getByText("0 of 2 selected")).toBeInTheDocument();
-  });
-
-  it("redirects assistants home", () => {
-    renderPage({ currentRole: "assistant" });
-    expect(screen.getByText("HOME")).toBeInTheDocument();
   });
 
   it("Back falls back to Settings on a deep link", () => {

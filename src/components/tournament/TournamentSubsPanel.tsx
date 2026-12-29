@@ -16,8 +16,7 @@ import type { Player, Tournament } from "../../types";
 //
 // A sub who comes back for another weekend is ADDED here, not re-created:
 // their stats and pitching log live on the player record, so a second row for
-// the same kid would show the rest rules a fresh arm. Heads edit; assistants
-// read.
+// the same kid would show the rest rules a fresh arm.
 
 // Their line so far, for the coach deciding whether to bring them back.
 const statLine = (p: Player): string | null => {
@@ -34,9 +33,7 @@ const statLine = (p: Player): string | null => {
 
 export const TournamentSubsPanel = memo(
   ({ tournament }: { tournament: Tournament }) => {
-    const { team, currentRole, addSubToTournament, removeSubFromTournament } =
-      useTeam();
-    const canEdit = currentRole !== "assistant";
+    const { team, addSubToTournament, removeSubFromTournament } = useTeam();
     const [adding, setAdding] = useState(false);
     const players: Player[] = team.players || [];
     const subs = subsForTournament<Player>(players, tournament.id);
@@ -53,25 +50,23 @@ export const TournamentSubsPanel = memo(
           <h3 className="t-eyebrow text-ink-2 flex items-center gap-2">
             <Icons.UserPlus className="w-4 h-4" /> Subs
           </h3>
-          {canEdit && (
-            <div className="flex items-center gap-2">
-              {reusable.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setAdding((a) => !a)}
-                  className="t-chip px-2.5 py-1 rounded-md border border-line text-ink-2 hover:bg-surface-2 transition-colors"
-                >
-                  {adding ? "Done" : "Add past sub"}
-                </button>
-              )}
-              <Link
-                to={`/schedule/tournaments/${tournament.id}/subs/new`}
+          <div className="flex items-center gap-2">
+            {reusable.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAdding((a) => !a)}
                 className="t-chip px-2.5 py-1 rounded-md border border-line text-ink-2 hover:bg-surface-2 transition-colors"
               >
-                New sub
-              </Link>
-            </div>
-          )}
+                {adding ? "Done" : "Add past sub"}
+              </button>
+            )}
+            <Link
+              to={`/schedule/tournaments/${tournament.id}/subs/new`}
+              className="t-chip px-2.5 py-1 rounded-md border border-line text-ink-2 hover:bg-surface-2 transition-colors"
+            >
+              New sub
+            </Link>
+          </div>
         </div>
 
         {adding && (
@@ -148,19 +143,15 @@ export const TournamentSubsPanel = memo(
                   <span className="t-chip px-2 py-0.5 rounded-md border border-line bg-surface text-ink-3 whitespace-nowrap shrink-0">
                     {positions.length > 0 ? positions.join(" · ") : "Anywhere"}
                   </span>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        removeSubFromTournament(p.id, tournament.id)
-                      }
-                      className="tap p-1.5 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-lg transition-colors shrink-0"
-                      aria-label={`Remove ${p.name}`}
-                      title="Remove sub"
-                    >
-                      <Icons.Trash className="w-4 h-4" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => removeSubFromTournament(p.id, tournament.id)}
+                    className="tap p-1.5 text-ink-3 hover:text-loss hover:bg-loss-bg rounded-lg transition-colors shrink-0"
+                    aria-label={`Remove ${p.name}`}
+                    title="Remove sub"
+                  >
+                    <Icons.Trash className="w-4 h-4" />
+                  </button>
                 </div>
               );
             })}

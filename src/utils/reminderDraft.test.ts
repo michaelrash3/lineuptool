@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildEvalReminderDraft,
   buildGameReminderDraft,
   buildMailtoUrl,
   collectParentEmails,
@@ -81,18 +80,5 @@ describe("buildGameReminderDraft", () => {
       isHome: false,
     });
     expect(d.subject).toContain("Game at Bears");
-  });
-});
-
-describe("buildEvalReminderDraft", () => {
-  it("addresses the staff and embeds the eval link", () => {
-    const d = buildEvalReminderDraft({
-      teamName: "Hawks",
-      fromName: "Coach Pat",
-      url: "https://app/#/evaluation",
-    });
-    expect(d.subject).toBe("[Hawks] Eval round due");
-    expect(d.body).toContain("Coach Pat is asking");
-    expect(d.body).toContain("https://app/#/evaluation");
   });
 });

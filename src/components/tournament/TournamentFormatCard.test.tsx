@@ -24,16 +24,14 @@ const baseTournament = (over: Partial<Tournament> = {}): Tournament => ({
   ...over,
 });
 
-const renderCard = (tournament: Tournament, ctxOver: any = {}) => {
+const renderCard = (tournament: Tournament) => {
   const updateTournament = jest.fn();
   const utils = renderWithProviders(
     <TournamentFormatCard tournament={tournament} />,
     {
       team: {
         team: { games, tournaments: [tournament], players: [] },
-        currentRole: "head",
         updateTournament,
-        ...ctxOver,
       },
     },
   );
@@ -170,18 +168,5 @@ describe("TournamentFormatCard", () => {
     expect(screen.getByText("Diff +8")).toBeInTheDocument();
     expect(screen.getByText("cap ate 5")).toBeInTheDocument();
     expect(screen.getByText("1 pool game left")).toBeInTheDocument();
-  });
-
-  it("is read-only for assistants", () => {
-    renderCard(baseTournament(), { currentRole: "assistant" });
-    expect(screen.getByLabelText("Teams")).toBeDisabled();
-    expect(
-      screen.queryByLabelText("Move Fewest runs allowed up"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Remove Head-to-head"),
-    ).not.toBeInTheDocument();
-    // Guidance copy still reads for assistants.
-    expect(screen.getByText(/two-team ties/)).toBeInTheDocument();
   });
 });

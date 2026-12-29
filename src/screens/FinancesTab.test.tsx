@@ -4,7 +4,7 @@ import { renderWithProviders } from "../test-utils";
 import { FinancesTab } from "./FinancesTab";
 import { applyFinanceUpdate } from "../utils/financeUpdates";
 
-// Head-coach-only Finances screen. The money math itself is covered in
+// The Finances screen. The money math itself is covered in
 // helpers.test.js — these tests pin the screen wiring: tiles render the
 // summary, the budget planner's quantity mode plans count × unit cost,
 // Collections reflects per-player paid/owed state, and every action writes

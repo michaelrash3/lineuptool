@@ -6,11 +6,15 @@
 
 import { genId } from "./id";
 import { isValidIsoDate } from "./dates";
+import {
+  withoutAssistantSessionGrades,
+  withoutAssistantTryoutEntries,
+} from "./coachEvaluations";
 
-// A restore replaces team CONTENT, never access control: restoring a stale
-// ownerId/members/coachRoles set could lock the current coaches out or trip
-// the rules-layer ownership guards mid-write. joinCode rides along because a
-// stale code would desync from the /teamInvites lookup doc.
+// A restore replaces team CONTENT, never who the team belongs to: restoring a
+// stale ownerId/members could lock the coach out or trip the rules-layer
+// ownership guards mid-write. coachRoles, joinCode and lastJoin are fields
+// only older backup files carry; a team no longer has them.
 const ACL_KEYS = [
   "ownerId",
   "members",
@@ -47,9 +51,9 @@ const RETIRED_ARRAY_KEYS = [
 
 // Keys that publish something OUTSIDE the team doc, or point at a sibling doc
 // that only exists for the value the team holds NOW. A backup is a file: it
-// gets e-mailed to an assistant, left in Downloads, restored months later.
+// gets e-mailed around, left in Downloads, restored months later.
 // Restoring these verbatim would
-//   - re-open a calendar subscription link the head coach had turned off
+//   - re-open a calendar subscription link the coach had turned off
 //     (calendarFeedToken — the token IS the link's only secret), or swap the
 //     live one for a retired one, breaking every family's subscription;
 //   - point the parent-form links back at a share id that was rotated away
@@ -79,14 +83,28 @@ const FINANCE_ENTRY_KEYS = [
   "sponsorships",
 ] as const;
 
+// `coachUid` is the coach of the team being restored INTO. Tryout grades in
+// the file that are not that coach's (older files can hold assistant coaches'
+// grades — see coachEvaluations.ts) are left out of the restore.
 export const sanitizeBackup = (
   data: Record<string, unknown>,
   todayIso: string,
+  coachUid: string | null | undefined,
 ): { data: Record<string, unknown>; repairedFinanceDates: number } => {
   const out: Record<string, unknown> = { ...data };
   for (const k of ACL_KEYS) delete out[k];
   for (const k of RETIRED_ARRAY_KEYS) delete out[k];
   for (const k of PUBLIC_LINK_KEYS) delete out[k];
+  if ("tryoutGradeEntries" in out)
+    out.tryoutGradeEntries = withoutAssistantTryoutEntries(
+      out.tryoutGradeEntries,
+      coachUid,
+    );
+  if ("tryoutSessions" in out)
+    out.tryoutSessions = withoutAssistantSessionGrades(
+      out.tryoutSessions,
+      coachUid,
+    );
 
   let repaired = 0;
   const finances = out.finances;

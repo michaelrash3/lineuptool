@@ -10,7 +10,6 @@ import {
   evalRoundDateForSave,
   evalRoundRecency,
   restampEvalDueDates,
-  emailPromptStatus,
   isReturning,
   getReturningDecision,
   lineupSlotMatchesPlayer,
@@ -374,36 +373,36 @@ describe("evalPromptStatus calendar cadence", () => {
   const uid = "coach1";
 
   it("is active on Feb 1 (preseason) when no eval submitted", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 1, 1));
+    const status = evalPromptStatus(team, uid, new Date(2026, 1, 1));
     expect(status.active).toBe(true);
     expect(status.kind).toBe("preseason");
   });
 
   it("is active on Mar 1 (monthly)", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 2, 1));
+    const status = evalPromptStatus(team, uid, new Date(2026, 2, 1));
     expect(status.active).toBe(true);
     expect(status.kind).toBe("monthly");
   });
 
   it("is not active mid-month (Jul 15)", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 6, 15));
+    const status = evalPromptStatus(team, uid, new Date(2026, 6, 15));
     expect(status.active).toBe(false);
   });
 
   it("surfaces the next first-of-month due date mid-month", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 7, 15));
+    const status = evalPromptStatus(team, uid, new Date(2026, 7, 15));
     expect(status.active).toBe(false);
     expect(status.nextDueDate).toMatch(/^2026-09-01/);
   });
 
   it("is active on Sep 1 (monthly)", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 8, 1));
+    const status = evalPromptStatus(team, uid, new Date(2026, 8, 1));
     expect(status.active).toBe(true);
     expect(status.kind).toBe("monthly");
   });
 
   it("is active on Nov 1 (monthly, year-round cadence)", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 10, 1));
+    const status = evalPromptStatus(team, uid, new Date(2026, 10, 1));
     expect(status.active).toBe(true);
     expect(status.kind).toBe("monthly");
   });
@@ -419,12 +418,7 @@ describe("evalPromptStatus calendar cadence", () => {
         },
       ],
     };
-    const status = evalPromptStatus(
-      submittedTeam,
-      uid,
-      "Head",
-      new Date(2026, 1, 2),
-    );
+    const status = evalPromptStatus(submittedTeam, uid, new Date(2026, 1, 2));
     expect(status.active).toBe(false);
   });
 
@@ -443,25 +437,15 @@ describe("evalPromptStatus calendar cadence", () => {
       ],
     };
     // One day before the due date, having already submitted.
-    const before = evalPromptStatus(
-      submittedTeam,
-      uid,
-      "Head",
-      new Date(2026, 2, 31),
-    );
+    const before = evalPromptStatus(submittedTeam, uid, new Date(2026, 2, 31));
     expect(before.active).toBe(false);
     // And the day after the due date — still cleared, not re-nagging.
-    const after = evalPromptStatus(
-      submittedTeam,
-      uid,
-      "Head",
-      new Date(2026, 3, 2),
-    );
+    const after = evalPromptStatus(submittedTeam, uid, new Date(2026, 3, 2));
     expect(after.active).toBe(false);
   });
 
   it("surfaces the active due date so the banner can show it", () => {
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 2, 1));
+    const status = evalPromptStatus(team, uid, new Date(2026, 2, 1));
     expect(status.active).toBe(true);
     expect(status.nextDueDate).toBe("2026-03-01");
   });
@@ -475,12 +459,7 @@ describe("evalPromptStatus calendar cadence", () => {
         { coachRole: "Head", evaluatorId: uid, date: "2026-03-01" },
       ],
     };
-    const status = evalPromptStatus(
-      submittedTeam,
-      uid,
-      "Head",
-      new Date(2026, 3, 1),
-    );
+    const status = evalPromptStatus(submittedTeam, uid, new Date(2026, 3, 1));
     expect(status.active).toBe(true);
     expect(status.nextDueDate).toBe("2026-04-01");
   });
@@ -488,62 +467,17 @@ describe("evalPromptStatus calendar cadence", () => {
   it("rolls the next due date into next year at year end", () => {
     // Late December: this year's windows are past, so the next due date must
     // come from next year's Jan 1 anchor.
-    const status = evalPromptStatus(team, uid, "Head", new Date(2026, 11, 20));
+    const status = evalPromptStatus(team, uid, new Date(2026, 11, 20));
     expect(status.active).toBe(false);
     expect(status.nextDueDate).toBe("2027-01-01");
   });
 
   it("returns inert defaults when team or user is missing", () => {
-    const a = evalPromptStatus(null, uid, "Head", new Date(2026, 1, 1));
-    const b = evalPromptStatus(team, null, "Head", new Date(2026, 1, 1));
+    const a = evalPromptStatus(null, uid, new Date(2026, 1, 1));
+    const b = evalPromptStatus(team, null, new Date(2026, 1, 1));
     expect(a.active).toBe(false);
     expect(a.nextDueDate).toBeNull();
     expect(b.active).toBe(false);
-  });
-});
-
-describe("emailPromptStatus", () => {
-  const onFeb1 = new Date(2026, 1, 1); // preseason cadence active
-  const team = {
-    ownerId: "head1",
-    evaluationEvents: [],
-    coachRoles: { asst1: "assistant" },
-  };
-
-  it("returns inactive for a missing team", () => {
-    const s = emailPromptStatus(null, onFeb1);
-    expect(s.active).toBe(false);
-    expect(s.reason).toBe("no team");
-  });
-
-  it("respects the reminders-disabled flag", () => {
-    const s = emailPromptStatus(
-      { ...team, emailEvalRemindersDisabled: true },
-      onFeb1,
-    );
-    expect(s.active).toBe(false);
-    expect(s.reason).toBe("reminders disabled");
-  });
-
-  it("honors the cool-off after a recent send", () => {
-    const recent = new Date(2026, 0, 30).toISOString(); // 2 days before
-    const s = emailPromptStatus({ ...team, lastEvalEmailedAt: recent }, onFeb1);
-    expect(s.active).toBe(false);
-    expect(s.reason).toMatch(/cool-off/);
-  });
-
-  it("fires when cadence is active and nobody has submitted", () => {
-    const s = emailPromptStatus(team, onFeb1);
-    expect(s.active).toBe(true);
-    expect(s.kind).toBe("preseason");
-    expect(s.headDue).toBe(true);
-    expect(s.assistantsDue.asst1).toBe(true);
-  });
-
-  it("is inactive off-season even with reminders enabled", () => {
-    const s = emailPromptStatus(team, new Date(2026, 6, 15)); // mid-July
-    expect(s.active).toBe(false);
-    expect(s.reason).toBe("no cadence active");
   });
 });
 
@@ -877,7 +811,7 @@ describe("restampEvalDueDates", () => {
     expect(out[0].date).toBe("2026-03-01");
   });
 
-  it("keeps distinct coaches/roles that land on the same date separate", () => {
+  it("keeps two evaluators' rounds that land on the same date separate", () => {
     const out = restampEvalDueDates([
       {
         id: "h",
@@ -888,7 +822,7 @@ describe("restampEvalDueDates", () => {
       },
       {
         id: "a",
-        coachRole: "Assistant",
+        coachRole: "Head",
         evaluatorId: "u2",
         date: "2026-03-16",
         grades: {},

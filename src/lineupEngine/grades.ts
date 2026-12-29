@@ -46,8 +46,8 @@ export const DEFAULT_GRADES: Readonly<GradeMap> = Object.freeze({
 
 // Grade keys that are DATA-DRIVEN, never hand-graded (constants/ui.ts marks
 // the matching card categories `dataDriven`). Rounds carry them as seeded
-// showcase values; getCombinedGrades treats them like pitchVelo (definitive,
-// no head/assistant averaging) and applyStatGrades overrides them once real
+// showcase values; getCombinedGrades carries them like pitchVelo (definitive
+// readings, not 1–5 hand grades) and applyStatGrades overrides them once real
 // GameChanger samples exist.
 export const DATA_DRIVEN_GRADE_KEYS = [
   "power",
@@ -111,34 +111,19 @@ export function getCombinedGrades(
     opts?.extraCategories && opts.extraCategories.length > 0
       ? [...EVAL_CATEGORIES, ...opts.extraCategories]
       : EVAL_CATEGORIES;
-  let latestHead = null;
+  // The coach's most recent roster round. Tryout rounds are a different kind
+  // of evaluation and never feed these grades.
+  let latestRound = null;
   for (const e of evaluationEvents) {
     if (e.tryoutSignupId || e.tryoutSessionId || e.coachRole !== "Head")
       continue;
     // evalRoundRecency < 0 ⇔ e is strictly newer (createdAt breaks date ties).
-    if (!latestHead || evalRoundRecency(e, latestHead) < 0) latestHead = e;
+    if (!latestRound || evalRoundRecency(e, latestRound) < 0) latestRound = e;
   }
-
-  const latestAssistantByEvaluator = new Map();
-  for (const e of evaluationEvents) {
-    if (
-      e.tryoutSignupId ||
-      e.tryoutSessionId ||
-      e.coachRole !== "Assistant" ||
-      !e.evaluatorId
-    )
-      continue;
-    const cur = latestAssistantByEvaluator.get(e.evaluatorId);
-    if (!cur || evalRoundRecency(e, cur) < 0) {
-      latestAssistantByEvaluator.set(e.evaluatorId, e);
-    }
-  }
-  const assistantEvals = [...latestAssistantByEvaluator.values()];
-  const astCount = assistantEvals.length;
 
   const out: Record<string, GradeMap> = {};
   for (const p of playersList) {
-    const headG = latestHead?.grades?.[p.id];
+    const roundGrades = latestRound?.grades?.[p.id];
     const grades: GradeMap = { ...DEFAULT_GRADES };
 
     // Grade reader with legacy-field fallbacks, so rounds saved before the
@@ -152,74 +137,25 @@ export function getCombinedGrades(
       return null;
     };
 
-    let combinedFromAssistants = false;
-    if (astCount > 0) {
-      const astSum: Record<string, number> = {};
-      for (const cat of mergeCategories) astSum[cat.id] = 0;
-      let participating = 0;
-      for (const ev of assistantEvals) {
-        const g = ev.grades?.[p.id];
-        if (!g) continue;
-        for (const cat of mergeCategories)
-          astSum[cat.id] += readCat(g, cat.id) ?? 3;
-        participating++;
-      }
-      if (participating > 0) {
-        // 50/50 weighting: head's grade counts equally with the average
-        // of every assistant who graded this player. If one side hasn't
-        // graded (just head or just assistants), that side is 100%.
-        for (const cat of mergeCategories) {
-          const astAvg = astSum[cat.id] / participating;
-          const headVal = readCat(headG, cat.id);
-          if (headVal != null)
-            grades[cat.id] = Math.round((headVal + astAvg) / 2);
-          else grades[cat.id] = Math.round(astAvg);
-        }
-        combinedFromAssistants = true;
-      }
-    }
-
-    if (!combinedFromAssistants && headG) {
+    if (roundGrades) {
       for (const cat of mergeCategories) {
-        const v = readCat(headG, cat.id);
+        const v = readCat(roundGrades, cat.id);
         if (v != null) grades[cat.id] = v;
       }
     }
-    // Pitch Velocity (mph) is a measurement, not a 1–5 grade — never average it
-    // or default a missing reading to a number. Take the head coach's reading
-    // when present, else the most recent assistant reading.
-    const headVelo = numOrNull(headG?.pitchVelo);
-    if (headVelo != null) {
-      grades.pitchVelo = headVelo;
-    } else {
-      for (const ev of assistantEvals) {
-        const v = numOrNull(ev.grades?.[p.id]?.pitchVelo);
-        if (v != null) {
-          grades.pitchVelo = v;
-          break;
-        }
-      }
-    }
+    // Pitch Velocity (mph) is a measurement, not a 1–5 grade — a missing
+    // reading stays missing rather than defaulting to a number.
+    const velo = numOrNull(roundGrades?.pitchVelo);
+    if (velo != null) grades.pitchVelo = velo;
     // Data-driven tangibles (power / glove / armStrength / armAccuracy) are
     // DEFINITIVE values seeded into rounds from the tryout showcase — no
     // grading UI offers them as hand grades, so they are carried like
-    // pitchVelo (head's round first, else the newest assistant round), never
-    // averaged against coaches who had no way to grade them. The stat overlay
-    // below overrides them the moment real GameChanger samples exist — the
-    // bridge precedence is: GameChanger stats > showcase seed > neutral.
+    // pitchVelo. The stat overlay below overrides them the moment real
+    // GameChanger samples exist — the bridge precedence is: GameChanger
+    // stats > showcase seed > neutral.
     for (const key of DATA_DRIVEN_GRADE_KEYS) {
-      const hv = numOrNull(headG?.[key]);
-      if (hv != null) {
-        grades[key] = hv;
-        continue;
-      }
-      for (const ev of assistantEvals) {
-        const v = numOrNull(ev.grades?.[p.id]?.[key]);
-        if (v != null) {
-          grades[key] = v;
-          break;
-        }
-      }
+      const v = numOrNull(roundGrades?.[key]);
+      if (v != null) grades[key] = v;
     }
     // Tangible skills are graded by the imported stats alone (schema v9) —
     // overlay them on top of the coach-graded intangibles.

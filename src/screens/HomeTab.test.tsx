@@ -7,7 +7,6 @@ import { renderWithProviders } from "../test-utils";
 
 const emptyTeam = {
   players: [],
-  coaches: [],
   games: [],
   evaluationEvents: [],
   leagueRuleSet: "USSSA",
@@ -44,7 +43,6 @@ describe("HomeTab", () => {
           activeTeamId: "t1",
           record: { wins: 0, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: {
           setIsAddingGame: jest.fn(),
@@ -77,7 +75,6 @@ describe("HomeTab", () => {
             },
           },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: { setIsAddingGame: jest.fn(), openAddPlayer: jest.fn() },
       },
@@ -136,7 +133,6 @@ describe("HomeTab", () => {
           activeTeamId: "t1",
           record: { wins: 1, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: {
           setIsAddingGame: jest.fn(),
@@ -196,7 +192,6 @@ describe("HomeTab", () => {
           activeTeamId: "t1",
           record: { wins: 0, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: {
           setIsAddingGame: jest.fn(),
@@ -244,7 +239,6 @@ describe("HomeTab", () => {
           activeTeamId: "t1",
           record: { wins: 0, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: {
           setIsAddingGame: jest.fn(),
@@ -304,7 +298,6 @@ describe("HomeTab", () => {
             activeTeamId: "t1",
             record: { wins: 0, losses: 0, ties: 0 },
             user: { uid: "u1" },
-            currentRole: "head",
           },
           ui: {
             setIsAddingGame: jest.fn(),
@@ -348,7 +341,6 @@ describe("HomeTab", () => {
             },
           },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: { setIsAddingGame: jest.fn(), openAddPlayer: jest.fn() },
       },
@@ -394,7 +386,6 @@ describe("HomeTab", () => {
           activeTeamId: "t1",
           record: { wins: 0, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: {
           setIsAddingGame: jest.fn(),
@@ -446,7 +437,6 @@ describe("HomeTab", () => {
           activeTeamId: "t1",
           record: { wins: 1, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: {
           setIsAddingGame: jest.fn(),
@@ -494,7 +484,6 @@ describe("HomeTab", () => {
             activeTeamId: "t1",
             record: { wins: 1, losses: 0, ties: 0 },
             user: { uid: "u1" },
-            currentRole: "head",
           },
           ui: {
             setIsAddingGame: jest.fn(),
@@ -564,7 +553,6 @@ describe("HomeTab", () => {
             activeTeamId: "t1",
             record: { wins: 0, losses: 0, ties: 0 },
             user: { uid: "u1" },
-            currentRole: "head",
           },
           ui: { setIsAddingGame: jest.fn(), openAddPlayer: jest.fn() },
         },
@@ -614,7 +602,6 @@ describe("HomeTab — today keeps up with the calendar", () => {
           activeTeamId: "t1",
           record: { wins: 0, losses: 0, ties: 0 },
           user: { uid: "u1" },
-          currentRole: "head",
         },
         ui: { setIsAddingGame: jest.fn(), openAddPlayer: jest.fn() },
       },

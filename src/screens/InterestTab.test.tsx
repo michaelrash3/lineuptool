@@ -24,7 +24,6 @@ const setup = (over: any = {}, teamCtx: any = {}) => {
     </MemoryRouter>,
     {
       team: {
-        currentRole: "head",
         user: { uid: "u1" },
         deleteInterestSignup,
         convertInterestToTryout,
@@ -48,15 +47,6 @@ describe("InterestTab", () => {
     await user.click(screen.getByRole("button", { name: /interest form/i }));
     // The modal shows the standing portal URL for this team.
     expect(screen.getByText(/tryouts-portal\/abc123/)).toBeInTheDocument();
-  });
-
-  it("hides the list from assistants (head-only screen)", () => {
-    setup({ interestSignups: [lead()] }, { currentRole: "assistant" });
-    expect(
-      screen.getByText(/only visible to the head coach/i),
-    ).toBeInTheDocument();
-    // The lead's name must not render for an assistant.
-    expect(screen.queryByText(/Mia Stone/i)).not.toBeInTheDocument();
   });
 
   it("renders a lead and promotes it via Move to Tryouts", async () => {

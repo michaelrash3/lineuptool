@@ -48,7 +48,6 @@ interface UseMainShellRoutingArgs {
   setInGameId: (id: string | null) => void;
   selectedGameId: string | null;
   setSelectedGameId: (id: string | null) => void;
-  isAssistant: boolean;
   // The team's Settings-driven feature switches (team.disabledFeatures).
   // Absent/empty = every module on.
   disabledFeatures?: string[];
@@ -63,41 +62,29 @@ export const useMainShellRouting = ({
   setInGameId,
   selectedGameId,
   setSelectedGameId,
-  isAssistant,
   disabledFeatures,
   location,
   navigate,
 }: UseMainShellRoutingArgs) => {
-  // Tryouts is a standing destination — in the order unless the head turned
-  // the feature off. `tryoutsOpen` only governs whether the PUBLIC form
+  // Tryouts is a standing destination — in the order unless the feature is
+  // turned off. `tryoutsOpen` only governs whether the PUBLIC form
   // accepts submissions, never whether a coach can reach the tab (dates,
   // share links, and intake controls live there year-round).
   const tabOrder = useMemo(() => {
     const team = { disabledFeatures };
-    const order = isAssistant
-      ? [
-          "home",
-          "roster",
-          "schedule",
-          "practices",
-          "stats",
-          "depthChart",
-          "tryouts",
-          "evaluation",
-        ]
-      : [
-          "home",
-          "roster",
-          "schedule",
-          "practices",
-          "stats",
-          "depthChart",
-          "tryouts",
-          "families",
-          "evaluation",
-          "finances",
-          "settings",
-        ];
+    const order = [
+      "home",
+      "roster",
+      "schedule",
+      "practices",
+      "stats",
+      "depthChart",
+      "tryouts",
+      "families",
+      "evaluation",
+      "finances",
+      "settings",
+    ];
     // "families" groups three toggleable inboxes — it's in the order while
     // any of them is on.
     const familiesOn = ["interest", "playerInfo", "availability"].some((id) =>
@@ -107,19 +94,12 @@ export const useMainShellRouting = ({
       t === "families" ? familiesOn : featureEnabled(team, t),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAssistant, (disabledFeatures || []).join(",")]);
-
-  useEffect(() => {
-    if (!isAssistant) return;
-    if (activeTab === "settings" || activeTab === "finances")
-      setActiveTab("home");
-  }, [isAssistant, activeTab, setActiveTab]);
+  }, [(disabledFeatures || []).join(",")]);
 
   // A tab whose feature was switched off (or a direct URL into one) bounces
-  // home — the same treatment as the assistant gate above. Phantom ids from
-  // standalone pages are not tabs and are never feature-bounced; without this
-  // guard they'd only survive because featureEnabled happens to pass unknown
-  // ids today.
+  // home. Phantom ids from standalone pages are not tabs and are never
+  // feature-bounced; without this guard they'd only survive because
+  // featureEnabled happens to pass unknown ids today.
   useEffect(() => {
     if (activeTab === "home") return;
     if (!(activeTab in TAB_TO_PATH)) return;
@@ -140,9 +120,9 @@ export const useMainShellRouting = ({
   //     on Home).
   //  2. A value adopted FROM the URL is never pushed back to it. URL → state
   //     records what it adopted in the pair's ref, so state → URL sees nothing
-  //     new. Without this a route guard's redirect (an assistant opening
-  //     /settings is replaced to "/") landing in the same flush set off the
-  //     same endless trade.
+  //     new. Without this a route guard's redirect (a switched-off feature's
+  //     page is replaced to "/") landing in the same flush set off the same
+  //     endless trade.
   //
   // Each ref holds the value last reconciled with the URL. State → URL must
   // stay declared BEFORE its URL → state partner: it has to compare against

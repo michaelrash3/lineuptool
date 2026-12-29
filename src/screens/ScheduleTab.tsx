@@ -237,12 +237,10 @@ export const ScheduleTab = memo(() => {
     saveAttendance,
     uploadGameStatsCsv,
     record,
-    currentRole,
     uploadScheduleCsv,
     gamesServerConfirmed,
     teamDocServerConfirmed,
   } = useTeam();
-  const canEdit = currentRole !== "assistant";
   const {
     selectedGameId,
     setSelectedGameId,
@@ -364,7 +362,6 @@ export const ScheduleTab = memo(() => {
     // the 5-minute window; the effect re-runs and syncs for real once
     // confirmation lands (both are in the deps).
     if (
-      !canEdit ||
       !gcFeedUrl ||
       !activeTeamId ||
       !gamesServerConfirmed ||
@@ -457,13 +454,7 @@ export const ScheduleTab = memo(() => {
     // Intentionally keyed on team/feed identity, not the whole team object, so
     // the post-sync games write doesn't re-trigger this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    activeTeamId,
-    canEdit,
-    gcFeedUrl,
-    gamesServerConfirmed,
-    teamDocServerConfirmed,
-  ]);
+  }, [activeTeamId, gcFeedUrl, gamesServerConfirmed, teamDocServerConfirmed]);
 
   // Sort games by ISO date string once per games-array change instead of on
   // every keystroke into newGameForm (which triggers a ScheduleTab re-render).
@@ -630,7 +621,7 @@ export const ScheduleTab = memo(() => {
           </div>
 
           <div
-            className={`grid grid-cols-1 ${canEdit && !isTournamentGame ? "lg:grid-cols-2" : ""} divide-y lg:divide-y-0 lg:divide-x divide-line bg-transparent`}
+            className={`grid grid-cols-1 ${!isTournamentGame ? "lg:grid-cols-2" : ""} divide-y lg:divide-y-0 lg:divide-x divide-line bg-transparent`}
           >
             <div className="p-6">
               <div className="flex items-center gap-3 mb-5">
@@ -678,10 +669,8 @@ export const ScheduleTab = memo(() => {
                                 ? true
                                 : false,
                           };
-                          // A coach's tap saves itself; an assistant's
-                          // stays a local what-if (they can't save).
-                          if (canEdit) updateCurrentGameAttendance(next);
-                          else setCurrentGameAttendance(next);
+                          // The tap saves itself.
+                          updateCurrentGameAttendance(next);
                         }}
                         className={`tap-h text-left p-3 text-xs font-extrabold uppercase tracking-wider border rounded-xl transition-all flex justify-between items-center ${
                           currentGameAttendance[p.id] !== false
@@ -733,17 +722,15 @@ export const ScheduleTab = memo(() => {
                   not listed — reactivate from the Roster tab.
                 </p>
               )}
-              {canEdit && (
-                <button
-                  onClick={saveAttendance}
-                  className="tap-h mt-4 w-full text-xs px-4 py-3 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm"
-                  title="Save who's present now — plan the lineup later"
-                >
-                  <Icons.Check className="w-4 h-4" /> Save Attendance
-                </button>
-              )}
+              <button
+                onClick={saveAttendance}
+                className="tap-h mt-4 w-full text-xs px-4 py-3 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm"
+                title="Save who's present now — plan the lineup later"
+              >
+                <Icons.Check className="w-4 h-4" /> Save Attendance
+              </button>
             </div>
-            {canEdit && !isTournamentGame && (
+            {!isTournamentGame && (
               <div className="p-6">
                 <div className="flex items-center justify-between mb-5">
                   <div className="flex items-center gap-3">
@@ -832,11 +819,9 @@ export const ScheduleTab = memo(() => {
             )}
           </div>
 
-          {canEdit && (
-            <div className="px-6 pb-2">
-              <StartingPitcherPicker game={currentGame} />
-            </div>
-          )}
+          <div className="px-6 pb-2">
+            <StartingPitcherPicker game={currentGame} />
+          </div>
 
           <GameDetailsDisclosure summary={detailsSummary}>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4 p-6 bg-transparent">
@@ -1150,145 +1135,143 @@ export const ScheduleTab = memo(() => {
                 </div>
               )}
             </div>
-            {canEdit && (
-              <div className="px-6 pb-6">
-                <>
-                  {/* Scrimmage toggle — when ON, the game stays on the schedule and is
+            <div className="px-6 pb-6">
+              <>
+                {/* Scrimmage toggle — when ON, the game stays on the schedule and is
                     fully playable, but counts toward NOTHING: record, stats,
                     defensive innings, bench equity, and engine seasonal fairness all
                     ignore it. */}
-                  <div className="cc-card p-3 mt-3 flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateGameAndSeasonStats(selectedGameId, {
-                          isScrimmage: !isScrimmage,
-                        })
-                      }
-                      className={`shrink-0 w-11 h-6 rounded-full transition-colors relative ${
-                        isScrimmage ? "bg-[var(--team-primary)]" : "bg-line"
+                <div className="cc-card p-3 mt-3 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateGameAndSeasonStats(selectedGameId, {
+                        isScrimmage: !isScrimmage,
+                      })
+                    }
+                    className={`shrink-0 w-11 h-6 rounded-full transition-colors relative ${
+                      isScrimmage ? "bg-[var(--team-primary)]" : "bg-line"
+                    }`}
+                    aria-label="Toggle scrimmage"
+                  >
+                    <span
+                      className={`absolute top-0.5 w-5 h-5 bg-surface rounded-full shadow-sm transition-all ${
+                        isScrimmage ? "left-5" : "left-0.5"
                       }`}
-                      aria-label="Toggle scrimmage"
-                    >
-                      <span
-                        className={`absolute top-0.5 w-5 h-5 bg-surface rounded-full shadow-sm transition-all ${
-                          isScrimmage ? "left-5" : "left-0.5"
-                        }`}
-                      />
-                    </button>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[11px] font-black uppercase tracking-widest text-ink">
-                        Scrimmage {isScrimmage ? "ON" : "OFF"}
-                      </div>
-                      <div className="text-[10px] text-ink-2 font-medium leading-tight mt-0.5">
-                        {isScrimmage
-                          ? "Doesn't count toward record, stats, innings, or bench equity."
-                          : "Off — this is a regular game that counts."}
-                      </div>
+                    />
+                  </button>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11px] font-black uppercase tracking-widest text-ink">
+                      Scrimmage {isScrimmage ? "ON" : "OFF"}
+                    </div>
+                    <div className="text-[10px] text-ink-2 font-medium leading-tight mt-0.5">
+                      {isScrimmage
+                        ? "Doesn't count toward record, stats, innings, or bench equity."
+                        : "Off — this is a regular game that counts."}
                     </div>
                   </div>
+                </div>
 
-                  {!isTournamentGame && (
-                    <>
-                      {/* Big Game toggle — when ON, the engine builds the strongest
+                {!isTournamentGame && (
+                  <>
+                    {/* Big Game toggle — when ON, the engine builds the strongest
                     possible defense (premium positions get strong players) and
                     automatically ignores seasonal fairness. */}
-                      <div className="bg-warn-bg border border-line rounded-xl p-3 mt-3 flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateGame(selectedGameId, {
-                              isBigGame: !isBigGame,
-                            })
-                          }
-                          className={`shrink-0 w-11 h-6 rounded-full transition-colors relative ${
-                            isBigGame ? "bg-warnfg" : "bg-line"
+                    <div className="bg-warn-bg border border-line rounded-xl p-3 mt-3 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateGame(selectedGameId, {
+                            isBigGame: !isBigGame,
+                          })
+                        }
+                        className={`shrink-0 w-11 h-6 rounded-full transition-colors relative ${
+                          isBigGame ? "bg-warnfg" : "bg-line"
+                        }`}
+                        aria-label="Toggle big game"
+                      >
+                        <span
+                          className={`absolute top-0.5 w-5 h-5 bg-surface rounded-full shadow-sm transition-all ${
+                            isBigGame ? "left-5" : "left-0.5"
                           }`}
-                          aria-label="Toggle big game"
-                        >
-                          <span
-                            className={`absolute top-0.5 w-5 h-5 bg-surface rounded-full shadow-sm transition-all ${
-                              isBigGame ? "left-5" : "left-0.5"
-                            }`}
-                          />
-                        </button>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[11px] font-black uppercase tracking-widest text-ink flex items-center gap-1.5">
-                            <span aria-hidden>⭐</span>
-                            Big Game {isBigGame ? "ON" : "OFF"}
-                          </div>
-                          <div className="text-[10px] text-ink-2 font-medium leading-tight mt-0.5">
-                            {isBigGame
-                              ? "Play your strongest for this game. Fairness is paused now, but the bench time still counts and gets made up in later Rec games."
-                              : "Off — engine builds a normal lineup."}
-                          </div>
+                        />
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[11px] font-black uppercase tracking-widest text-ink flex items-center gap-1.5">
+                          <span aria-hidden>⭐</span>
+                          Big Game {isBigGame ? "ON" : "OFF"}
+                        </div>
+                        <div className="text-[10px] text-ink-2 font-medium leading-tight mt-0.5">
+                          {isBigGame
+                            ? "Play your strongest for this game. Fairness is paused now, but the bench time still counts and gets made up in later Rec games."
+                            : "Off — engine builds a normal lineup."}
                         </div>
                       </div>
+                    </div>
 
-                      {/* Seasonal fairness toggle — controls whether the engine applies
+                    {/* Seasonal fairness toggle — controls whether the engine applies
                     cumulative bench debt when generating this game's lineup. Default ON. */}
-                      <div className="bg-warn-bg border border-line rounded-xl p-3 mt-3 flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateGame(selectedGameId, {
-                              applySeasonalFairness: !applySeasonalFairness,
-                            })
-                          }
-                          disabled={isBigGame}
-                          className={`shrink-0 w-11 h-6 rounded-full transition-colors relative ${
-                            isBigGame
-                              ? "bg-line cursor-not-allowed"
-                              : applySeasonalFairness
-                                ? "bg-win"
-                                : "bg-line"
+                    <div className="bg-warn-bg border border-line rounded-xl p-3 mt-3 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateGame(selectedGameId, {
+                            applySeasonalFairness: !applySeasonalFairness,
+                          })
+                        }
+                        disabled={isBigGame}
+                        className={`shrink-0 w-11 h-6 rounded-full transition-colors relative ${
+                          isBigGame
+                            ? "bg-line cursor-not-allowed"
+                            : applySeasonalFairness
+                              ? "bg-win"
+                              : "bg-line"
+                        }`}
+                        aria-label="Toggle even out playing time"
+                      >
+                        <span
+                          className={`absolute top-0.5 w-5 h-5 bg-surface rounded-full shadow-sm transition-all ${
+                            isBigGame || !applySeasonalFairness
+                              ? "left-0.5"
+                              : "left-5"
                           }`}
-                          aria-label="Toggle even out playing time"
+                        />
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <div
+                          className={`text-[11px] font-black uppercase tracking-widest ${
+                            isBigGame ? "text-ink-3" : "text-ink"
+                          }`}
                         >
-                          <span
-                            className={`absolute top-0.5 w-5 h-5 bg-surface rounded-full shadow-sm transition-all ${
-                              isBigGame || !applySeasonalFairness
-                                ? "left-0.5"
-                                : "left-5"
-                            }`}
-                          />
-                        </button>
-                        <div className="flex-1 min-w-0">
-                          <div
-                            className={`text-[11px] font-black uppercase tracking-widest ${
-                              isBigGame ? "text-ink-3" : "text-ink"
-                            }`}
-                          >
-                            Even Out Playing Time{" "}
-                            {isBigGame
-                              ? "(off — Big Game)"
-                              : applySeasonalFairness
-                                ? "ON"
-                                : "OFF"}
-                          </div>
-                          <div
-                            className={`text-[10px] font-medium leading-tight mt-0.5 ${
-                              isBigGame ? "text-ink-3" : "text-ink-3"
-                            }`}
-                          >
-                            {isBigGame
-                              ? "Big Game mode is on — fairness is off automatically."
-                              : applySeasonalFairness
-                                ? "Kids with more bench time in past games will play more today."
-                                : "Treat this game on its own — past games don't carry over."}
-                          </div>
+                          Even Out Playing Time{" "}
+                          {isBigGame
+                            ? "(off — Big Game)"
+                            : applySeasonalFairness
+                              ? "ON"
+                              : "OFF"}
+                        </div>
+                        <div
+                          className={`text-[10px] font-medium leading-tight mt-0.5 ${
+                            isBigGame ? "text-ink-3" : "text-ink-3"
+                          }`}
+                        >
+                          {isBigGame
+                            ? "Big Game mode is on — fairness is off automatically."
+                            : applySeasonalFairness
+                              ? "Kids with more bench time in past games will play more today."
+                              : "Treat this game on its own — past games don't carry over."}
                         </div>
                       </div>
-                    </>
-                  )}
-                </>
-              </div>
-            )}
+                    </div>
+                  </>
+                )}
+              </>
+            </div>
           </GameDetailsDisclosure>
 
           {/* Scouting & stakes — tournament games only: opponent-strength
               read, head-to-head record, and the stakes framing when a stored
-              tournament claims this game. Assistants see it read-only. */}
+              tournament claims this game. */}
           <GameStakesPanel game={currentGame} />
 
           {/* Season Defense Balance — attendance-aware. For each present
@@ -1376,8 +1359,7 @@ export const ScheduleTab = memo(() => {
               coach trim down (e.g., game ended in 4 innings) or restore (if
               they trimmed too aggressively). Restore is only possible up to
               the longest version of the lineup the engine has produced. */}
-          {canEdit &&
-            currentGame.status === "final" &&
+          {currentGame.status === "final" &&
             currentGame.lineup?.length > 0 &&
             (() => {
               const longest =
@@ -1508,23 +1490,21 @@ export const ScheduleTab = memo(() => {
                 >
                   <Icons.Printer className="w-4 h-4" /> Print
                 </button>
-                {canEdit && (
-                  <button
-                    onClick={saveCurrentGame}
-                    className="tap-h text-xs py-2.5 px-6 font-black uppercase tracking-wider flex items-center gap-2 transition-transform hover:-translate-y-0.5 rounded-xl shadow-md text-white"
-                    style={{ backgroundColor: primaryColor }}
-                  >
-                    {gameSaved ? (
-                      <>
-                        <Icons.Check className="w-4 h-4" /> Saved
-                      </>
-                    ) : (
-                      <>
-                        <Icons.Save className="w-4 h-4" /> Save Game Data
-                      </>
-                    )}
-                  </button>
-                )}
+                <button
+                  onClick={saveCurrentGame}
+                  className="tap-h text-xs py-2.5 px-6 font-black uppercase tracking-wider flex items-center gap-2 transition-transform hover:-translate-y-0.5 rounded-xl shadow-md text-white"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  {gameSaved ? (
+                    <>
+                      <Icons.Check className="w-4 h-4" /> Saved
+                    </>
+                  ) : (
+                    <>
+                      <Icons.Save className="w-4 h-4" /> Save Game Data
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
@@ -1544,8 +1524,8 @@ export const ScheduleTab = memo(() => {
             <LineupGrid
               lineup={editableLineup}
               positions={getPositionsForInning(presentCount, gameDefenseSize)}
-              swapSelection={canEdit ? swapSelection : null}
-              onCellClick={canEdit ? handleCellClick : undefined}
+              swapSelection={swapSelection}
+              onCellClick={handleCellClick}
             />
 
             {/* Relief options the tournament generator surfaced (pitch-count
@@ -1761,13 +1741,11 @@ export const ScheduleTab = memo(() => {
           </div>
         )}
 
-        {canEdit && (
-          <GameActionBar
-            game={currentGame}
-            presentCount={presentCount}
-            onLineupAction={markLineupAction}
-          />
-        )}
+        <GameActionBar
+          game={currentGame}
+          presentCount={presentCount}
+          onLineupAction={markLineupAction}
+        />
       </div>
     );
   }
@@ -1796,14 +1774,12 @@ export const ScheduleTab = memo(() => {
           {(record.wins > 0 || record.losses > 0 || record.ties > 0) && (
             <RecordBadge record={record} variant="full" />
           )}
-          {canEdit && (
-            <button
-              onClick={() => navigate("/schedule/import")}
-              className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-sm whitespace-nowrap bg-surface border border-line-strong text-ink hover:bg-surface-2"
-            >
-              <Icons.Upload className="w-4 h-4" /> Import Schedule
-            </button>
-          )}
+          <button
+            onClick={() => navigate("/schedule/import")}
+            className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-sm whitespace-nowrap bg-surface border border-line-strong text-ink hover:bg-surface-2"
+          >
+            <Icons.Upload className="w-4 h-4" /> Import Schedule
+          </button>
           <button
             onClick={() => navigate("/schedule/week")}
             className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-sm whitespace-nowrap bg-surface border border-line-strong text-ink hover:bg-surface-2"
@@ -1811,23 +1787,19 @@ export const ScheduleTab = memo(() => {
           >
             <Icons.Calendar className="w-4 h-4" /> Week Planner
           </button>
-          {canEdit && (
-            <button
-              onClick={() => navigate("/lineup/what-if")}
-              className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-sm whitespace-nowrap bg-surface border border-line-strong text-ink hover:bg-surface-2"
-            >
-              <Icons.Bat className="w-4 h-4" /> What-If
-            </button>
-          )}
-          {canEdit && (
-            <button
-              onClick={() => setIsAddingGame(true)}
-              className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-md whitespace-nowrap"
-              style={{ backgroundColor: primaryColor, color: tertiaryColor }}
-            >
-              <Icons.Plus className="w-4 h-4" /> Add Game
-            </button>
-          )}
+          <button
+            onClick={() => navigate("/lineup/what-if")}
+            className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-sm whitespace-nowrap bg-surface border border-line-strong text-ink hover:bg-surface-2"
+          >
+            <Icons.Bat className="w-4 h-4" /> What-If
+          </button>
+          <button
+            onClick={() => setIsAddingGame(true)}
+            className="tap-h w-full sm:w-auto py-2.5 px-5 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider transition-transform hover:-translate-y-0.5 rounded-xl shadow-md whitespace-nowrap"
+            style={{ backgroundColor: primaryColor, color: tertiaryColor }}
+          >
+            <Icons.Plus className="w-4 h-4" /> Add Game
+          </button>
         </div>
       </div>
       {isAddingGame && (
@@ -1980,12 +1952,8 @@ export const ScheduleTab = memo(() => {
               glyph="📅"
               title="No Games Scheduled"
               body="Add a game manually or head to Settings to import your schedule."
-              {...(canEdit
-                ? {
-                    action: "Add Your First Game",
-                    onAction: () => setIsAddingGame(true),
-                  }
-                : {})}
+              action="Add Your First Game"
+              onAction={() => setIsAddingGame(true)}
             />
           ) : (
             <div className="flex flex-col">
@@ -2206,31 +2174,23 @@ export const ScheduleTab = memo(() => {
                         </div>
                       </div>
                       <div className="flex items-stretch gap-2 sm:gap-3 w-full sm:w-auto flex-wrap justify-end">
-                        {(canEdit || game.lineup) && (
-                          <button
-                            onClick={() => {
-                              setSelectedGameId(game.id);
-                              setOpponentName(game.opponent);
-                              setLineup(game.lineup || null);
-                              setBattingLineup(game.battingLineup || null);
-                              setCurrentGameAttendance(game.attendance || {});
-                            }}
-                            className="tap-h flex-1 sm:flex-none min-w-[6rem] text-xs px-3 sm:px-4 py-2.5 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap"
-                          >
-                            {!canEdit ? (
-                              <Icons.Clipboard className="w-4 h-4" />
-                            ) : game.lineup ? (
-                              <Icons.Edit className="w-4 h-4" />
-                            ) : (
-                              <Icons.Clipboard className="w-4 h-4" />
-                            )}{" "}
-                            {!canEdit
-                              ? "Gameplan"
-                              : game.lineup
-                                ? "Edit Game"
-                                : "Plan Game"}
-                          </button>
-                        )}
+                        <button
+                          onClick={() => {
+                            setSelectedGameId(game.id);
+                            setOpponentName(game.opponent);
+                            setLineup(game.lineup || null);
+                            setBattingLineup(game.battingLineup || null);
+                            setCurrentGameAttendance(game.attendance || {});
+                          }}
+                          className="tap-h flex-1 sm:flex-none min-w-[6rem] text-xs px-3 sm:px-4 py-2.5 bg-surface text-ink border border-line font-black uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-surface-2 transition-colors rounded-xl shadow-sm whitespace-nowrap"
+                        >
+                          {game.lineup ? (
+                            <Icons.Edit className="w-4 h-4" />
+                          ) : (
+                            <Icons.Clipboard className="w-4 h-4" />
+                          )}{" "}
+                          {game.lineup ? "Edit Game" : "Plan Game"}
+                        </button>
                         {game.lineup && (
                           <Link
                             to={`/schedule/game/${game.id}/lineup`}
@@ -2258,7 +2218,7 @@ export const ScheduleTab = memo(() => {
                             <Icons.Refresh className="w-4 h-4" /> In-Game
                           </button>
                         )}
-                        {!isPostponed && canEdit && (
+                        {!isPostponed && (
                           <button
                             onClick={() =>
                               setScoringGameId(isEnteringScore ? null : game.id)
@@ -2281,7 +2241,7 @@ export const ScheduleTab = memo(() => {
                             {isFinal ? "Edit Score" : "Final Score"}
                           </button>
                         )}
-                        {canEdit && isFinal && (
+                        {isFinal && (
                           <label
                             // sr-only (not display:none) keeps the input in
                             // the tab order, like every other import button;
@@ -2306,15 +2266,13 @@ export const ScheduleTab = memo(() => {
                               : "Import Stats"}
                           </label>
                         )}
-                        {canEdit && (
-                          <button
-                            onClick={() => deleteSavedGame(game.id)}
-                            aria-label="Delete game"
-                            className="tap shrink-0 flex items-center justify-center text-ink-3 hover:text-loss bg-surface border border-line hover:border-line hover:bg-loss-bg p-3 transition-colors rounded-xl shadow-sm"
-                          >
-                            <Icons.Trash className="w-4 h-4" />
-                          </button>
-                        )}
+                        <button
+                          onClick={() => deleteSavedGame(game.id)}
+                          aria-label="Delete game"
+                          className="tap shrink-0 flex items-center justify-center text-ink-3 hover:text-loss bg-surface border border-line hover:border-line hover:bg-loss-bg p-3 transition-colors rounded-xl shadow-sm"
+                        >
+                          <Icons.Trash className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
                     {isEnteringScore && !isPostponed && (
@@ -2515,31 +2473,23 @@ export const ScheduleTab = memo(() => {
 
                       {/* Action buttons */}
                       <div className="flex flex-col gap-2">
-                        {(canEdit || pg.lineup) && (
-                          <button
-                            onClick={() => {
-                              setSelectedGameId(pg.id);
-                              setOpponentName(pg.opponent);
-                              setLineup(pg.lineup || null);
-                              setBattingLineup(pg.battingLineup || null);
-                              setCurrentGameAttendance(pg.attendance || {});
-                            }}
-                            className="tap-h w-full py-2.5 px-4 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider rounded-xl shadow-sm border border-line bg-surface text-ink hover:bg-surface-2 transition-colors whitespace-nowrap"
-                          >
-                            {!canEdit ? (
-                              <Icons.Clipboard className="w-4 h-4" />
-                            ) : pg.lineup ? (
-                              <Icons.Edit className="w-4 h-4" />
-                            ) : (
-                              <Icons.Clipboard className="w-4 h-4" />
-                            )}
-                            {!canEdit
-                              ? "Gameplan"
-                              : pg.lineup
-                                ? "Edit Game"
-                                : "Plan Game"}
-                          </button>
-                        )}
+                        <button
+                          onClick={() => {
+                            setSelectedGameId(pg.id);
+                            setOpponentName(pg.opponent);
+                            setLineup(pg.lineup || null);
+                            setBattingLineup(pg.battingLineup || null);
+                            setCurrentGameAttendance(pg.attendance || {});
+                          }}
+                          className="tap-h w-full py-2.5 px-4 flex items-center justify-center gap-2 text-xs font-black uppercase tracking-wider rounded-xl shadow-sm border border-line bg-surface text-ink hover:bg-surface-2 transition-colors whitespace-nowrap"
+                        >
+                          {pg.lineup ? (
+                            <Icons.Edit className="w-4 h-4" />
+                          ) : (
+                            <Icons.Clipboard className="w-4 h-4" />
+                          )}
+                          {pg.lineup ? "Edit Game" : "Plan Game"}
+                        </button>
                         {pg.lineup && (
                           <Link
                             to={`/schedule/game/${pg.id}/lineup`}
@@ -2560,7 +2510,7 @@ export const ScheduleTab = memo(() => {
                             <Icons.Refresh className="w-4 h-4" /> In-Game
                           </button>
                         )}
-                        {!pgPostponed && canEdit && (
+                        {!pgPostponed && (
                           <button
                             onClick={() =>
                               setScoringGameId(

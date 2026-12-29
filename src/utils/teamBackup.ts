@@ -9,6 +9,7 @@
 import type { Firestore } from "firebase/firestore";
 import { getLocalDateString } from "../constants/ui";
 import type { EvaluationEvent } from "../types";
+import { withoutAssistantEvalRounds } from "./coachEvaluations";
 import { saveEvalRound } from "./evalRounds";
 import { upsertSignupDoc, type SignupCollectionKey } from "./tryoutSignupDocs";
 
@@ -70,7 +71,7 @@ export const downloadTeamBackup = (
    This restores them through the same per-doc writers every other flow uses.
    Deliberately MISSING-ONLY: an entry is written only when no doc with its id
    exists today. Nothing is overwritten and nothing is deleted, so restoring a
-   stale file can never replace a newer signup or a coach's later grades — the
+   stale file can never replace a newer signup or later grades — the
    worst it can do is bring back something that was deleted on purpose.
 
    Split in two so the decision is a pure function: planBackupLaneRestore
@@ -101,11 +102,11 @@ export interface BackupLaneCurrent {
 export interface BackupLanePlan {
   signups: Record<BackupSignupLane, Entry[]>;
   evalRounds: Entry[];
-  /** Rounds in the file that another coach entered. The rules let a coach
-   *  create only rounds stamped with their OWN uid, and re-stamping someone
-   *  else's grades as yours would falsify who gave them — so these are
-   *  counted and reported, never written. */
-  otherCoachRounds: number;
+  /** Rounds in the file stamped with a different account than the coach's.
+   *  The rules let a coach create only rounds stamped with their OWN uid, and
+   *  re-stamping would falsify who gave the grades — so these are counted
+   *  and reported, never written. */
+  otherAccountRounds: number;
   /** Lanes the file had entries for but whose current contents were unknown. */
   unknownLanes: BackupLane[];
 }
@@ -160,7 +161,7 @@ export const planBackupLaneRestore = (
       availabilitySubmissions: [],
     },
     evalRounds: [],
-    otherCoachRounds: 0,
+    otherAccountRounds: 0,
     unknownLanes: [],
   };
   for (const lane of BACKUP_SIGNUP_LANES) {
@@ -173,14 +174,16 @@ export const planBackupLaneRestore = (
     }
     plan.signups[lane] = missingFrom(inFile, idsOf(now));
   }
-  const rounds = entriesOf(backup.evaluationEvents);
+  // Rounds an assistant coach filed (older files can hold them) are not part
+  // of a team and are left out before anything is planned or counted.
+  const rounds = withoutAssistantEvalRounds(entriesOf(backup.evaluationEvents));
   if (rounds.length > 0) {
     if (!current.evalRounds) {
       plan.unknownLanes.push("evaluationEvents");
     } else {
       const missing = missingFrom(rounds, idsOf(current.evalRounds));
       plan.evalRounds = missing.filter((r) => r.evaluatorId === uid);
-      plan.otherCoachRounds = missing.length - plan.evalRounds.length;
+      plan.otherAccountRounds = missing.length - plan.evalRounds.length;
     }
   }
   return plan;
@@ -188,7 +191,7 @@ export const planBackupLaneRestore = (
 
 export const backupLanePlanIsEmpty = (plan: BackupLanePlan): boolean =>
   plan.evalRounds.length === 0 &&
-  plan.otherCoachRounds === 0 &&
+  plan.otherAccountRounds === 0 &&
   plan.unknownLanes.length === 0 &&
   BACKUP_SIGNUP_LANES.every((lane) => plan.signups[lane].length === 0);
 
@@ -278,9 +281,9 @@ export const describeBackupLaneRestore = (
       `${result.failed} ${result.failed === 1 ? "entry" : "entries"} could not be saved — check your connection and restore the same file again; only what is still missing gets written.`,
     );
   }
-  if (plan.otherCoachRounds > 0) {
+  if (plan.otherAccountRounds > 0) {
     sentences.push(
-      `Not restored: ${count(plan.otherCoachRounds, "evaluationEvents")} entered by other coaches. Each coach's grades can only be saved from their own account, so they need to restore this same file while signed in.`,
+      `Not restored: ${count(plan.otherAccountRounds, "evaluationEvents")} entered from a different account. Evaluations can only be saved by the account that entered them.`,
     );
   }
   if (plan.unknownLanes.length > 0) {
@@ -293,7 +296,7 @@ export const describeBackupLaneRestore = (
     message: sentences.join(" "),
     ok:
       result.failed === 0 &&
-      plan.otherCoachRounds === 0 &&
+      plan.otherAccountRounds === 0 &&
       plan.unknownLanes.length === 0,
   };
 };

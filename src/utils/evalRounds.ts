@@ -1,8 +1,7 @@
-// Per-author evaluation rounds — the read side of the finding-3.1 fix
-// (docs/eval-authz-design.md, Option A). Rounds move off the shared
-// `evaluationEvents` array into per-author documents at
-// `teams/{teamId}/evalRounds/{roundId}`. This module builds the role-scoped
-// subscription query and assembles the streamed docs back into the
+// Evaluation rounds, one document each at
+// `teams/{teamId}/evalRounds/{roundId}` (docs/eval-authz-design.md, Option A)
+// instead of one shared `evaluationEvents` array on the team doc. This module
+// builds the subscription query and assembles the streamed docs back into the
 // `evaluationEvents`-shaped array the rest of the app already consumes, so the
 // switch is invisible to every downstream reader.
 
@@ -14,7 +13,7 @@ import {
   query,
   setDoc,
   updateDoc,
-  where,
+  writeBatch,
   type Firestore,
   type Query,
   type DocumentData,
@@ -23,34 +22,24 @@ import { evalRoundRecency } from "./evaluations";
 import { scrubUndefined } from "./helpers";
 import type { EvaluationEvent } from "../types";
 
-// The role-scoped query for a team's evalRounds subcollection.
-//
-// A head coach reads every round. An assistant may only read their OWN rounds —
-// and the security rules (firestore.rules) DENY an unfiltered list from a
-// non-head, so the `where evaluatorId == uid` filter is REQUIRED for the query
-// to succeed at all, not merely an optimization. This mirrors the read scope
-// proven by the emulator tests in firestore-tests/rules.test.ts.
+// Every round in a team's evalRounds subcollection.
 export const buildEvalRoundsQuery = (
   db: Firestore,
   appId: string,
   teamId: string,
-  role: "head" | "assistant",
-  uid: string,
-): Query<DocumentData> => {
-  const col = collection(
-    db,
-    "artifacts",
-    appId,
-    "public",
-    "data",
-    "teams",
-    teamId,
-    "evalRounds",
+): Query<DocumentData> =>
+  query(
+    collection(
+      db,
+      "artifacts",
+      appId,
+      "public",
+      "data",
+      "teams",
+      teamId,
+      "evalRounds",
+    ),
   );
-  return role === "head"
-    ? query(col)
-    : query(col, where("evaluatorId", "==", uid));
-};
 
 // Assemble streamed subcollection docs into the `evaluationEvents` array the app
 // already consumes: each doc's id + data, newest first (same ordering the
@@ -129,14 +118,35 @@ export const deleteEvalRound = (
   roundId: string,
 ): Promise<void> => deleteDoc(evalRoundRef(db, appId, teamId, roundId));
 
+// Delete many rounds by id, in batches (a Firestore batch is capped; 400
+// leaves headroom). Returns one promise per batch, each REJECTING if its
+// batch was refused, so the caller decides what a partial failure means. An
+// empty id list writes nothing.
+const EVAL_ROUND_DELETE_BATCH_SIZE = 400;
+export const deleteEvalRoundsById = (
+  db: Firestore,
+  appId: string,
+  teamId: string,
+  roundIds: readonly string[],
+): Promise<void>[] => {
+  const commits: Promise<void>[] = [];
+  for (let i = 0; i < roundIds.length; i += EVAL_ROUND_DELETE_BATCH_SIZE) {
+    const batch = writeBatch(db);
+    for (const id of roundIds.slice(i, i + EVAL_ROUND_DELETE_BATCH_SIZE))
+      batch.delete(evalRoundRef(db, appId, teamId, id));
+    commits.push(batch.commit());
+  }
+  return commits;
+};
+
 // ---- Migration long tail (docs/eval-authz-design.md) ------------------------
 // The cutover is complete, but a team not opened since it shipped may still
 // carry the legacy `evaluationEvents` ARRAY on its doc. The helpers below are
 // the self-limiting cleanup: backfill the caller's own legacy rounds into the
-// subcollection, then (head only, coverage proven) delete the array field.
+// subcollection, then (coverage proven) delete the array field.
 // Deleting it is the one IRREVERSIBLE step, so it's gated on PROOF of
-// coverage: the head's subscription streams every evalRounds doc, and only
-// when every legacy round id is present there does the drop fire. The rules
+// coverage: the subscription streams every evalRounds doc, and only when
+// every legacy round id is present there does the drop fire. The rules
 // permit removing/rewriting the field while a doc still has it, but reject any
 // write that would recreate it once gone.
 
@@ -174,9 +184,8 @@ export const dropEvalEventsArray = (
 
 // Lazily backfill the caller's OWN rounds from the legacy array into the
 // subcollection. Only rounds authored by `uid` are touched — the create rule
-// only permits self-stamped writes, so an assistant backfills their own and the
-// head theirs. Idempotent: setDoc overwrites, so re-running is a safe no-op-ish
-// refresh. Returns how many rounds were mirrored (0 when there's nothing of the
+// only permits self-stamped writes. Idempotent: setDoc overwrites, so
+// re-running is a safe no-op-ish refresh. Returns how many rounds were mirrored (0 when there's nothing of the
 // caller's to move).
 export const backfillOwnEvalRounds = async (
   db: Firestore,

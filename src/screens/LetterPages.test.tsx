@@ -96,7 +96,6 @@ const renderLetter = (
       team: {
         team,
         user: { displayName: "Coach", email: "coach@example.com" },
-        currentRole: "head",
         // Most cases exercise data that has already arrived; the in-flight
         // cases override this to false.
         signupsReady: true,
@@ -134,7 +133,7 @@ describe("RosterLetterPage", () => {
     expect(screen.getByText("Returning Player Offer")).toBeInTheDocument();
   });
 
-  it("redirects unknown players, bad kinds, and assistants to the roster", () => {
+  it("redirects unknown players to the roster", () => {
     renderLetter("/roster/nope/letter/returning");
     expect(screen.getByText("ROSTER LIST")).toBeInTheDocument();
   });
@@ -154,7 +153,7 @@ describe("RosterLetterPage", () => {
   });
 });
 
-describe("the head coach's own wording", () => {
+describe("the coach's own wording", () => {
   const withWording = {
     team: {
       ...team,
@@ -315,15 +314,6 @@ describe("TryoutLetterPage", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByText("TRYOUTS TAB")).not.toBeInTheDocument();
   });
-
-  it("redirects an assistant immediately, without waiting on signups", () => {
-    // Role is known from context alone — no reason to sit on a skeleton.
-    renderLetter("/tryouts/letter/s1/new-player", {
-      currentRole: "assistant",
-      team: { ...team, tryoutSignups: [] },
-    });
-    expect(screen.getByText("TRYOUTS TAB")).toBeInTheDocument();
-  });
 });
 
 describe("InterestLetterPage", () => {
@@ -366,10 +356,5 @@ describe("InterestLetterPage", () => {
     });
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-  });
-
-  it("redirects assistants away", () => {
-    renderLetter("/interest/letter/l1", { currentRole: "assistant" });
-    expect(screen.getByText("INTEREST TAB")).toBeInTheDocument();
   });
 });

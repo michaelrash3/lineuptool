@@ -58,7 +58,7 @@ describe("LetterTemplatesPanel", () => {
     );
   });
 
-  it("saves the head coach's wording for that letter", () => {
+  it("saves the coach's wording for that letter", () => {
     const { updateTeam } = setup();
     openEditor(/returning player offer/i);
     fireEvent.change(message(), {

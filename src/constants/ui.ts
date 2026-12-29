@@ -356,8 +356,7 @@ export const getEvalCategoriesForTeam = (
 };
 
 // The categories a coach actually HAND-GRADES — the full catalog minus the
-// dataDriven tangibles. Grading UIs (EvaluationTab, AssistantEvalTab) use
-// these; scoring/aggregation keeps the full lists above so the data-driven
+// dataDriven tangibles. The grading UI (EvaluationTab) uses these; scoring/aggregation keeps the full lists above so the data-driven
 // values still count.
 export const handGradedCategoriesForTeam = (
   pitchingFormat?: string,
@@ -995,7 +994,6 @@ export const DEFAULT_DRILL_LIBRARY: DrillDefinition[] = [
 // shape createTeam writes — see NEW_TEAM_DOC below.
 export const DEFAULT_TEAM_DATA = Object.freeze({
   players: [],
-  coaches: [],
   games: [],
   practices: [],
   tournaments: [],

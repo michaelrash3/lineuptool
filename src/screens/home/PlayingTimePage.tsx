@@ -128,8 +128,8 @@ export const PlayingTimePage = memo(() => {
           </div>
         ) : (
           <>
-            {/* Head-coach-only receipts card; self-gating, renders nothing for
-                assistants or before there's a finalized game with a lineup. */}
+            {/* Receipts card; self-gating, renders nothing before there's a
+                finalized game with a lineup. */}
             <PlayingTimePanel />
 
             {benchRows.length > 0 && (

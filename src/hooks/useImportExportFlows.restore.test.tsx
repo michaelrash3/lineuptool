@@ -78,7 +78,7 @@ describe("importBackup — lanes outside the team doc", () => {
   });
 
   it("does NOT touch the lanes when the team write was rejected", async () => {
-    // A restore the rules refused (an assistant, a stale session) is reverted
+    // A restore the rules refused (a stale session) is reverted
     // by updateTeam; writing the lanes anyway would half-apply the file.
     const restoreBackupLanes = jest.fn();
     const updateTeam = jest.fn().mockResolvedValue(false);
@@ -91,7 +91,7 @@ describe("importBackup — lanes outside the team doc", () => {
 
   it("tells the coach plainly what was NOT restored, and keeps it on screen", async () => {
     const message =
-      "Brought back 1 tryout signup. Not restored: 2 evaluation rounds entered by other coaches. Each coach's grades can only be saved from their own account, so they need to restore this same file while signed in.";
+      "Brought back 1 tryout signup. Not restored: 2 evaluation rounds entered from a different account. Evaluations can only be saved by the account that entered them.";
     const restoreBackupLanes = jest
       .fn()
       .mockResolvedValue({ ok: false, message });

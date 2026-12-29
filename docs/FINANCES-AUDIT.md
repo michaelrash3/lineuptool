@@ -1,7 +1,7 @@
 # Finances — Audit & Feature-Gap Analysis
 
 _Audited 2026-07-03 against `main` (4a7c9a2). Feature decisions in §4/§5 were
-reviewed with the head coach on the same date._
+reviewed with the coach on the same date._
 
 This document is an analysis artifact, not a spec. It records (1) what the
 Finances area does today, (2) defects and risks found in an audit of the
@@ -23,9 +23,9 @@ Finances lives entirely client-side, like the rest of the app:
 - Firebase Spark plan: no Cloud Functions, no Cloud Storage, no server email.
   The one serverless escape hatch is a Vercel function (`api/gc-schedule.js`
   is the existing precedent).
-- Only two authenticated roles exist (`head` / `assistant`). Parents and
-  players are not users; they interact through anonymous share-link portals
-  backed by the sanitized `teamPublic/{teamId}` mirror.
+- A team has one coach, and the coach is the only authenticated user of its
+  data. Parents and players are not users; they interact through anonymous
+  share-link portals backed by the sanitized `teamPublic/{teamId}` mirror.
 
 **Core files**
 
@@ -106,7 +106,7 @@ parent-facing view, USD only.
 
 | #   | Severity | Area         | Finding                                                                   |
 | --- | -------- | ------------ | ------------------------------------------------------------------------- |
-| 1   | **High** | Security     | `finances` has no server-side protection — any member can read/write it   |
+| 1   | **High** | Security     | `finances` had no server-side protection (resolved — see 3.1)             |
 | 2   | **High** | Data loss    | Whole-object last-write-wins on every finance mutation                    |
 | 3   | Medium   | Correctness  | Floating-point money aggregation without cent rounding                    |
 | 4   | Medium   | Correctness  | Blank/invalid dates: charts and totals disagree; ledger ordering distorts |
@@ -115,30 +115,36 @@ parent-facing view, USD only.
 | 7   | Low      | Auditability | No attribution (`recordedBy`) on any money entry                          |
 | 8   | Low      | Performance  | Unbounded ledger render; O(payments × players) name lookup                |
 
-### 3.1 `finances` is not protected server-side — High
+### 3.1 `finances` is not protected server-side — High (resolved)
 
-The Finances tab is "head-coach-only" in the UI: the nav button is hidden for
-assistants (`App.tsx:673-674`), the route redirects them (`App.tsx:784-786`),
-and the tab resets to home (`useMainShellRouting.ts:110-114`). But the rules
-layer grants every team member full read **and update** on the team doc with
-field-level guards only for `ownerId`/`members` (`firestore.rules:135-138`).
-Nothing constrains the `finances` key, so an assistant — or any tampered
-client authenticated as a member — can read all payment history and rewrite
-fees, payments, and the ledger directly through the SDK. The head-only claim
-is cosmetic.
+As audited, access to the Finances tab was restricted in the UI only. The rules
+let every uid listed on the team doc update it, and nothing constrained the
+`finances` key — so anyone signed in as a listed member, or a tampered client,
+could rewrite fees, payments and the ledger directly through the SDK.
 
-**Fix direction:** add a rules guard so writes touching `finances` require
-`isCurrentOwner()` (mirroring the existing `ownerId` diff-key pattern at
-`firestore.rules:65-67`), with a rules test in `firestore-tests/`. Note the
-rules already demonstrate the exact `changedKeys().hasAny([...])` technique
-needed.
+**Resolved.** The team doc, `finances` included, is written by the team's
+coach alone, in every write shape. `isCoachOf` in `firestore.rules` is the one
+test: the owner; a uid in `members` whose stored `coachRoles` entry is `head`;
+or the only member of a team that has no owner yet. No rule lets anyone be
+added to a team or given a role, so that set can only shrink. Emulator tests:
+the `finances` and `a listed non-head member is nobody` suites in
+`firestore-tests/rules.test.ts`; manual checklist: section 8 of
+`docs/firebase-rules-rollout.md`.
+
+**Accepted residual (reads).** `finances` is a field of the team doc, and
+Firestore cannot hide one field from a reader. The team doc is readable by its
+owner and by any uid in `members` — that rule has to stay plain for the team
+list query to be provable — so a uid left in `members` from when a team could
+be shared can still read the ledger until the owner's app empties the list,
+which it does on its own the next time the owner opens the team. From then on
+the owner is the only reader.
 
 ### 3.2 Last-write-wins concurrency — High
 
 Every mutation spreads the in-memory object and writes it back whole:
 `updateTeam({ finances: { ...finances, ...patch } })`
-(`FinancesTab.tsx:171-172`). Two writers (head coach on two devices, or head +
-assistant given finding 3.1) recording entries near-simultaneously will
+(`FinancesTab.tsx:171-172`). Two writers (the coach on two devices) recording
+entries near-simultaneously will
 silently drop one side's entry — no transaction, no `arrayUnion`, no conflict
 detection. Real-world trigger: recording cash payments at the field while a
 spouse/treasurer enters checks at home.
@@ -197,9 +203,9 @@ place to snapshot outstanding balances before they're wiped.
 ### 3.7 No attribution — Low
 
 `PaymentEntry`/`IncomeEntry`/`ExpenseEntry` carry no `recordedBy` uid or
-created-at timestamp. Combined with 3.1 there is no way to establish who
-entered or altered a money record. Cheap to add at write time; becomes more
-valuable if finance access ever widens beyond the head coach.
+created-at timestamp, so a money record cannot say when it was entered or
+altered. With one coach per team the uid would say little; a created-at
+timestamp is still cheap to add at write time.
 
 ### 3.8 Performance — Low
 
@@ -211,7 +217,7 @@ worth fixing opportunistically, not urgently.
 
 ## 4. Coach feature-gap check
 
-Benchmark: what a head coach managing team money gets from TeamSnap,
+Benchmark: what a coach managing team money gets from TeamSnap,
 SportsEngine HQ, Crossbar, Jersey Watch, LeagueApps, and Snap! Spend that this
 app doesn't provide. Feasibility is judged against the constraints in §1.
 Decisions recorded 2026-07-03.
@@ -225,7 +231,7 @@ Decisions recorded 2026-07-03.
 
 Plus the two high-severity audit fixes, approved as follow-up work:
 
-- **Firestore rules guard for `finances`** (finding 3.1) — head-coach-only,
+- **Firestore rules guard for `finances`** (finding 3.1) — coach-only,
   enforced server-side, with rules tests.
 - **Concurrency-safe finance writes** (finding 3.2) — transaction/merge-based
   appends so simultaneous entries can't erase each other.
@@ -246,7 +252,7 @@ record stays honest.
 | Reimbursements (out-of-pocket + owed-back status)                  | Common treasurer workflow              | **Since shipped** — `Reimbursement` rows (unpaid liability; mark-paid posts one expense) in `ReimbursementQueueSection`, later extended with fee-relief payouts to families   |
 | Fundraising goals / raise-or-pay                                   | Snap! Raise-style campaigns            | Per-player credit already exists; goals/meters are additive                                                                                                                   |
 | Parent balance portal ("what do I owe")                            | Table stakes in TeamSnap/Crossbar      | Would follow the anonymous-portal + `teamPublic` mirror pattern; declined — coach prefers direct communication                                                                |
-| Treasurer access (finance role for a member)                       | Club norm: a team parent handles money | Declined; finances stay head-only — which the approved rules guard then enforces for real                                                                                     |
+| Treasurer access (finance role for a member)                       | Club norm: a team parent handles money | Declined; finances stay the coach's alone — which the rules enforce                                                                                                           |
 | Online payments (Stripe Payment Links + webhook)                   | The headline competitor feature        | Needs a Vercel function + Stripe account; declined — Venmo/cash workflow is sufficient at this scale                                                                          |
 | Automated email dues reminders                                     | TeamSnap auto-reminders                | Needs server email (Vercel fn + email API), reversing a deliberate product stance; declined                                                                                   |
 
@@ -264,9 +270,9 @@ four have since shipped:
 
 1. **Rules guard for `finances`** — highest severity, smallest diff
    (`firestore.rules` + `firestore-tests/`). Do first; everything else builds
-   on a trustworthy ledger. **Shipped** — the head-gate in `firestore.rules`
-   (the `untouched('finances') || isHeadCoach()` clause), with emulator tests
-   and a validation-matrix entry in `docs/firebase-rules-rollout.md`.
+   on a trustworthy ledger. **Shipped** — the team doc is writable only by its
+   coach (`isCoachOf` in `firestore.rules`), with emulator tests and a
+   validation-matrix entry in `docs/firebase-rules-rollout.md`.
 2. **Concurrency-safe finance writes** — rework `writeFinances`'s
    read-modify-write for the append paths (payments/incomes/expenses).
    **Shipped** — `updateFinances` in `src/utils/financeUpdates.ts`.

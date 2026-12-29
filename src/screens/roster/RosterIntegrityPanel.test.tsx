@@ -21,8 +21,6 @@ const renderPanel = (over: Record<string, unknown> = {}) => {
     withRouter: true,
     team: {
       team: { ...baseTeam, ...over },
-      currentRole: "head",
-      realRole: "head",
       updateTeam,
     },
   });
@@ -66,18 +64,5 @@ describe("RosterIntegrityPanel", () => {
     const { updateTeam } = renderPanel({ rosterLocked: true });
     await user.click(screen.getByRole("button", { name: /Unlock roster/ }));
     expect(updateTeam).toHaveBeenCalledWith({ rosterLocked: false });
-  });
-
-  it("renders nothing for an assistant", () => {
-    const { container } = renderWithProviders(<RosterIntegrityPanel />, {
-      withRouter: true,
-      team: {
-        team: baseTeam,
-        currentRole: "assistant",
-        realRole: "assistant",
-        updateTeam: jest.fn(),
-      },
-    });
-    expect(container).toBeEmptyDOMElement();
   });
 });

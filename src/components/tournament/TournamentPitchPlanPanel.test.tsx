@@ -68,7 +68,7 @@ describe("TournamentPitchPlanPanel", () => {
           g1: [{ playerId: "p1", role: "start", plannedPitches: 60 }],
         })}
       />,
-      { withRouter: true, team: { team: baseTeam(), currentRole: "head" } },
+      { withRouter: true, team: { team: baseTeam() } },
     );
     // Saturday shows the planned chip; Sunday shows Ace resting (60p → 3 days).
     expect(screen.getByText(/#1 Ace · start · 60p/)).toBeInTheDocument();
@@ -85,20 +85,20 @@ describe("TournamentPitchPlanPanel", () => {
           g2: [{ playerId: "p1", role: "start", plannedPitches: 20 }],
         })}
       />,
-      { withRouter: true, team: { team: baseTeam(), currentRole: "head" } },
+      { withRouter: true, team: { team: baseTeam() } },
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
       /Ace threw 60 .* isn't rested/,
     );
   });
 
-  it("head can add an arm to a game's plan", async () => {
+  it("adds an arm to a game's plan", async () => {
     const setPlannedOutings = jest.fn();
     renderWithProviders(
       <TournamentPitchPlanPanel tournament={tournament()} />,
       {
         withRouter: true,
-        team: { team: baseTeam(), currentRole: "head", setPlannedOutings },
+        team: { team: baseTeam(), setPlannedOutings },
       },
     );
     await userEvent.click(screen.getAllByText(/Add arm/)[0]);
@@ -108,7 +108,7 @@ describe("TournamentPitchPlanPanel", () => {
     ]);
   });
 
-  it("head can remove a planned outing", async () => {
+  it("removes a planned outing", async () => {
     const setPlannedOutings = jest.fn();
     renderWithProviders(
       <TournamentPitchPlanPanel
@@ -121,7 +121,7 @@ describe("TournamentPitchPlanPanel", () => {
       />,
       {
         withRouter: true,
-        team: { team: baseTeam(), currentRole: "head", setPlannedOutings },
+        team: { team: baseTeam(), setPlannedOutings },
       },
     );
     await userEvent.click(
@@ -150,7 +150,7 @@ describe("TournamentPitchPlanPanel", () => {
       />,
       {
         withRouter: true,
-        team: { team: baseTeam({ players: logged }), currentRole: "head" },
+        team: { team: baseTeam({ players: logged }) },
       },
     );
     expect(screen.getByText("logged")).toBeInTheDocument();
@@ -170,7 +170,7 @@ describe("TournamentPitchPlanPanel", () => {
       />,
       {
         withRouter: true,
-        team: { team: baseTeam({ games: dhGames }), currentRole: "head" },
+        team: { team: baseTeam({ games: dhGames }) },
       },
     );
     expect(screen.getByText(/#1 Ace · start · 40p/)).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("TournamentPitchPlanPanel", () => {
       />,
       {
         withRouter: true,
-        team: { team: baseTeam({ games: dhGames }), currentRole: "head" },
+        team: { team: baseTeam({ games: dhGames }) },
       },
     );
     expect(screen.getByText(/#1 Ace · day maxed/)).toBeInTheDocument();
@@ -204,29 +204,10 @@ describe("TournamentPitchPlanPanel", () => {
       />,
       {
         withRouter: true,
-        team: { team: baseTeam({ games: dhGames }), currentRole: "head" },
+        team: { team: baseTeam({ games: dhGames }) },
       },
     );
     expect(screen.getByRole("alert")).toHaveTextContent(/25 left today/);
-  });
-
-  it("assistants see the plan read-only", () => {
-    renderWithProviders(
-      <TournamentPitchPlanPanel
-        tournament={tournament({
-          g1: [{ playerId: "p1", role: "start", plannedPitches: 40 }],
-        })}
-      />,
-      {
-        withRouter: true,
-        team: { team: baseTeam(), currentRole: "assistant" },
-      },
-    );
-    expect(screen.getByText(/#1 Ace · start · 40p/)).toBeInTheDocument();
-    expect(screen.queryByText(/Add arm/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Remove Ace from this game's plan"),
-    ).not.toBeInTheDocument();
   });
 
   it("hides entirely for non-Kid-Pitch formats", () => {
@@ -236,7 +217,6 @@ describe("TournamentPitchPlanPanel", () => {
         withRouter: true,
         team: {
           team: baseTeam({ pitchingFormat: "Machine Pitch" }),
-          currentRole: "head",
         },
       },
     );

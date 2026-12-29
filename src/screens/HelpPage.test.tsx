@@ -55,7 +55,7 @@ describe("HelpPage", () => {
     expect(
       screen.getByRole("button", { name: "Replay the orientation" }),
     ).toBeInTheDocument();
-    // Head coach with everything on sees all four tours.
+    // With everything on, all four tours show.
     for (const title of [
       "Build your first lineup",
       "Run a tryout",
@@ -138,15 +138,6 @@ describe("HelpPage", () => {
     expect(uiValue.openAddPlayer).toHaveBeenCalledTimes(1);
   });
 
-  it("assistant CTAs navigate but never flip head-only editor flags", () => {
-    const { uiValue } = renderHelp({ team: { currentRole: "assistant" } });
-    fireEvent.click(screen.getByRole("button", { name: "Roster" }));
-    fireEvent.click(screen.getByRole("button", { name: /Adding players/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add a player" }));
-    expect(uiValue.setActiveTab).toHaveBeenCalledWith("roster");
-    expect(uiValue.openAddPlayer).not.toHaveBeenCalled();
-  });
-
   it("search ranks a title match above a body-only match", () => {
     const { container } = renderHelp();
     fireEvent.change(searchBox(), { target: { value: "batting order" } });
@@ -202,30 +193,6 @@ describe("HelpPage", () => {
     // "Back to browse".
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByText("HOME PAGE")).toBeInTheDocument();
-  });
-
-  it("hides headOnly topics, tours, and emptied categories from assistants", () => {
-    renderHelp({ team: { currentRole: "assistant" } });
-    expect(
-      screen.getByRole("button", { name: "Build your first lineup" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Run a tryout" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Advance to a new season" }),
-    ).not.toBeInTheDocument();
-    // Every Finances topic is headOnly, so the category disappears too.
-    expect(
-      screen.queryByRole("button", { name: "Finances" }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Roster" }));
-    expect(
-      screen.getByRole("button", { name: /Adding players/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Importing a roster CSV/ }),
-    ).not.toBeInTheDocument();
   });
 
   it("hides topics and tours gated behind a disabled feature", () => {

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AppHeader } from "./Chrome";
 import { Icons } from "../icons";
@@ -28,11 +28,6 @@ const teamCtx: any = {
   switchTeam: () => {},
   createTeam: () => {},
   record: { wins: 1, losses: 2, ties: 0 },
-  currentRole: "head",
-  realRole: "head",
-  viewAsRole: null,
-  setViewAsRole: () => {},
-  joinTeamByCode: async () => ({ ok: true }),
 };
 
 const uiCtx: any = {
@@ -61,7 +56,7 @@ const renderHeader = () =>
   );
 
 describe("AppHeader → NavDrawer integration", () => {
-  it("renders the passed navButtons inside the drawer for a head coach", () => {
+  it("renders the passed navButtons inside the drawer", () => {
     renderHeader();
     fireEvent.click(
       screen.getByRole("button", { name: /open navigation menu/i }),
@@ -89,10 +84,10 @@ describe("AppHeader → NavDrawer integration", () => {
 });
 
 describe("AppHeader team picker", () => {
-  // New Team / Join Team used to be a second always-on bar of buttons under
-  // the header. They're entries in the team picker now, and their form bar
-  // only renders while one is open — so the header is one row on a phone.
-  const renderWithState = (overrides: Partial<typeof teamCtx> = {}) => {
+  // New Team used to be a second always-on bar under the header. It's an
+  // entry in the team picker now, and its form bar only renders while it is
+  // open — so the header is one row on a phone.
+  const renderWithState = () => {
     const switchTeam = jest.fn();
     const createTeam = jest.fn();
     const Harness = () => {
@@ -112,7 +107,6 @@ describe("AppHeader team picker", () => {
                 ],
                 switchTeam,
                 createTeam,
-                ...overrides,
               }}
             >
               <UIContext.Provider
@@ -136,12 +130,11 @@ describe("AppHeader team picker", () => {
   };
   const picker = () => screen.getByRole("combobox", { name: /switch team/i });
 
-  it("shows no add/join form bar until one is picked", () => {
+  it("shows no new-team form bar until it is picked", () => {
     renderWithState();
     expect(
       screen.queryByRole("button", { name: /new team/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/team code/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/new team name/i)).not.toBeInTheDocument();
   });
 
@@ -149,6 +142,15 @@ describe("AppHeader team picker", () => {
     const { switchTeam } = renderWithState();
     fireEvent.change(picker(), { target: { value: "t2" } });
     expect(switchTeam).toHaveBeenCalledWith("t2");
+  });
+
+  it("offers New team as the picker's only action entry", () => {
+    renderWithState();
+    expect(
+      Array.from((picker() as HTMLSelectElement).options)
+        .filter((o) => !o.disabled)
+        .map((o) => o.textContent),
+    ).toEqual(["Trash Pandas", "Comets", "＋ New team…"]);
   });
 
   it("opens the new-team form from the picker without switching teams", () => {
@@ -175,20 +177,5 @@ describe("AppHeader team picker", () => {
       teamAge: "10U",
       pitchingFormat: "Kid Pitch",
     });
-  });
-
-  it("opens the join form from the picker and joins with the typed code", async () => {
-    const joinTeamByCode = jest.fn(async () => ({ ok: true }));
-    const { switchTeam } = renderWithState({ joinTeamByCode });
-    fireEvent.change(picker(), { target: { value: "__bench_join_team__" } });
-    expect(switchTeam).not.toHaveBeenCalled();
-    const code = screen.getByLabelText(/team code/i);
-    fireEvent.change(code, { target: { value: "abc123" } });
-    fireEvent.submit(code.closest("form")!);
-    expect(joinTeamByCode).toHaveBeenCalledWith("ABC123");
-    // Closes on success.
-    await waitFor(() =>
-      expect(screen.queryByLabelText(/team code/i)).not.toBeInTheDocument(),
-    );
   });
 });

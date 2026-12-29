@@ -55,8 +55,6 @@ export const makeTeam = (
   overrides: Partial<TeamContextValue> = {},
 ): TeamContextValue =>
   ({
-    currentRole: "head",
-    realRole: "head",
     updateTeam: jest.fn(),
     updateFinances: jest.fn(),
     updateTeamArrays: jest.fn(),

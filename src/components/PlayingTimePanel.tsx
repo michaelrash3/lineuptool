@@ -11,16 +11,16 @@ import {
 // The playing-time receipts card for "is my kid playing enough?" — the body of
 // the /playing-time page, which supplies the "Playing Time" heading above it.
 //
-// Head coach only, and hidden until at least one finalized, non-scrimmage game
-// has a saved lineup. Every number is the SAME number the rotation engine used
-// when it built those lineups (utils/playingTime reads the engine's own season
-// ledger), and the card renders the exact rows and sentences the printable
-// report prints — a parent looking at the coach's phone and a parent holding
-// the PDF are looking at the same document.
+// Hidden until at least one finalized, non-scrimmage game has a saved lineup.
+// Every number is the SAME number the rotation engine used when it built those
+// lineups (utils/playingTime reads the engine's own season ledger), and the
+// card renders the exact rows and sentences the printable report prints — a
+// parent looking at the coach's phone and a parent holding the PDF are looking
+// at the same document.
 //
 // Read-only: nothing here writes.
 export const PlayingTimePanel = memo(() => {
-  const { team, currentRole } = useTeam();
+  const { team } = useTeam();
   const toast = useToast();
   const { players, games } = team as {
     players?: Array<{ id?: string; name?: string; number?: string | number }>;
@@ -34,13 +34,12 @@ export const PlayingTimePanel = memo(() => {
     [players],
   );
 
-  const eligible = currentRole === "head";
   const data = useMemo(
-    () => (eligible ? buildPlayingTimeReportData(games || [], roster) : null),
-    [eligible, games, roster],
+    () => buildPlayingTimeReportData(games || [], roster),
+    [games, roster],
   );
 
-  if (!eligible || !data) return null;
+  if (!data) return null;
 
   return (
     <div className="cc-card mb-6">

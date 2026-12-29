@@ -44,13 +44,10 @@ describe("EvalTrendView", () => {
     expect(screen.getByText(/1 eval recorded/)).toBeInTheDocument();
   });
 
-  it("only counts the viewing coach's own head rounds", () => {
-    // An assistant round and another coach's round must not count toward this
-    // head coach's trend.
+  it("only counts the viewing coach's own rounds", () => {
     renderView({
       evaluationEvents: [
         round("1", { p1: { approach: 4 } }, { evaluatorId: "someone-else" }),
-        round("2", { p1: { approach: 5 } }, { coachRole: "Assistant" }),
       ],
     });
     expect(screen.getByText("No Evals Recorded")).toBeInTheDocument();
@@ -76,7 +73,6 @@ describe("EvalTrendPage", () => {
             evaluationEvents: [round("1", { p1: { approach: 4 } })],
           },
           user: { uid: "u1" },
-          currentRole: "head",
           ...ctxOver,
         },
       },
@@ -100,11 +96,6 @@ describe("EvalTrendPage", () => {
     });
     expect(screen.getByRole("status")).toBeInTheDocument();
     expect(screen.queryByText("EVAL TAB")).not.toBeInTheDocument();
-  });
-
-  it("redirects assistants to the evaluation tab", () => {
-    renderPage("/evaluation/trend/p1", { currentRole: "assistant" });
-    expect(screen.getByText("EVAL TAB")).toBeInTheDocument();
   });
 
   it("Back falls back to the evaluation tab on a deep link", () => {

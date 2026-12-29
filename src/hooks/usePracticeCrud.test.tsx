@@ -99,7 +99,7 @@ describe("usePracticeCrud — practices", () => {
 
   it("Undo re-adds the deleted practice — and nothing it writes can remove or revert another", async () => {
     // Undo used to write the pre-delete practices list back whole: a
-    // practice another coach added while the toast was up was deleted, and
+    // practice added on another device while the toast was up was deleted, and
     // attendance saved since on any other practice was reverted.
     const { result, teamData, teamDataRef, updateTeamArrays, toast } = setup({
       practices: [

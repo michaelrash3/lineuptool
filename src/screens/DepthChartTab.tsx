@@ -129,14 +129,13 @@ const orderForPosition = (
   return [...pinned, ...auto.filter((p) => !pinnedIds.has(p.id))];
 };
 
-// Per-position ranked card. Head coaches can nudge players up/down; the order
-// persists to team.depthChart. Assistants see it read-only.
+// Per-position ranked card. The coach can nudge players up/down; the order
+// persists to team.depthChart.
 const PositionCard = memo(
   ({
     pos,
     ranked,
     customized,
-    canEdit,
     onDropPlayer,
     onMove,
     onReset,
@@ -144,7 +143,6 @@ const PositionCard = memo(
     pos: string;
     ranked: Player[];
     customized: boolean;
-    canEdit: boolean;
     onDropPlayer: (
       pos: string,
       ids: string[],
@@ -184,7 +182,7 @@ const PositionCard = memo(
             </span>
             <h2 className="t-h2">{POSITION_LABELS[pos] || pos}</h2>
           </div>
-          {customized && canEdit && (
+          {customized && (
             <button
               type="button"
               onClick={() => onReset(pos)}
@@ -204,7 +202,7 @@ const PositionCard = memo(
           <ol
             className="divide-y divide-line"
             onDragOver={(event) => {
-              if (!canEdit || !draggingId) return;
+              if (!draggingId) return;
               event.preventDefault();
               setDropIndex(ranked.length);
             }}
@@ -216,7 +214,7 @@ const PositionCard = memo(
             {ranked.map((p, idx) => (
               <li
                 key={p.id}
-                draggable={canEdit}
+                draggable
                 onDragStart={(event) => {
                   setDraggingId(p.id);
                   event.dataTransfer.effectAllowed = "move";
@@ -224,10 +222,10 @@ const PositionCard = memo(
                 }}
                 onDragEnter={(event) => {
                   event.stopPropagation();
-                  canEdit && draggingId && setDropIndex(idx);
+                  draggingId && setDropIndex(idx);
                 }}
                 onDragOver={(event) => {
-                  if (!canEdit || !draggingId) return;
+                  if (!draggingId) return;
                   event.preventDefault();
                   event.stopPropagation();
                   event.dataTransfer.dropEffect = "move";
@@ -242,9 +240,7 @@ const PositionCard = memo(
                   setDraggingId(null);
                   setDropIndex(null);
                 }}
-                className={`px-2.5 py-1.5 flex items-center gap-2 transition-colors ${
-                  canEdit ? "cursor-grab active:cursor-grabbing" : ""
-                } ${draggingId === p.id ? "opacity-45" : "hover:bg-surface"} ${
+                className={`px-2.5 py-1.5 flex items-center gap-2 transition-colors cursor-grab active:cursor-grabbing ${draggingId === p.id ? "opacity-45" : "hover:bg-surface"} ${
                   dropIndex === idx && draggingId !== p.id
                     ? "bg-[var(--team-primary-15)] shadow-[inset_3px_0_0_var(--team-primary)]"
                     : ""
@@ -264,31 +260,29 @@ const PositionCard = memo(
                     </span>
                   )}
                 </PlayerNameLink>
-                {canEdit && (
-                  <div
-                    className="flex items-center gap-1 shrink-0"
-                    aria-label="Reorder controls"
+                <div
+                  className="flex items-center gap-1 shrink-0"
+                  aria-label="Reorder controls"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onMove(pos, ids, idx, -1)}
+                    disabled={idx === 0}
+                    aria-label={`Move ${p.name} up`}
+                    className="tap p-1 rounded-sm border border-line text-ink-2 hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed"
                   >
-                    <button
-                      type="button"
-                      onClick={() => onMove(pos, ids, idx, -1)}
-                      disabled={idx === 0}
-                      aria-label={`Move ${p.name} up`}
-                      className="tap p-1 rounded-sm border border-line text-ink-2 hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <Icons.ChevronUp className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onMove(pos, ids, idx, 1)}
-                      disabled={idx === ranked.length - 1}
-                      aria-label={`Move ${p.name} down`}
-                      className="tap p-1 rounded-sm border border-line text-ink-2 hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <Icons.ChevronDown className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                    <Icons.ChevronUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onMove(pos, ids, idx, 1)}
+                    disabled={idx === ranked.length - 1}
+                    aria-label={`Move ${p.name} down`}
+                    className="tap p-1 rounded-sm border border-line text-ink-2 hover:bg-surface-2 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <Icons.ChevronDown className="w-4 h-4" />
+                  </button>
+                </div>
               </li>
             ))}
           </ol>
@@ -299,7 +293,7 @@ const PositionCard = memo(
 );
 
 export const DepthChartTab = memo(() => {
-  const { team: teamRaw, currentRole, updateTeam } = useTeam();
+  const { team: teamRaw, updateTeam } = useTeam();
   const toast = useToast();
   // TeamContextValue.team is intentionally `any` (see types.ts); narrow it to
   // the known Team shape for this screen.
@@ -317,7 +311,6 @@ export const DepthChartTab = memo(() => {
     [team],
   );
   const { defenseSize, pitchingFormat, teamAge } = team;
-  const canEdit = currentRole === "head";
   const kidPitch = isKidPitchFormat(pitchingFormat);
 
   const combinedGrades = useMemo(
@@ -448,8 +441,6 @@ export const DepthChartTab = memo(() => {
               <div className="t-meta">Custom</div>
             </div>
           </div>
-          {/* Read-only, so assistants get it too — they're the ones holding the
-              clipboard when the head coach is coaching third. */}
           {players.length > 0 && (
             <button
               type="button"
@@ -478,7 +469,6 @@ export const DepthChartTab = memo(() => {
               pos={pos}
               ranked={ranked}
               customized={customized}
-              canEdit={canEdit}
               onDropPlayer={dropPlayer}
               onMove={move}
               onReset={reset}

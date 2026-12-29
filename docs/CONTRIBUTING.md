@@ -48,20 +48,20 @@ Formatting is pinned to **Prettier** (config in `.prettierrc.json`). Run `npm ru
 ## Testing
 
 - Pure logic in `src/lineupEngine.ts` and `src/utils/helpers.ts` has unit tests. New pure helpers should land with tests in `*.test.ts` next to the source.
-- React Testing Library is wired up (`@testing-library/react` + `jest-dom`, auto-loaded via `src/setupTests.ts`). Component and hook tests live in `*.test.tsx` next to the source. Use `renderWithProviders` from `src/test-utils.tsx` to render anything that consumes the Toast/Team/UI contexts; mock Firebase with `jest.mock` (see `src/hooks/useInviteFlows.test.tsx`). Screenshot before/after for visual changes the DOM assertions don't cover.
+- React Testing Library is wired up (`@testing-library/react` + `jest-dom`, auto-loaded via `src/setupTests.ts`). Component and hook tests live in `*.test.tsx` next to the source. Use `renderWithProviders` from `src/test-utils.tsx` to render anything that consumes the Toast/Team/UI contexts; mock Firebase with `jest.mock` (see `src/hooks/useTeamLifecycle.test.tsx`). Screenshot before/after for visual changes the DOM assertions don't cover.
 - **The browser check** (`npm run test:browser`, `e2e/`) opens every screen of the real app in Chromium at phone, tablet and desktop widths and fails on a render error, a blank screen, a URL that doesn't stay where it was opened, a navigation loop, sideways scrolling, duplicate ids, a form control with no accessible name, or (on touch) an undersized tap target. A separate pass opens every screen in light and dark mode and fails on text below WCAG AA contrast. It runs against an in-memory sample team (`e2e/harness/`) with `TeamProvider` swapped for a stand-in, so it covers the shell, routing, layout and screens — not data loading, sync or the Firestore rules, which stay with the unit and rules suites. When you add a route, add a row to `SCREENS` in `e2e/screens.e2e.ts`. Note that the unit suite cannot stand in for it: jsdom has no layout and the tests don't mount the real router.
 - CI runs the Firestore rules suite (`npm run test:rules`) automatically in its `rules-test` job, but when you touch a Firestore-rule-sensitive path, still walk the validation matrix in `docs/firebase-rules-rollout.md` against the emulator before merging.
 
 ## When to update which doc
 
-| Touched                                                            | Update                                                                      |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| New screen, new context value, new top-level routing               | `docs/ARCHITECTURE.md`                                                      |
-| Changed a user-facing flow (sign-in, join, tryouts, eval, in-game) | `docs/USER-FLOWS.md`                                                        |
-| Changed `firestore.rules`                                          | `docs/firebase-rules-rollout.md` (validation matrix + rollback note)        |
-| Added a deploy step, env var, or build flag                        | `README.md` quickstart                                                      |
-| Bumped `EVAL_SCHEMA_VERSION` or any other schema version           | `docs/ARCHITECTURE.md` migration ladder + a one-release fallback in code    |
-| Visual change to a primitive (Button, Card, Modal, etc.)           | Attach before/after screenshots on the PR (DOM assertions don't cover look) |
+| Touched                                                      | Update                                                                      |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| New screen, new context value, new top-level routing         | `docs/ARCHITECTURE.md`                                                      |
+| Changed a user-facing flow (sign-in, tryouts, eval, in-game) | `docs/USER-FLOWS.md`                                                        |
+| Changed `firestore.rules`                                    | `docs/firebase-rules-rollout.md` (validation matrix + rollback note)        |
+| Added a deploy step, env var, or build flag                  | `README.md` quickstart                                                      |
+| Bumped `EVAL_SCHEMA_VERSION` or any other schema version     | `docs/ARCHITECTURE.md` migration ladder + a one-release fallback in code    |
+| Visual change to a primitive (Button, Card, Modal, etc.)     | Attach before/after screenshots on the PR (DOM assertions don't cover look) |
 
 ## Rules rollout
 
@@ -71,7 +71,7 @@ Formatting is pinned to **Prettier** (config in `.prettierrc.json`). Run `npm ru
 2. Test against the emulator (`firebase emulators:start --only firestore`).
 3. Walk the validation matrix.
 4. Deploy with `firebase deploy --only firestore:rules` (or paste into the Firebase Console if the CLI isn't available).
-5. Smoke-test owner, assistant, and tryouts portal in production.
+5. Smoke-test the coach's app and the tryouts portal in production.
 
 Never edit rules in the Console without mirroring the change back into the repo — your change will be silently reverted the next time someone deploys from source.
 

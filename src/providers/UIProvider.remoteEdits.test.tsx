@@ -3,18 +3,18 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, act, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// What the open editor does when ANOTHER coach's change arrives underneath it.
+// What the open editor does when a change made ELSEWHERE arrives underneath it.
 //
 // Two forms held a private copy of shared data and treated every snapshot as
 // all-or-nothing:
 //
 //  - Game-day attendance. A remote attendance change was ignored outright
 //    (only the lineup was compared), and the next save wrote this device's
-//    whole stale map back. The assistant marks three kids absent at the gate;
-//    the head's screen never shows it; the head's next tap un-marks them.
-//  - The head coach's evaluation form. Every eval-rounds snapshot re-seeded
-//    it from the stored round — including the snapshot caused by an assistant
-//    saving THEIR round — wiping whatever the head had typed and not saved.
+//    whole stale map back. Three kids marked absent on a phone at the gate
+//    never showed on the tablet in the dugout, whose next tap un-marked them.
+//  - The evaluation form. Every eval-rounds snapshot re-seeded it from the
+//    stored round — including a snapshot caused by a round saved on another
+//    device — wiping whatever had been typed here and not saved.
 //
 // Mounts the REAL provider tree, as UIProvider.remoteConflict.test.tsx does:
 // both bugs live in the seam between a TeamProvider snapshot and UIProvider's
@@ -171,8 +171,7 @@ const game = (over: Record<string, unknown> = {}) => ({
 const teamDoc = () => ({
   name: "Team ta",
   ownerId: "u1",
-  members: ["u1", "a1"],
-  coachRoles: { a1: "assistant" },
+  members: ["u1"],
   evalSchemaVersion: 11,
   leagueRuleSet: "USSSA",
   teamAge: "8U",
@@ -255,7 +254,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("game attendance — another coach marks a player while the editor is open", () => {
+describe("game attendance — a player is marked on another device while the editor is open", () => {
   const openGame = async () => {
     await mount();
     act(() => uiApi.setSelectedGameId("ta-g1"));
@@ -271,7 +270,7 @@ describe("game attendance — another coach marks a player while the editor is o
     expect(gameWrites()).toEqual([]);
   });
 
-  it("this coach's next tap writes ONLY the player they tapped — it cannot un-mark the other coach's", async () => {
+  it("the next tap here writes ONLY the player tapped — it cannot un-mark the other device's", async () => {
     await openGame();
     await emitGame(game({ attendance: { ...ALL_PRESENT, p3: false } }));
     await tap("p5", false);
@@ -287,9 +286,9 @@ describe("game attendance — another coach marks a player while the editor is o
     expect(uiApi.currentGameAttendance.p5).toBe(false);
   });
 
-  it("two coaches marking different kids at the same moment both land", async () => {
+  it("two devices marking different kids at the same moment both land", async () => {
     await openGame();
-    // This coach taps p5; before the autosave fires, the other coach's p3
+    // This device taps p5; before the autosave fires, the other device's p3
     // arrives.
     await tap("p5", false);
     await emitGame(game({ attendance: { ...ALL_PRESENT, p3: false } }));
@@ -333,7 +332,7 @@ describe("game attendance — another coach marks a player while the editor is o
   });
 });
 
-describe("head coach's evaluation form — someone else saves a round mid-edit", () => {
+describe("evaluation form — another round is saved elsewhere mid-edit", () => {
   const myRound = (grades: Record<string, unknown>) => ({
     id: "r1",
     coachRole: "Head",
@@ -342,30 +341,32 @@ describe("head coach's evaluation form — someone else saves a round mid-edit",
     createdAt: "2026-04-01T10:00:00.000Z",
     grades,
   });
-  const assistantRound = {
+  // An earlier round, edited on another device: the rounds list changes, the
+  // latest round does not.
+  const otherRound = {
     id: "r2",
-    coachRole: "Assistant",
-    evaluatorId: "a1",
-    date: "2026-04-02",
-    createdAt: "2026-04-02T10:00:00.000Z",
+    coachRole: "Head",
+    evaluatorId: "u1",
+    date: "2026-03-01",
+    createdAt: "2026-03-01T10:00:00.000Z",
     grades: { p1: { hitting: 1 } },
   };
   const STORED = { p1: { hitting: 3 }, p2: { hitting: 3 } };
   const TYPED = { p1: { hitting: 5 }, p2: { hitting: 4 }, p3: { hitting: 2 } };
 
-  it("seeds the form from the head's latest round", async () => {
+  it("seeds the form from the coach's latest round", async () => {
     await mount();
     await emitRounds([myRound(STORED)]);
     expect(uiApi.teamEvalGrades).toEqual(STORED);
   });
 
-  it("keeps unsaved grades when an assistant's round lands", async () => {
+  it("keeps unsaved grades when another round lands", async () => {
     await mount();
     await emitRounds([myRound(STORED)]);
     act(() => uiApi.setTeamEvalGrades(TYPED));
-    // The assistant saves: the rounds list is replaced, the head's own round
-    // in it is unchanged.
-    await emitRounds([myRound(STORED), assistantRound]);
+    // The rounds list is replaced; the round the form was seeded from is
+    // unchanged in it.
+    await emitRounds([myRound(STORED), otherRound]);
     expect(uiApi.teamEvalGrades).toEqual(TYPED);
   });
 
@@ -373,7 +374,7 @@ describe("head coach's evaluation form — someone else saves a round mid-edit",
     await mount();
     await emitRounds([myRound(STORED)]);
     act(() => uiApi.setTeamEvalGrades({}));
-    await emitRounds([myRound(STORED), assistantRound]);
+    await emitRounds([myRound(STORED), otherRound]);
     expect(uiApi.teamEvalGrades).toEqual({});
   });
 

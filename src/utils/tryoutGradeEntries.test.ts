@@ -30,7 +30,7 @@ describe("foldTryoutGradeEntries", () => {
     });
   });
 
-  it("merges onto a legacy session without touching other coaches", () => {
+  it("merges onto a legacy session without touching the grades already there", () => {
     const legacy = [
       {
         id: "tryout-2026-06-18",

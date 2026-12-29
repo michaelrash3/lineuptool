@@ -79,15 +79,11 @@ export const InGameView = memo(() => {
     updatePlayer,
     removePlayerMidGame: removePlayerMidGameAction,
     setPlayerHealth,
-    currentRole,
     syncStatus,
   } = useTeam();
   // Whether the Development module is on — gates the "also mark Out"
   // persistence hook on injury removals.
   const devEnabled = featureEnabled(team, "development");
-  // Assistants can view the running game (so they can shadow the coach
-  // from the dugout) but can't swap players or take destructive actions.
-  const canEdit = currentRole !== "assistant";
   const toast = useToast();
   const {
     inGameId,
@@ -180,18 +176,9 @@ export const InGameView = memo(() => {
     };
   }, [flush]);
 
-  // An assistant shadowing from the dugout follows the head coach's inning
-  // (saved on the game as they step through it). The head coach's own view
-  // is restored once on open (UIProvider) and then driven by their taps.
-  const followedInning = game?.liveInning;
-  useEffect(() => {
-    if (canEdit || typeof followedInning !== "number") return;
-    setInGameInning(followedInning);
-  }, [canEdit, followedInning, setInGameInning]);
-
   // ----- Live pitch counts -----
   // Teams without a GameChanger box score had no way to count pitches, so
-  // availability was judged from empty logs. The head coach can now tap the
+  // availability was judged from empty logs. The coach can now tap the
   // count up as the game goes. Taps show instantly and are written to the
   // pitcher's log right away as ONE outing tagged with this game's id (each
   // tap rewrites that single entry) — which is exactly what a later box-score
@@ -294,7 +281,6 @@ export const InGameView = memo(() => {
   // (no debounce) since score updates are infrequent and the coach wants
   // immediate persistence in case the page is closed mid-edit.
   const adjustScore = (which: any, delta: any) => {
-    if (!canEdit) return;
     const current =
       (which === "team" ? game.teamScore : game.opponentScore) ?? 0;
     const next = Math.max(0, current + delta);
@@ -598,7 +584,6 @@ export const InGameView = memo(() => {
   // transform lives in ../lineup/inGameSwap; this decides the lock bookkeeping
   // and the wording, then commits through commitInningEdit.
   const performSwap = (firstSel: any, secondSel: any) => {
-    if (!canEdit) return;
     const liveInning = liveLineup[currentInning];
     const playerA = getPlayerAt(liveInning, firstSel);
     const playerB = getPlayerAt(liveInning, secondSel);
@@ -719,8 +704,6 @@ export const InGameView = memo(() => {
   };
 
   const handleTap = (sel: any) => {
-    // Assistants can't move players around — short-circuit any tap.
-    if (!canEdit) return;
     // If nothing selected → select this one
     if (!inGameSelection) {
       setInGameSelection(sel);
@@ -771,13 +754,12 @@ export const InGameView = memo(() => {
     setInGameSelection(null);
   };
 
-  // Step innings. The head coach's inning is saved on the game so reopening
-  // (or a reload) resumes here and an assistant's view follows along.
+  // Step innings. The inning is saved on the game so reopening (or a reload)
+  // resumes here.
   const goToInning = (n: number) => {
     const next = Math.min(Math.max(0, n), totalInnings - 1);
     setInGameInning(next);
-    if (canEdit && game.liveInning !== next)
-      updateGame(game.id, { liveInning: next });
+    if (game.liveInning !== next) updateGame(game.id, { liveInning: next });
   };
 
   // This game's logged pitches for a pitcher: the live tally if the coach has
@@ -812,7 +794,6 @@ export const InGameView = memo(() => {
     }
   };
   const adjustPitches = (playerId: string, delta: number) => {
-    if (!canEdit) return;
     const next = Math.max(0, pitchesThisGame(playerId) + delta);
     setLivePitches((cur) => ({ ...cur, [playerId]: next }));
     writePitchCount(playerId, next);
@@ -852,7 +833,7 @@ export const InGameView = memo(() => {
                 </div>
               </>
             );
-            return canEdit ? (
+            return (
               <button
                 type="button"
                 onClick={() => setShowScoreEditor((s) => !s)}
@@ -862,71 +843,61 @@ export const InGameView = memo(() => {
               >
                 {chipBody}
               </button>
-            ) : (
-              <div className="flex-1 text-center min-w-0 px-2 py-1">
-                {chipBody}
-              </div>
             );
           })()}
           <div className="flex items-center gap-1">
-            {canEdit &&
-              (() => {
-                const removedCount = Object.keys(
-                  game.midGameRemovals || {},
-                ).length;
-                return (
-                  <>
-                    <button
-                      onClick={() => setShowRemoveModal(true)}
-                      className={`relative min-w-[48px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors ${
-                        removedCount > 0
-                          ? "text-loss bg-loss-bg hover:bg-loss-bg"
-                          : "text-ink-2 hover:bg-loss-bg hover:text-loss"
-                      }`}
-                      aria-label={
-                        removedCount > 0
-                          ? `${removedCount} player${
-                              removedCount === 1 ? "" : "s"
-                            } out — remove another`
-                          : "Remove a player (injured / ill / left)"
-                      }
-                      title={
-                        removedCount > 0
-                          ? `${removedCount} out of game — tap to manage`
-                          : "Mark a player out for the rest of the game"
-                      }
-                    >
-                      <Icons.Alert className="w-5 h-5" />
-                      <span className="text-[10px] font-black uppercase tracking-wider">
-                        Out
+            {(() => {
+              const removedCount = Object.keys(
+                game.midGameRemovals || {},
+              ).length;
+              return (
+                <>
+                  <button
+                    onClick={() => setShowRemoveModal(true)}
+                    className={`relative min-w-[48px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors ${
+                      removedCount > 0
+                        ? "text-loss bg-loss-bg hover:bg-loss-bg"
+                        : "text-ink-2 hover:bg-loss-bg hover:text-loss"
+                    }`}
+                    aria-label={
+                      removedCount > 0
+                        ? `${removedCount} player${
+                            removedCount === 1 ? "" : "s"
+                          } out — remove another`
+                        : "Remove a player (injured / ill / left)"
+                    }
+                    title={
+                      removedCount > 0
+                        ? `${removedCount} out of game — tap to manage`
+                        : "Mark a player out for the rest of the game"
+                    }
+                  >
+                    <Icons.Alert className="w-5 h-5" />
+                    <span className="text-[10px] font-black uppercase tracking-wider">
+                      Out
+                    </span>
+                    {removedCount > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-loss text-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums">
+                        {removedCount}
                       </span>
-                      {removedCount > 0 && (
-                        <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-loss text-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums">
-                          {removedCount}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      onClick={undo}
-                      disabled={inGameUndoStack.length === 0}
-                      className="min-w-[48px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-ink-2 hover:bg-surface-2 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                      aria-label="Undo last swap"
-                    >
-                      <Icons.Undo className="w-5 h-5" />
-                      <span className="text-[10px] font-black uppercase tracking-wider">
-                        Undo
-                      </span>
-                    </button>
-                  </>
-                );
-              })()}
+                    )}
+                  </button>
+                  <button
+                    onClick={undo}
+                    disabled={inGameUndoStack.length === 0}
+                    className="min-w-[48px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-ink-2 hover:bg-surface-2 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                    aria-label="Undo last swap"
+                  >
+                    <Icons.Undo className="w-5 h-5" />
+                    <span className="text-[10px] font-black uppercase tracking-wider">
+                      Undo
+                    </span>
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
-        {!canEdit && (
-          <div className="px-4 py-2 bg-warn-bg border-t border-line text-center text-[11px] font-black uppercase tracking-widest text-warnfg">
-            View only — head coach controls lineup changes
-          </div>
-        )}
         {/* In-game covers the app header, so its save status shows here —
             exactly where signal is worst. */}
         {syncStatus && (
@@ -934,7 +905,7 @@ export const InGameView = memo(() => {
             <SyncStatusPill syncStatus={syncStatus} />
           </div>
         )}
-        {showScoreEditor && canEdit && (
+        {showScoreEditor && (
           <div className="px-4 py-3 bg-app border-t border-line flex items-center justify-center gap-3">
             {[
               { key: "team", label: "Us", value: game.teamScore ?? 0 },
@@ -1032,249 +1003,245 @@ export const InGameView = memo(() => {
         </div>
 
         {/* Available Pitchers — eligibility status + who's been used this game.
-            Only shown for kid-pitch divisions (machine pitch has no pitch counts).
-            Hidden for assistants — they don't manage the pitching staff. */}
-        {canEdit &&
-          (() => {
-            const fmt = game.pitchingFormat || team.pitchingFormat || "";
-            if (fmt.toLowerCase().includes("machine")) return null;
-            const ageGroup = game.teamAge || team.teamAge;
+            Only shown for kid-pitch divisions (machine pitch has no pitch counts). */}
+        {(() => {
+          const fmt = game.pitchingFormat || team.pitchingFormat || "";
+          if (fmt.toLowerCase().includes("machine")) return null;
+          const ageGroup = game.teamAge || team.teamAge;
 
-            // Pitchers used in this game so far (anyone at P through current inning)
-            const usedPitcherIds = new Set();
-            const usedPitcherList = [];
-            for (let i = 0; i <= currentInning; i++) {
-              const pitcher = liveLineup[i]?.P;
-              if (pitcher && !usedPitcherIds.has(pitcher.id)) {
-                usedPitcherIds.add(pitcher.id);
-                usedPitcherList.push({ player: pitcher, firstInning: i + 1 });
-              }
+          // Pitchers used in this game so far (anyone at P through current inning)
+          const usedPitcherIds = new Set();
+          const usedPitcherList = [];
+          for (let i = 0; i <= currentInning; i++) {
+            const pitcher = liveLineup[i]?.P;
+            if (pitcher && !usedPitcherIds.has(pitcher.id)) {
+              usedPitcherIds.add(pitcher.id);
+              usedPitcherList.push({ player: pitcher, firstInning: i + 1 });
             }
-            // Dead-arm rule at the UI (Phase A closes this in the engine, this
-            // closes the coach-override door): an arm already used AND relieved
-            // this game is done pitching — it must never be offered for a
-            // one-tap re-pin, and its Used row explains why it's not coming
-            // back. The current arm (latest inning's P) stays on the mound.
-            const relievedIds = relievedArmIds(liveLineup, currentInning);
-            // Available pool: present players not yet used, eligible by rest rules
-            // Local date, not UTC: an evening game is already "tomorrow"
-            // in UTC, which would read every arm's rest a day long.
-            const targetDate = game.date || dateToIsoLocal(new Date());
-            const presentPlayers = team.players.filter(
-              (p: any) =>
-                game.attendance?.[p.id] !== false &&
-                !usedPitcherIds.has(p.id) &&
-                // Subs are only arms for their own tournament's games.
-                playsGame(p, game.id, team.tournaments) &&
-                // Defensive: relieved arms are a subset of used arms above,
-                // but keep the dead-arm exclusion explicit so a refactor of
-                // the used scan can't silently reopen the override gap.
-                !relievedIds.has(p.id),
-            );
-            // Eligibility (rest rules + age pitch limit) lives in the engine —
-            // use it directly so this view can't drift from the canonical rules.
-            // Also drop kids who can't pitch today on dual-role grounds (slated
-            // to catch this game, or caught earlier the same day).
-            //
-            // The budget is per DATE, and THIS game's own logged outing is
-            // excluded: on the back half of a doubleheader a kid who threw in
-            // game 1 is still an arm here, carrying whatever the day's max
-            // leaves him. He drops off only when that remainder hits zero.
-            const pitchRules = resolvePitchRuleSet(team);
-            const dayBudget = (p: any) =>
-              pitchBudgetFor(p.pitching, targetDate, ageGroup, pitchRules, {
-                excludeGameId: game.id,
-              });
-            const availablePitchers = presentPlayers.filter(
-              (p: any) => dayBudget(p).eligible && canPitchDual(p.id),
-            );
-            // Advisory only: an arm penciled into a LATER game — a stored
-            // tournament's plan OR a standalone game's week-planner plan —
-            // stays selectable; using them now just burns tomorrow's plan,
-            // and the coach should see that at the decision moment. The
-            // tournaments toggle only hides the stored-tournament layer
-            // (standalone game.pitchPlan is written by the always-available
-            // week planner), so the lookup itself always runs.
-            const laterPlannedFor = (playerId: string) =>
-              laterPlannedGamesForPlayer(
-                featureEnabled(team, "tournaments") ? team.tournaments : [],
-                team.games,
-                playerId,
-                game.id,
-              )[0];
+          }
+          // Dead-arm rule at the UI (Phase A closes this in the engine, this
+          // closes the coach-override door): an arm already used AND relieved
+          // this game is done pitching — it must never be offered for a
+          // one-tap re-pin, and its Used row explains why it's not coming
+          // back. The current arm (latest inning's P) stays on the mound.
+          const relievedIds = relievedArmIds(liveLineup, currentInning);
+          // Available pool: present players not yet used, eligible by rest rules
+          // Local date, not UTC: an evening game is already "tomorrow"
+          // in UTC, which would read every arm's rest a day long.
+          const targetDate = game.date || dateToIsoLocal(new Date());
+          const presentPlayers = team.players.filter(
+            (p: any) =>
+              game.attendance?.[p.id] !== false &&
+              !usedPitcherIds.has(p.id) &&
+              // Subs are only arms for their own tournament's games.
+              playsGame(p, game.id, team.tournaments) &&
+              // Defensive: relieved arms are a subset of used arms above,
+              // but keep the dead-arm exclusion explicit so a refactor of
+              // the used scan can't silently reopen the override gap.
+              !relievedIds.has(p.id),
+          );
+          // Eligibility (rest rules + age pitch limit) lives in the engine —
+          // use it directly so this view can't drift from the canonical rules.
+          // Also drop kids who can't pitch today on dual-role grounds (slated
+          // to catch this game, or caught earlier the same day).
+          //
+          // The budget is per DATE, and THIS game's own logged outing is
+          // excluded: on the back half of a doubleheader a kid who threw in
+          // game 1 is still an arm here, carrying whatever the day's max
+          // leaves him. He drops off only when that remainder hits zero.
+          const pitchRules = resolvePitchRuleSet(team);
+          const dayBudget = (p: any) =>
+            pitchBudgetFor(p.pitching, targetDate, ageGroup, pitchRules, {
+              excludeGameId: game.id,
+            });
+          const availablePitchers = presentPlayers.filter(
+            (p: any) => dayBudget(p).eligible && canPitchDual(p.id),
+          );
+          // Advisory only: an arm penciled into a LATER game — a stored
+          // tournament's plan OR a standalone game's week-planner plan —
+          // stays selectable; using them now just burns tomorrow's plan,
+          // and the coach should see that at the decision moment. The
+          // tournaments toggle only hides the stored-tournament layer
+          // (standalone game.pitchPlan is written by the always-available
+          // week planner), so the lookup itself always runs.
+          const laterPlannedFor = (playerId: string) =>
+            laterPlannedGamesForPlayer(
+              featureEnabled(team, "tournaments") ? team.tournaments : [],
+              team.games,
+              playerId,
+              game.id,
+            )[0];
 
-            return (
-              <div className="bg-warn-bg border border-line rounded-xl p-3 mb-3">
-                <div className="text-[10px] font-extrabold uppercase tracking-widest text-warnfg mb-2 flex items-center gap-1.5">
-                  <Icons.Pitch className="w-3.5 h-3.5" />
-                  Pitchers
-                </div>
-                {usedPitcherList.length > 0 && (
-                  <div className="mb-2">
-                    <div className="text-[9px] font-bold uppercase tracking-widest text-warnfg mb-1">
-                      Used This Game
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {usedPitcherList.map(({ player, firstInning }) => {
-                        const relieved = relievedIds.has(player.id);
-                        const count = pitchesThisGame(player.id);
-                        // Today's budget minus THIS game's live count (the
-                        // budget itself excludes this game's logged outing).
-                        const rp = rosterById.get(player.id);
-                        const budget = rp ? dayBudget(rp) : null;
-                        const left =
-                          budget && Number.isFinite(budget.remaining)
-                            ? budget.remaining - count
-                            : null;
-                        const leftTone =
-                          left == null
-                            ? "text-ink-3"
-                            : left <= 0
-                              ? "text-loss"
-                              : left <= 10
-                                ? "text-warnfg"
-                                : "text-ink-3";
-                        return (
-                          <div
-                            key={player.id}
-                            className={`flex items-center gap-2 bg-surface border border-line rounded-md px-2 py-1.5 ${
-                              relieved ? "opacity-70" : ""
-                            }`}
-                          >
-                            <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className={`text-[12px] font-bold truncate ${
-                                  relieved ? "text-ink-3" : "text-ink"
-                                }`}
-                              >
-                                {player.name}
-                              </span>
-                              <span className="text-ink-3 text-[10px] font-medium shrink-0">
-                                (Inn {firstInning})
-                              </span>
-                              {relieved && (
-                                <span className="text-[10px] font-black uppercase tracking-widest text-loss shrink-0">
-                                  Relieved — done for this game
-                                </span>
-                              )}
-                              {left != null && (
-                                <span
-                                  className={`basis-full text-[11px] font-bold tabular-nums ${leftTone}`}
-                                >
-                                  {left <= 0
-                                    ? "At today's pitch limit"
-                                    : `${left} left today`}
-                                </span>
-                              )}
-                            </div>
-                            {/* Live pitch count — taps save to this game's
-                                outing in the arm-care log. */}
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => adjustPitches(player.id, -1)}
-                                disabled={count <= 0}
-                                className="tap w-10 h-10 rounded-lg bg-surface-2 text-ink font-black text-lg disabled:opacity-30"
-                                aria-label={`One fewer pitch for ${player.name}`}
-                              >
-                                −
-                              </button>
-                              <span
-                                className="min-w-[2.5rem] text-center text-lg font-black tabular-nums text-ink"
-                                aria-label={`${player.name}: ${count} pitches this game`}
-                              >
-                                {count}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => adjustPitches(player.id, 1)}
-                                className="tap w-10 h-10 rounded-lg text-white font-black text-base"
-                                style={{ backgroundColor: primaryColor }}
-                                aria-label={`One more pitch for ${player.name}`}
-                              >
-                                +1
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => adjustPitches(player.id, 5)}
-                                className="tap w-10 h-10 rounded-lg text-white font-black text-base"
-                                style={{ backgroundColor: primaryColor }}
-                                aria-label={`Five more pitches for ${player.name}`}
-                              >
-                                +5
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {relievedIds.size > 0 && (
-                      <div className="text-[10px] text-ink-3 font-medium mt-1.5 leading-snug">
-                        A pulled arm can't return to the mound this game
-                        (one-pitcher rule), so relieved pitchers aren't offered
-                        below.
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div>
+          return (
+            <div className="bg-warn-bg border border-line rounded-xl p-3 mb-3">
+              <div className="text-[10px] font-extrabold uppercase tracking-widest text-warnfg mb-2 flex items-center gap-1.5">
+                <Icons.Pitch className="w-3.5 h-3.5" />
+                Pitchers
+              </div>
+              {usedPitcherList.length > 0 && (
+                <div className="mb-2">
                   <div className="text-[9px] font-bold uppercase tracking-widest text-warnfg mb-1">
-                    Available ({availablePitchers.length})
+                    Used This Game
                   </div>
-                  {availablePitchers.length === 0 ? (
-                    <div className="text-[11px] text-ink-3 italic font-medium">
-                      No eligible pitchers remaining
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {availablePitchers.map((player: any) => {
-                        const later = laterPlannedFor(player.id);
-                        // Pitches this kid already threw earlier TODAY (an
-                        // earlier game the same date) — what's left of the
-                        // daily max is all he has for this one.
-                        const budget = dayBudget(player);
-                        return (
-                          <button
-                            key={player.id}
-                            type="button"
-                            onClick={() => assignPitcher(player.id)}
-                            title={
-                              later
-                                ? `${player.name} is planned to pitch ${
-                                    later.opponent
-                                      ? `vs ${later.opponent} `
-                                      : ""
-                                  }${formatGameDateDisplay(later.date)} — pitching now may burn that plan`
-                                : budget.thrownToday > 0
-                                  ? `${player.name} threw ${budget.thrownToday} earlier today — ${budget.remaining} of the ${budget.dailyMax}-pitch daily max left`
-                                  : `Make ${player.name} the pitcher for inning ${
-                                      currentInning + 1
-                                    }`
-                            }
-                            className="text-[11px] font-bold text-win bg-surface border border-line rounded-md px-2 py-1 hover:bg-win-bg hover:border-line-strong active:scale-[0.97] transition-all cursor-pointer"
-                          >
-                            {player.name}
-                            {budget.thrownToday > 0 && (
-                              <span className="text-ink-3 font-black tabular-nums">
-                                {" "}
-                                · {budget.remaining} left
+                  <div className="flex flex-col gap-1.5">
+                    {usedPitcherList.map(({ player, firstInning }) => {
+                      const relieved = relievedIds.has(player.id);
+                      const count = pitchesThisGame(player.id);
+                      // Today's budget minus THIS game's live count (the
+                      // budget itself excludes this game's logged outing).
+                      const rp = rosterById.get(player.id);
+                      const budget = rp ? dayBudget(rp) : null;
+                      const left =
+                        budget && Number.isFinite(budget.remaining)
+                          ? budget.remaining - count
+                          : null;
+                      const leftTone =
+                        left == null
+                          ? "text-ink-3"
+                          : left <= 0
+                            ? "text-loss"
+                            : left <= 10
+                              ? "text-warnfg"
+                              : "text-ink-3";
+                      return (
+                        <div
+                          key={player.id}
+                          className={`flex items-center gap-2 bg-surface border border-line rounded-md px-2 py-1.5 ${
+                            relieved ? "opacity-70" : ""
+                          }`}
+                        >
+                          <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`text-[12px] font-bold truncate ${
+                                relieved ? "text-ink-3" : "text-ink"
+                              }`}
+                            >
+                              {player.name}
+                            </span>
+                            <span className="text-ink-3 text-[10px] font-medium shrink-0">
+                              (Inn {firstInning})
+                            </span>
+                            {relieved && (
+                              <span className="text-[10px] font-black uppercase tracking-widest text-loss shrink-0">
+                                Relieved — done for this game
                               </span>
                             )}
-                            {later && (
-                              <span className="text-warnfg font-black">
-                                {" "}
-                                · planned {formatGameDateDisplay(later.date)}
+                            {left != null && (
+                              <span
+                                className={`basis-full text-[11px] font-bold tabular-nums ${leftTone}`}
+                              >
+                                {left <= 0
+                                  ? "At today's pitch limit"
+                                  : `${left} left today`}
                               </span>
                             )}
-                          </button>
-                        );
-                      })}
+                          </div>
+                          {/* Live pitch count — taps save to this game's
+                                outing in the arm-care log. */}
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => adjustPitches(player.id, -1)}
+                              disabled={count <= 0}
+                              className="tap w-10 h-10 rounded-lg bg-surface-2 text-ink font-black text-lg disabled:opacity-30"
+                              aria-label={`One fewer pitch for ${player.name}`}
+                            >
+                              −
+                            </button>
+                            <span
+                              className="min-w-[2.5rem] text-center text-lg font-black tabular-nums text-ink"
+                              aria-label={`${player.name}: ${count} pitches this game`}
+                            >
+                              {count}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => adjustPitches(player.id, 1)}
+                              className="tap w-10 h-10 rounded-lg text-white font-black text-base"
+                              style={{ backgroundColor: primaryColor }}
+                              aria-label={`One more pitch for ${player.name}`}
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustPitches(player.id, 5)}
+                              className="tap w-10 h-10 rounded-lg text-white font-black text-base"
+                              style={{ backgroundColor: primaryColor }}
+                              aria-label={`Five more pitches for ${player.name}`}
+                            >
+                              +5
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {relievedIds.size > 0 && (
+                    <div className="text-[10px] text-ink-3 font-medium mt-1.5 leading-snug">
+                      A pulled arm can't return to the mound this game
+                      (one-pitcher rule), so relieved pitchers aren't offered
+                      below.
                     </div>
                   )}
                 </div>
+              )}
+              <div>
+                <div className="text-[9px] font-bold uppercase tracking-widest text-warnfg mb-1">
+                  Available ({availablePitchers.length})
+                </div>
+                {availablePitchers.length === 0 ? (
+                  <div className="text-[11px] text-ink-3 italic font-medium">
+                    No eligible pitchers remaining
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {availablePitchers.map((player: any) => {
+                      const later = laterPlannedFor(player.id);
+                      // Pitches this kid already threw earlier TODAY (an
+                      // earlier game the same date) — what's left of the
+                      // daily max is all he has for this one.
+                      const budget = dayBudget(player);
+                      return (
+                        <button
+                          key={player.id}
+                          type="button"
+                          onClick={() => assignPitcher(player.id)}
+                          title={
+                            later
+                              ? `${player.name} is planned to pitch ${
+                                  later.opponent ? `vs ${later.opponent} ` : ""
+                                }${formatGameDateDisplay(later.date)} — pitching now may burn that plan`
+                              : budget.thrownToday > 0
+                                ? `${player.name} threw ${budget.thrownToday} earlier today — ${budget.remaining} of the ${budget.dailyMax}-pitch daily max left`
+                                : `Make ${player.name} the pitcher for inning ${
+                                    currentInning + 1
+                                  }`
+                          }
+                          className="text-[11px] font-bold text-win bg-surface border border-line rounded-md px-2 py-1 hover:bg-win-bg hover:border-line-strong active:scale-[0.97] transition-all cursor-pointer"
+                        >
+                          {player.name}
+                          {budget.thrownToday > 0 && (
+                            <span className="text-ink-3 font-black tabular-nums">
+                              {" "}
+                              · {budget.remaining} left
+                            </span>
+                          )}
+                          {later && (
+                            <span className="text-warnfg font-black">
+                              {" "}
+                              · planned {formatGameDateDisplay(later.date)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            );
-          })()}
+            </div>
+          );
+        })()}
 
         {/* End Game + Share row */}
         <div className="flex gap-2">
@@ -1292,16 +1259,13 @@ export const InGameView = memo(() => {
           >
             <Icons.Link className="w-4 h-4" /> Share
           </button>
-          {canEdit && (
-            <button
-              onClick={() => navigate(`/schedule/game/${game.id}/final`)}
-              className="tap-h flex-1 py-3 text-xs font-black uppercase tracking-widest rounded-xl shadow-md transition-transform hover:-translate-y-0.5 flex items-center justify-center gap-2"
-              style={{ backgroundColor: primaryColor, color: tertiaryColor }}
-            >
-              <Icons.FileText className="w-4 h-4" /> End Game / Enter Final
-              Score
-            </button>
-          )}
+          <button
+            onClick={() => navigate(`/schedule/game/${game.id}/final`)}
+            className="tap-h flex-1 py-3 text-xs font-black uppercase tracking-widest rounded-xl shadow-md transition-transform hover:-translate-y-0.5 flex items-center justify-center gap-2"
+            style={{ backgroundColor: primaryColor, color: tertiaryColor }}
+          >
+            <Icons.FileText className="w-4 h-4" /> End Game / Enter Final Score
+          </button>
         </div>
       </div>
 

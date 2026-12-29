@@ -14,16 +14,6 @@ import { TOGGLEABLE_FEATURES } from "../constants/features";
 import { PLAYING_TIME_MODES } from "../constants/ui";
 import { Icons } from "../icons";
 
-// Tabs an assistant coach can never reach — a CTA into one of these is only
-// valid on a topic that's hidden from assistants (headOnly).
-const HEAD_ONLY_TABS = new Set([
-  "settings",
-  "finances",
-  "interest",
-  "playerInfo",
-  "availability",
-]);
-
 describe("help content integrity", () => {
   it("has unique topic ids", () => {
     const ids = HELP_TOPICS.map((t) => t.id);
@@ -70,13 +60,6 @@ describe("help content integrity", () => {
       expect(featureIds.has(t.featureId), `${t.id} → "${t.featureId}"`).toBe(
         true,
       );
-    }
-  });
-
-  it("a CTA into a head-only tab requires headOnly on the topic", () => {
-    for (const t of HELP_TOPICS) {
-      if (!t.cta || !HEAD_ONLY_TABS.has(t.cta.tab)) continue;
-      expect(t.headOnly, `${t.id} → cta into "${t.cta.tab}"`).toBe(true);
     }
   });
 
@@ -128,41 +111,24 @@ describe("help content integrity", () => {
 });
 
 describe("visibleHelpTopics", () => {
-  it("shows everything to a head coach with all features on", () => {
-    expect(visibleHelpTopics(null, "head")).toEqual(HELP_TOPICS);
-    expect(visibleHelpTopics({ disabledFeatures: [] }, null)).toEqual(
-      HELP_TOPICS,
-    );
-  });
-
-  it("hides headOnly topics from assistants", () => {
-    const visible = visibleHelpTopics(null, "assistant");
-    expect(visible.some((t) => t.headOnly)).toBe(false);
-    // Non-headOnly topics survive untouched, in order.
-    expect(visible).toEqual(HELP_TOPICS.filter((t) => !t.headOnly));
-    // Sanity: the fixture actually exercises the gate.
-    expect(visible.length).toBeLessThan(HELP_TOPICS.length);
+  it("shows everything with all features on", () => {
+    expect(visibleHelpTopics(null)).toEqual(HELP_TOPICS);
+    expect(visibleHelpTopics({ disabledFeatures: [] })).toEqual(HELP_TOPICS);
   });
 
   it("hides a feature's topics when the team disabled it", () => {
     const team = { disabledFeatures: ["finances", "stats"] };
-    const visible = visibleHelpTopics(team, "head");
+    const visible = visibleHelpTopics(team);
     expect(
       visible.some(
         (t) => t.featureId === "finances" || t.featureId === "stats",
       ),
     ).toBe(false);
-    // Other feature-gated topics are unaffected.
+    // Other feature-gated topics are unaffected, and so are ungated ones,
+    // in order.
     expect(visible.some((t) => t.featureId === "tryouts")).toBe(true);
-  });
-
-  it("applies both gates at once", () => {
-    const visible = visibleHelpTopics(
-      { disabledFeatures: ["practices"] },
-      "assistant",
-    );
-    expect(visible.some((t) => t.headOnly || t.featureId === "practices")).toBe(
-      false,
+    expect(visible.filter((t) => !t.featureId)).toEqual(
+      HELP_TOPICS.filter((t) => !t.featureId),
     );
   });
 });
@@ -185,7 +151,7 @@ describe("playing-time help", () => {
 
   it("drops the playing-time report article when Playing Time Tracking is off", () => {
     const ids = (team: { disabledFeatures?: string[] }) =>
-      visibleHelpTopics(team, "head").map((t) => t.id);
+      visibleHelpTopics(team).map((t) => t.id);
     expect(ids({})).toContain("bench-equity-variety");
     const off = ids({ disabledFeatures: ["playingTime"] });
     expect(off).not.toContain("bench-equity-variety");

@@ -278,9 +278,9 @@ export interface Game {
   // other changes don't undo it). See InGameView + the engine's
   // stickyOverridesById.
   manualLocks?: Record<string, string>;
-  // The inning In-Game mode is on (0-based), saved as the head coach steps
-  // through the game so reopening resumes there and an assistant's view
-  // follows along. Absent = not started.
+  // The inning In-Game mode is on (0-based), saved as the coach steps through
+  // the game so reopening resumes there, on this device or another. Absent =
+  // not started.
   liveInning?: number;
   attendance?: Record<PlayerId, boolean>;
   gameType?: GameType;
@@ -503,11 +503,10 @@ export interface Practice {
   status?: "scheduled" | "cancelled";
 }
 
-// Objective showcase measurements recorded at a tryout station. SHARED and
-// DEFINITIVE: they live on the signup itself (not inside any coach's grade
-// map), so whichever coach runs the radar gun / stopwatch, every evaluator
-// sees the same numbers and they are exempt from head-vs-assistant grade
-// weighting. All optional — an unrecorded station never penalizes a player.
+// Objective showcase measurements recorded at a tryout station. DEFINITIVE:
+// they live on the signup itself (not inside a grade map) and override the
+// subjective grades for their categories. All optional — an unrecorded
+// station never penalizes a player.
 export interface TryoutMeasurements {
   pitchMph?: number; // top fastball, radar
   runToFirstSec?: number; // home-to-first over the age's basepath
@@ -549,7 +548,7 @@ export interface TryoutSignup {
   // player's first club-fee payment.
   depositPaid?: boolean;
   depositPaidAt?: string;
-  // Attendance + check-in fields (set by the HC at tryouts).
+  // Attendance + check-in fields (set by the coach at tryouts).
   // present === true → showed up; false → no-show (eligible for bulk
   // delete via the End Tryout flow). Missing → not yet marked.
   present?: boolean;
@@ -561,7 +560,7 @@ export interface TryoutSignup {
 
 // Year-round "I might want to try out" interest. Separate collection
 // from TryoutSignup so a coach can collect interest leads without
-// tryouts being open. The HC can later convert one of these into a
+// tryouts being open. The coach can later convert one of these into a
 // real TryoutSignup when tryouts open.
 export interface InterestSignup {
   id: string;
@@ -662,7 +661,8 @@ export interface AvailabilitySubmission {
 }
 
 export interface TryoutSessionEvaluatorGrades {
-  coachRole?: "Head" | "Assistant";
+  // "Head" on everything the app writes. Not read for scoring.
+  coachRole?: string;
   evaluatorId?: string;
   evaluatorName?: string;
   grades?: Record<string, GradeMap>;
@@ -758,7 +758,7 @@ export interface Team {
   tryoutsOpen?: boolean;
   tryoutsPhase?: "open" | "intake_closed" | "completed";
   rosterCap?: number;
-  // Head coach has finalized the roster: the add-player form blocks new adds
+  // The coach has finalized the roster: the add-player form blocks new adds
   // until unlocked (absent/false = open). Enforced in the UI, not the mutation,
   // so season-advance promotions and imports are unaffected.
   rosterLocked?: boolean;
@@ -776,10 +776,6 @@ export interface Team {
   // the standing share link; the coach client auto-merges confident matches
   // onto player.absences from the Availability tab.
   availabilitySubmissions?: AvailabilitySubmission[];
-  // Persistent team join code. 6-char uppercase alphanumeric. Anyone
-  // who has the code can join the team as an assistant coach. The HC
-  // can regenerate it (rotating all existing codes) from Settings.
-  joinCode?: string;
 
   // ----- Season / game configuration (mirrors DEFAULT_TEAM_DATA) -----
   currentSeason?: string;
@@ -808,8 +804,6 @@ export interface Team {
   // ----- Evaluations -----
   evaluationEvents?: EvaluationEvent[];
   evalSchemaVersion?: number;
-  lastEvalEmailedAt?: string;
-  emailEvalRemindersDisabled?: boolean;
   // Per-team eval category configuration (see src/utils/evalCategories.ts for
   // the resolution rules and the back-compat contract). Both fields absent =
   // the stock catalog, byte-for-byte.
@@ -821,11 +815,11 @@ export interface Team {
   // stat surface. Defaults to "rich".
   statDisplay?: "rich" | "stripped";
 
-  // ----- Membership / ownership (mirrors firestore.rules) -----
+  // ----- Ownership (mirrors firestore.rules) -----
+  // A team has one coach. `members` only ever lists that coach; it exists
+  // because the team list is found by querying it. See utils/teamAccess.ts.
   ownerId?: string;
   members?: string[];
-  coachRoles?: Record<string, string>;
-  coachContacts?: Array<{ id?: string; name?: string; email?: string }>;
 
   // Where the team plays, as "City, ST" or a ZIP (Settings → Team). The
   // game-day forecast is looked up here when a game's location is a field
@@ -834,14 +828,14 @@ export interface Team {
 
   // ----- Tryouts config -----
   tryoutDates?: string[];
-  // Head coach's phone, captured in Settings purely so recruiting/offer
+  // The coach's phone, captured in Settings purely so recruiting/offer
   // letters can fill in "call me at …". Never shown publicly.
   headCoachPhone?: string;
   // Coach's Venmo for deposit collection on offer letters. Account name (e.g.
   // "@CoachVenmo") + an explicit deep link. Settings → Tryouts; never public.
   coachVenmoAccountName?: string;
   coachVenmoLink?: string;
-  // The head coach's own wording for the letters families get (offers,
+  // The coach's own wording for the letters families get (offers,
   // returning, not-returning, tryout decline, tryout invite), keyed by letter
   // kind; a kind with no entry uses the built-in letter. Uses [Field] blanks
   // filled per family — see src/constants/offerLetters.ts. Head-only (rules):
@@ -1236,8 +1230,6 @@ export interface ConfirmContextValue {
   promptText: (opts: PromptTextOptions) => Promise<string | null>;
 }
 
-export type CoachRole = "head" | "assistant";
-
 // The Team/UI providers expose large bags of state, setters, and command
 // functions (see App.tsx). The most-used fields are typed here; the long tail
 // of command functions / setters stays permissive via the `any` index
@@ -1247,8 +1239,6 @@ export interface TeamContextValue {
   // signature — promoting it to `Team` is a dedicated follow-up because the
   // optional/unknown fields ripple into every consumer. The API surface
   // below is the high-value, low-cascade tightening.
-  currentRole: CoachRole;
-  realRole: CoachRole;
   updateTeam: (patch: Partial<Team>) => void;
   // Concurrency-safe finance mutations (narrow per-op Firestore writes
   // instead of whole-object merges) — see src/utils/financeUpdates.ts.
@@ -1269,6 +1259,22 @@ export interface TeamContextValue {
     leagueRuleSet?: "NKB" | "USSSA",
     setup?: { teamAge?: string; pitchingFormat?: string },
   ) => void | Promise<any>;
+  // Save the coach's tryout grades — for one signup, or for several in one
+  // write. Typed so a stale extra argument is a compile error rather than
+  // being read as the date. A tryout grade carries more than the 1–5 scores
+  // (notes, suggested positions, measurements), so it is not a GradeMap.
+  saveTryoutEvaluation?: (
+    signupId: string,
+    grades: Record<string, unknown>,
+    date?: string,
+  ) => void;
+  saveTryoutEvaluations?: (
+    entries: Array<{
+      signupId: string;
+      grades: Record<string, unknown>;
+      date?: string;
+    }>,
+  ) => void;
   // Whether the active team's games / players list has been DELIVERED (its
   // subcollection and the team doc have both reported in). Until then the
   // list is empty or partial, so a by-id lookup that comes back empty means
@@ -1351,7 +1357,8 @@ export interface EvaluationEvent {
   // Wall-clock creation stamp (ms). Tiebreaker for "latest round" sorts when
   // two rounds share a date; absent on rounds saved before it existed.
   createdAt?: number;
-  coachRole?: "Head" | "Assistant";
+  // Always "Head": every round is the coach's.
+  coachRole?: "Head";
   evaluatorId?: string;
   label?: string;
   grades?: Record<string, GradeMap>;

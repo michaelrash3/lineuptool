@@ -23,7 +23,7 @@ interface ImportPayload {
 // the app-wide modals→pages rule; the CSV is
 // parsed in Settings, which navigates here with the rows as state.
 export const PastSeasonImportPage = memo(() => {
-  const { team, bulkAddPastSeasons, currentRole } = useTeam();
+  const { team, bulkAddPastSeasons } = useTeam();
   const toast = useToast();
   const location = useLocation();
   const back = useBackOrFallback("/settings");
@@ -40,9 +40,6 @@ export const PastSeasonImportPage = memo(() => {
 
   if (!payload || !Array.isArray(payload.rows) || payload.rows.length === 0) {
     return <Navigate to="/settings" replace />;
-  }
-  if (currentRole === "assistant") {
-    return <Navigate to="/" replace />;
   }
 
   const { rows } = payload;

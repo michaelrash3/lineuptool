@@ -13,8 +13,7 @@ import {
 } from "../constants/offerLetters";
 
 // Routed recruiting-letter drafts — one page per audience, converted from
-// the offer-letter modal overlays per the app-wide modals→pages rule. All
-// three are head-coach surfaces (they quote money and family contact info).
+// the offer-letter modal overlays per the app-wide modals→pages rule.
 // The URL segment is "letter", not "offer": the same pages also render
 // rejection and not-returning letters, and .../offer/rejection read as a
 // contradiction in the address bar.
@@ -95,15 +94,12 @@ const Shell = ({
 // roster player, opened from the profile's Family Contact section.
 export const RosterLetterPage = memo(() => {
   const { playerId, kind: kindSlug } = useParams();
-  const { team, user, updateFinances, currentRole, playersReady } = useTeam();
+  const { team, user, updateFinances, playersReady } = useTeam();
   const back = useBackOrFallback(playerId ? `/roster/${playerId}` : "/roster");
   const navigate = useNavigate();
   const player = findPlayerByParam(playerId, team.players as any[]);
   const kind = KIND_SLUGS[kindSlug || ""];
-  if (
-    currentRole === "assistant" ||
-    (kind !== "returning" && kind !== "notReturning")
-  ) {
+  if (kind !== "returning" && kind !== "notReturning") {
     return <Navigate to="/roster" replace />;
   }
   if (!player) {
@@ -141,7 +137,6 @@ export const TryoutLetterPage = memo(() => {
     user,
     updateFinances,
     updateTryoutSignup,
-    currentRole,
     signupsReady,
     signupsDenied,
   } = useTeam();
@@ -150,12 +145,9 @@ export const TryoutLetterPage = memo(() => {
   const signups = team.tryoutSignups || [];
   const signup = signups.find((s: any) => s.id === signupId);
   const kind = KIND_SLUGS[kindSlug || ""];
-  // Role and slug are decided by the URL and already-loaded state, so those
-  // redirects stay immediate — only the id lookup has to wait for data.
-  if (
-    currentRole === "assistant" ||
-    (kind !== "newPlayer" && kind !== "rejection")
-  ) {
+  // The slug is decided by the URL, so that redirect stays immediate — only
+  // the id lookup has to wait for data.
+  if (kind !== "newPlayer" && kind !== "rejection") {
     return <Navigate to="/tryouts" replace />;
   }
   if (!signup) {
@@ -192,14 +184,11 @@ export const TryoutLetterPage = memo(() => {
 // lead.
 export const InterestLetterPage = memo(() => {
   const { leadId } = useParams();
-  const { team, user, currentRole, signupsReady, signupsDenied } = useTeam();
+  const { team, user, signupsReady, signupsDenied } = useTeam();
   const back = useBackOrFallback("/interest");
   const navigate = useNavigate();
   const leads = team.interestSignups || [];
   const lead = leads.find((l: any) => l.id === leadId);
-  if (currentRole === "assistant") {
-    return <Navigate to="/interest" replace />;
-  }
   if (!lead) {
     if (signupsReady) return <Navigate to="/interest" replace />;
     if (signupsDenied) return <SignupsBlocked onBack={back} />;

@@ -50,12 +50,12 @@ export const dedupePlayerInfoSubmissions = <T extends Record<string, any>>(
 //
 // The Tryouts Portal is an anonymous-auth surface, but Firestore rules grant
 // read access per *document*, not per field — so letting the portal read the
-// full team doc would expose evaluations, other families' contact info, member
-// UIDs, and the join code. Instead the coach app maintains a sanitized mirror
+// full team doc would expose evaluations, other families' contact info, and
+// member UIDs. Instead the coach app maintains a sanitized mirror
 // doc (artifacts/{appId}/public/data/teamPublic/{teamId}) that the portal reads
 // for branding + tryout config. This projection is the allowlist: only fields
 // listed here ever reach an anonymous reader. Never add roster, schedule,
-// evaluations, signups, members, ownerId, coachRoles, or joinCode.
+// evaluations, signups, members, or ownerId.
 // ----------------------------------------------------------------------------
 
 export interface TryoutDateLink {
@@ -255,15 +255,15 @@ export const formatTryoutSignupLabel = ({
 const tryoutSessionIdForDate = (date: string) =>
   `tryout-${String(date || "undated").replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
-// Tryout grades are saved PER COACH, PER KID as their own leaf in the team
-// doc's `tryoutGradeEntries` map — keyed `${sessionId}__${evaluatorId}` —
-// instead of rewriting the whole tryoutSessions array. A whole-array save
-// from a coach whose copy was a few seconds stale (or offline for an hour)
-// erased everyone else's grades; leaf writes from different coaches (or the
-// same coach on two kids) merge on the server. TeamProvider folds the entries
-// back into tryoutSessions on every snapshot, so every reader still sees the
-// familiar shape. Pure and idempotent (an entry already in a session merges
-// onto it; later updatedAt wins the evaluator metadata).
+// Tryout grades are saved PER KID as their own leaf in the team doc's
+// `tryoutGradeEntries` map — keyed `${sessionId}__${evaluatorId}` — instead
+// of rewriting the whole tryoutSessions array. A whole-array save from a
+// device whose copy was a few seconds stale (or offline for an hour) erased
+// the grades entered since; leaf writes for different kids merge on the
+// server. TeamProvider folds the entries back into tryoutSessions on every
+// snapshot, so every reader still sees the familiar shape. Pure and
+// idempotent (an entry already in a session merges onto it; later updatedAt
+// wins the evaluator metadata).
 export const tryoutGradeEntryKey = (sessionId: string, evaluatorId: string) =>
   `${sessionId}__${evaluatorId}`;
 
@@ -302,7 +302,7 @@ export const foldTryoutGradeEntries = (
       out.push(session);
     }
     const prev = session.gradesByEvaluator[evaluatorId] || {
-      coachRole: entry.coachRole || "Assistant",
+      coachRole: entry.coachRole,
       evaluatorId,
       grades: {},
     };
@@ -311,7 +311,7 @@ export const foldTryoutGradeEntries = (
       ...prev,
       ...(newer
         ? {
-            coachRole: entry.coachRole || prev.coachRole || "Assistant",
+            coachRole: entry.coachRole || prev.coachRole,
             evaluatorName: entry.evaluatorName ?? prev.evaluatorName,
             updatedAt: entry.updatedAt ?? prev.updatedAt,
           }
@@ -353,7 +353,7 @@ export const normalizeTryoutSessions = (team: any): any[] => {
     };
     const evaluatorKey = e.evaluatorId;
     const evaluator = session.gradesByEvaluator[evaluatorKey] || {
-      coachRole: e.coachRole || "Assistant",
+      coachRole: e.coachRole,
       evaluatorId: e.evaluatorId,
       evaluatorName: e.evaluatorName,
       grades: {},
@@ -371,9 +371,9 @@ export const normalizeTryoutSessions = (team: any): any[] => {
   return [...byId.values()];
 };
 
-// Round every numeric field once, at the very end of a blend (audit finding
-// 3.3 — a single rounding pass). Non-numeric fields (notes, suggestedPositions)
-// pass through untouched.
+// Round every numeric field once, at the very end (audit finding 3.3 — a
+// single rounding pass). Non-numeric fields (notes, suggestedPositions) pass
+// through untouched.
 const roundGrade = (grade: Record<string, any> | null) => {
   if (!grade) return grade;
   const out: Record<string, any> = {};
@@ -382,56 +382,32 @@ const roundGrade = (grade: Record<string, any> | null) => {
   return out;
 };
 
-// ONE session's head/assistant blend for a signup, kept RAW (unrounded) so
-// callers can keep averaging without compounding rounding error. Per-group
-// mean, then a 50/50 head-vs-assistant split — the head's read counts as much
-// as the whole assistant pool (deliberate weighting).
-const rawSessionBlend = (session: any, signupId: string): any | null => {
-  const headGrades: any[] = [];
-  const assistantGrades: any[] = [];
+// ONE session's grade for a signup, kept RAW (unrounded) so callers can keep
+// averaging without compounding rounding error. A session normally holds one
+// set of grades for a kid; when it holds more, each category is their mean
+// and the notes/positions come from the last set carrying them.
+const rawSessionGrade = (session: any, signupId: string): any | null => {
+  const grades: any[] = [];
   for (const eg of Object.values(session?.gradesByEvaluator || {}) as any[]) {
     const g = eg?.grades?.[signupId];
-    if (!g) continue;
-    if (eg.coachRole === "Head") headGrades.push(g);
-    else assistantGrades.push(g);
+    if (g) grades.push(g);
   }
-  const rawAvg = (grades: any[]) => {
-    if (!grades.length) return null;
-    const out: Record<string, any> = {};
-    const keys = new Set<string>();
-    grades.forEach((g) => Object.keys(g || {}).forEach((k) => keys.add(k)));
-    for (const key of keys) {
-      if (key === "notes" || key === "suggestedPositions") {
-        const latest = [...grades].reverse().find((g) => g?.[key]);
-        if (latest) out[key] = latest[key];
-        continue;
-      }
-      const vals = grades
-        .map((g) => g?.[key])
-        .filter((v) => typeof v === "number");
-      if (vals.length) out[key] = vals.reduce((a, b) => a + b, 0) / vals.length;
+  if (!grades.length) return null;
+  const out: Record<string, any> = {};
+  const keys = new Set<string>();
+  grades.forEach((g) => Object.keys(g || {}).forEach((k) => keys.add(k)));
+  for (const key of keys) {
+    if (key === "notes" || key === "suggestedPositions") {
+      const latest = [...grades].reverse().find((g) => g?.[key]);
+      if (latest) out[key] = latest[key];
+      continue;
     }
-    return out;
-  };
-  const head = rawAvg(headGrades);
-  const assistants = rawAvg(assistantGrades);
-  if (head && assistants) {
-    const out: Record<string, any> = {};
-    const keys = new Set([...Object.keys(head), ...Object.keys(assistants)]);
-    for (const key of keys) {
-      if (key === "notes" || key === "suggestedPositions")
-        out[key] = head[key] ?? assistants[key];
-      else {
-        const hv = head[key];
-        const av = assistants[key];
-        if (typeof hv === "number" && typeof av === "number")
-          out[key] = (hv + av) / 2;
-        else out[key] = hv ?? av;
-      }
-    }
-    return out;
+    const vals = grades
+      .map((g) => g?.[key])
+      .filter((v) => typeof v === "number");
+    if (vals.length) out[key] = vals.reduce((a, b) => a + b, 0) / vals.length;
   }
-  return head || assistants;
+  return out;
 };
 
 // The sessions (newest first) where this signup was actually graded.
@@ -458,13 +434,13 @@ export const combinedTryoutGradeForSignup = (
   if (!signupId) return null;
   const session = gradedSessionsFor(sessions, signupId, date)[0];
   if (!session) return null;
-  return roundGrade(rawSessionBlend(session, signupId));
+  return roundGrade(rawSessionGrade(session, signupId));
 };
 
 // The MULTI-TRYOUT fold: a kid graded at several tryout dates gets ONE
-// combined grade — each session's head/assistant blend computed raw, then
-// averaged per category across sessions (every tryout counts equally), with a
-// single final rounding. Notes/positions come from the newest session carrying
+// combined grade — each session's grade computed raw, then averaged per
+// category across sessions (every tryout counts equally), with a single
+// final rounding. Notes/positions come from the newest session carrying
 // them. With one session this degrades exactly to combinedTryoutGradeForSignup.
 export const unifiedTryoutGradeForSignup = (
   sessions: any[] | null | undefined,
@@ -473,69 +449,30 @@ export const unifiedTryoutGradeForSignup = (
   if (!signupId) return null;
   const graded = gradedSessionsFor(sessions, signupId);
   if (graded.length === 0) return null;
-  const blends = graded
-    .map((s) => rawSessionBlend(s, signupId))
+  const perSession = graded
+    .map((s) => rawSessionGrade(s, signupId))
     .filter(Boolean) as Record<string, any>[];
-  if (blends.length === 0) return null;
+  if (perSession.length === 0) return null;
   const out: Record<string, any> = {};
   const keys = new Set<string>();
-  blends.forEach((b) => Object.keys(b).forEach((k) => keys.add(k)));
+  perSession.forEach((b) => Object.keys(b).forEach((k) => keys.add(k)));
   for (const key of keys) {
     if (key === "notes" || key === "suggestedPositions") {
-      // blends[] is newest-first — take the freshest note/position set.
-      const newest = blends.find((b) => b[key]);
+      // perSession[] is newest-first — take the freshest note/position set.
+      const newest = perSession.find((b) => b[key]);
       if (newest) out[key] = newest[key];
       continue;
     }
-    const vals = blends.map((b) => b[key]).filter((v) => typeof v === "number");
+    const vals = perSession
+      .map((b) => b[key])
+      .filter((v) => typeof v === "number");
     if (vals.length) out[key] = vals.reduce((a, b) => a + b, 0) / vals.length;
   }
   return roundGrade(out);
 };
 
-// Every evaluator's saved entry for a signup (optionally scoped to one tryout
-// date), newest session first, heads before assistants within a session. The
-// cross-coach visibility read: at a real tryout each coach works a station
-// and records only what they saw — this shows everyone's numbers to every
-// coach (tryoutSessions live on the shared team doc, so all members can read).
-export interface TryoutEvaluatorEntry {
-  evaluatorId: string;
-  coachRole: string;
-  evaluatorName?: string;
-  date?: string;
-  grade: Record<string, any>;
-}
-
-export const evaluatorEntriesForSignup = (
-  sessions: any[] | null | undefined,
-  signupId: string | null | undefined,
-  date?: string,
-): TryoutEvaluatorEntry[] => {
-  if (!signupId) return [];
-  const out: TryoutEvaluatorEntry[] = [];
-  for (const session of gradedSessionsFor(sessions, signupId, date)) {
-    const entries: TryoutEvaluatorEntry[] = [];
-    for (const eg of Object.values(session.gradesByEvaluator || {}) as any[]) {
-      const grade = eg?.grades?.[signupId];
-      if (!grade) continue;
-      entries.push({
-        evaluatorId: String(eg.evaluatorId || ""),
-        coachRole: eg.coachRole || "Assistant",
-        ...(eg.evaluatorName ? { evaluatorName: eg.evaluatorName } : {}),
-        date: session.date,
-        grade,
-      });
-    }
-    entries.sort(
-      (a, b) =>
-        Number(b.coachRole === "Head") - Number(a.coachRole === "Head") ||
-        (a.evaluatorName || "").localeCompare(b.evaluatorName || ""),
-    );
-    out.push(...entries);
-  }
-  return out;
-};
-
+// The grades one evaluator saved for a signup (optionally scoped to one
+// tryout date) — what the grading form reloads for the signed-in coach.
 export const evaluatorTryoutGradeForSignup = (
   sessions: any[] | null | undefined,
   signupId: string | null | undefined,
@@ -668,14 +605,12 @@ export const applyMissingTryoutNumbers = <
   );
 };
 
-// The full tryout grade for a signup: the subjective HC/AC blend PLUS the
-// measured showcase overlay. Measured stations are DEFINITIVE — a radar gun
-// doesn't care who held it — so measurement-derived grades override the
-// subjective blend for their categories (and are exempt from head-vs-assistant
-// weighting by construction: they live on the signup, not in any evaluator's
-// grade map).
+// The full tryout grade for a signup: the coach's subjective grades PLUS the
+// measured showcase overlay. Measured stations are DEFINITIVE, so
+// measurement-derived grades override the subjective ones for their
+// categories (they live on the signup, not in a grade map).
 //
-// By default the blend UNIFIES every tryout the kid attended (the multi-tryout
+// By default the grade UNIFIES every tryout the kid attended (the multi-tryout
 // fold) — pass an explicit `date` to scope to a single tryout. Returns null
 // only when there is neither a grade nor a measurement.
 export const tryoutGradeWithMeasurements = (
@@ -688,10 +623,10 @@ export const tryoutGradeWithMeasurements = (
   date?: string,
 ): any | null => {
   if (!signup?.id) return null;
-  const blend = date
+  const subjective = date
     ? combinedTryoutGradeForSignup(sessions, signup.id, date)
     : unifiedTryoutGradeForSignup(sessions, signup.id);
   const measured = measurementGrades(signup.measurements, teamAge);
-  if (Object.keys(measured).length === 0) return blend;
-  return { ...(blend || {}), ...measured };
+  if (Object.keys(measured).length === 0) return subjective;
+  return { ...(subjective || {}), ...measured };
 };

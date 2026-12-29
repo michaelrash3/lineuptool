@@ -433,14 +433,10 @@ const PlayerProfile = memo(() => {
     addPastSeason,
     updatePastSeason,
     removePastSeason,
-    currentRole,
     user,
   } = useTeam();
   // The development report and per-stat trends are routed sub-pages
   // (/roster/:playerId/report and /roster/:playerId/trend/:statKey).
-  // Assistants only see this profile in view-only mode: edits, position
-  // restrictions, and private contact info are head-only.
-  const canEdit = currentRole !== "assistant";
   const { viewingPlayerId } = useUI();
   const toast = useToast();
   const {
@@ -742,17 +738,15 @@ const PlayerProfile = memo(() => {
               Athlete Profile
             </p>
             <div className="flex gap-2 flex-wrap">
-              {canEdit && (
-                <span
-                  className="text-[11px] font-extrabold py-1.5 px-3 rounded-lg"
-                  style={{
-                    backgroundColor: secondaryColor,
-                    color: primaryColor,
-                  }}
-                >
-                  P: {player.primaryPosition || "N/A"}
-                </span>
-              )}
+              <span
+                className="text-[11px] font-extrabold py-1.5 px-3 rounded-lg"
+                style={{
+                  backgroundColor: secondaryColor,
+                  color: primaryColor,
+                }}
+              >
+                P: {player.primaryPosition || "N/A"}
+              </span>
               <span className="text-[11px] font-extrabold py-1.5 px-3 rounded-lg bg-surface-2 text-ink">
                 B/T: {player.bats || "R"}/{player.throws || "R"}
               </span>
@@ -778,9 +772,7 @@ const PlayerProfile = memo(() => {
 
         <div className="bg-surface border-b border-line flex-shrink-0">
           <div className="flex overflow-x-auto px-6 sm:px-7 scrollbar-hide">
-            {PROFILE_SECTIONS.filter(
-              (t) => canEdit || (t.id !== "general" && t.id !== "contact"),
-            ).map((t) => (
+            {PROFILE_SECTIONS.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -819,9 +811,7 @@ const PlayerProfile = memo(() => {
           <div className="lg:flex lg:items-start lg:gap-6">
             <div
               data-profile-section="general"
-              className={`p-6 sm:p-7 space-y-6 lg:order-2 lg:w-[26rem] lg:shrink-0 ${
-                canEdit ? "" : "hidden"
-              }`}
+              className="p-6 sm:p-7 space-y-6 lg:order-2 lg:w-[26rem] lg:shrink-0"
             >
               <h3 className="t-h3">General Info</h3>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
@@ -906,8 +896,7 @@ const PlayerProfile = memo(() => {
                       </option>
                     ))}
                   </select>
-                  {canEdit &&
-                    suggestedPrimary &&
+                  {suggestedPrimary &&
                     suggestedPrimary.position !==
                       (player.primaryPosition || "") && (
                       <button
@@ -1071,7 +1060,7 @@ const PlayerProfile = memo(() => {
                 updatePlayer={updatePlayer}
               />
 
-              <DevelopmentPlanCard player={player} canEdit={canEdit} />
+              <DevelopmentPlanCard player={player} />
 
               {pitchingFormat === "Kid Pitch" && (
                 <div className="cc-card p-5">
@@ -1773,9 +1762,7 @@ const PlayerProfile = memo(() => {
 
           <div
             data-profile-section="contact"
-            className={`p-6 sm:p-7 space-y-4 border-t border-line ${
-              canEdit ? "" : "hidden"
-            }`}
+            className="p-6 sm:p-7 space-y-4 border-t border-line"
           >
             <h3 className="t-h3">Contact</h3>
             <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">

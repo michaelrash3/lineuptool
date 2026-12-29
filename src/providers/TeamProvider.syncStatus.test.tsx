@@ -9,7 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 //
 // Original harness notes follow.
 //
-// Coverage for the "another coach changed this game" warning in UIProvider.
+// Coverage for the "this game changed on another device" warning in UIProvider.
 //
 // The warning used to fire on EVERY save. The editor holds whole player
 // objects straight off the engine; persistTeam slims them to
@@ -231,8 +231,8 @@ describe("TeamProvider — save status waits for every write", () => {
   it("stays 'Saving' until the last write in flight lands", async () => {
     await mount();
     const resolvers: Array<() => void> = [];
-    // Hold the TEAM-doc saves open; other writes (the public mirror, the
-    // invite backfill) resolve as usual.
+    // Hold the TEAM-doc saves open; other writes (the public mirror)
+    // resolve as usual.
     (firestore.setDoc as any).mockImplementation((ref: any) =>
       ref?.__path === teamPath("ta")
         ? new Promise<void>((r) => resolvers.push(r))

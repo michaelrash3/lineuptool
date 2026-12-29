@@ -45,7 +45,6 @@ const renderPage = (
     {
       team: {
         team: baseTeam(teamOver),
-        currentRole: "head",
         addTournament,
         ...ctxOver,
       },
@@ -129,11 +128,6 @@ describe("TournamentCreatePage", () => {
     window.history.replaceState({ idx: 0 }, "");
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
-    expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
-  });
-
-  it("redirects assistants to the schedule", () => {
-    renderPage({}, { currentRole: "assistant" });
     expect(screen.getByText("SCHEDULE LIST")).toBeInTheDocument();
   });
 

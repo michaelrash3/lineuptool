@@ -13,11 +13,11 @@ import type { Player } from "../../types";
 
 // /evaluation/compare — any two saved rounds side by side. Converted from
 // the RoundComparisonView overlay per the app-wide modals→pages rule.
-// Needs at least two of the head's own rounds; otherwise (and for
-// assistants) it lands back on the evaluation tab.
+// Needs at least two saved rounds; otherwise it lands back on the evaluation
+// tab.
 export const EvalComparePage = memo(() => {
   const navigate = useNavigate();
-  const { team, user, currentRole } = useTeam();
+  const { team, user } = useTeam();
   const back = useBackOrFallback("/evaluation");
 
   const rounds = useMemo(
@@ -60,7 +60,7 @@ export const EvalComparePage = memo(() => {
     [team.pitchingFormat, categoryConfig],
   );
 
-  if (currentRole === "assistant" || rounds.length < 2) {
+  if (rounds.length < 2) {
     return <Navigate to="/evaluation" replace />;
   }
 

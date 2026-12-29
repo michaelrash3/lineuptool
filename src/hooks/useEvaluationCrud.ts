@@ -13,10 +13,10 @@ import type { EvaluationEvent, ToastContextValue } from "../types";
 // reads the in-progress grades from the UI via the shared uiBridge ref (passed
 // in), so this hook takes that ref alongside the usual persistence deps.
 //
-// Rounds live per-author in the `teams/{teamId}/evalRounds` subcollection (the
-// finding-3.1 fix; see docs/eval-authz-design.md) — every save/delete goes
-// per-doc through the error-propagating saveEvalRound/deleteEvalRound, and the
-// role-scoped subscription in TeamProvider owns teamData.evaluationEvents.
+// Rounds live one doc each in the `teams/{teamId}/evalRounds` subcollection
+// (see docs/eval-authz-design.md) — every save/delete goes per-doc through the
+// error-propagating saveEvalRound/deleteEvalRound, and the subscription in
+// TeamProvider owns teamData.evaluationEvents.
 interface UseEvaluationCrudArgs {
   // Ref to the live team doc — callbacks read teamDataRef.current at call time
   // so they keep a stable identity across Firestore snapshots (same pattern as
@@ -120,8 +120,8 @@ export const useEvaluationCrud = ({
       evaluatorName,
       grades,
     };
-    // Per-doc subcollection writes are inherently concurrency-safe — a
-    // simultaneous save by another coach lands in its own doc.
+    // Each round is its own doc, so a save from another device at the same
+    // moment cannot overwrite this one.
     saveRound(newEvent);
     toast.push({
       kind: "success",
@@ -132,48 +132,8 @@ export const useEvaluationCrud = ({
     return newEvent.id;
   }, [user, teamDataRef, toast, uiBridge, saveRound]);
 
-  // Build an Assistant eval round and persist it. Mirrors saveTeamEvaluation's
-  // upsert behavior — the round is stamped with the calendar due date it
-  // satisfies, and the upsert key uses that same date so a second submission
-  // inside the same window updates the round in place instead of duplicating.
-  const saveAssistantEvaluation = useCallback(
-    (grades: any) => {
-      const teamData = teamDataRef.current;
-      if (!user) return;
-      const roundDate = evalRoundDateForSave();
-      const existing = (teamData.evaluationEvents || []).find(
-        (e: any) =>
-          e.coachRole === "Assistant" &&
-          e.evaluatorId === user.uid &&
-          e.date === roundDate,
-      );
-      if (existing) {
-        saveRound({ ...existing, grades });
-      } else {
-        const newEvent: EvaluationEvent = {
-          id: genId("ev"),
-          date: roundDate,
-          createdAt: Date.now(),
-          coachRole: "Assistant",
-          evaluatorId: user.uid,
-          evaluatorName: coachLastNameOf(user),
-          grades,
-        };
-        // N assistants submitting during a live eval session all land — each
-        // round is its own doc, so nobody's submission can clobber another's.
-        saveRound(newEvent);
-      }
-      toast.push({
-        kind: "success",
-        title: "Submitted to head coach",
-      });
-    },
-    [user, teamDataRef, toast, saveRound],
-  );
-
-  // Drop an evaluation round (any role). HC-callable so the head coach
-  // can clean up rounds entered in error — their own, or any assistant's
-  // submission. Deletes the round's own doc by id.
+  // Drop an evaluation round, so one entered in error can be cleaned up.
+  // Deletes the round's own doc by id.
   const deleteEvaluation = useCallback(
     (roundId: any) => {
       if (!roundId) return;
@@ -188,7 +148,6 @@ export const useEvaluationCrud = ({
 
   return {
     saveTeamEvaluation,
-    saveAssistantEvaluation,
     deleteEvaluation,
   };
 };

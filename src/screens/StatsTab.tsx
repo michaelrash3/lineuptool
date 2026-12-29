@@ -311,16 +311,10 @@ const STATS_VIEW_LABELS: Record<StatsView, string> = {
 };
 
 export const StatsTab = memo(() => {
-  const {
-    team: teamRaw,
-    currentRole,
-    uploadStatsCsv,
-    updateTeamArrays,
-  } = useTeam();
+  const { team: teamRaw, uploadStatsCsv, updateTeamArrays } = useTeam();
   const { confirm } = useConfirm();
   const { openPlayerProfile } = useUI();
   const toast = useToast();
-  const canEdit = currentRole !== "assistant";
   // TeamContextValue.team is intentionally `any` (see types.ts); narrow it to
   // the known Team shape for this screen.
   const team = teamRaw as Team;
@@ -515,9 +509,8 @@ export const StatsTab = memo(() => {
     ]);
   }, [confirm, updateTeamArrays]);
 
-  // Exports — available to assistants too (read-only, unlike import/delete).
-  // CSV mirrors the on-screen table for the active category; the PDF is the
-  // full season report across all three categories.
+  // Exports. CSV mirrors the on-screen table for the active category; the PDF
+  // is the full season report across all three categories.
   const hasExportableStats = useMemo(
     () =>
       rows.some(
@@ -557,10 +550,9 @@ export const StatsTab = memo(() => {
     });
   }, [team, rows, statScopeLabel, toast]);
 
-  // Arm-care overuse flags (Kid-Pitch head coaches only), surfaced as a banner.
+  // Arm-care overuse flags (Kid Pitch only), surfaced as a banner.
   const armAlerts = useMemo(() => {
-    if (!(currentRole === "head" && isKidPitchFormat(team.pitchingFormat)))
-      return [];
+    if (!isKidPitchFormat(team.pitchingFormat)) return [];
     const ruleSet = resolvePitchRuleSet(team);
     const out: Array<{ id: string; name: string; messages: string[] }> = [];
     for (const p of players) {
@@ -573,7 +565,7 @@ export const StatsTab = memo(() => {
         });
     }
     return out;
-  }, [players, team, currentRole]);
+  }, [players, team]);
 
   if (players.length === 0) {
     return (
@@ -718,23 +710,19 @@ export const StatsTab = memo(() => {
                   <Icons.Download className="w-4 h-4" aria-hidden />
                   Export PDF
                 </button>
-                {canEdit && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={clearAllStats}
-                      className="tap-h px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest border border-line text-ink-3 hover:border-loss hover:text-loss transition-colors"
-                    >
-                      Delete All Stats
-                    </button>
-                    <ImportCsvButton
-                      id="stats-import-csv"
-                      label="Import Stats"
-                      onChange={uploadStatsCsv}
-                      hint="GameChanger season stats CSV"
-                    />
-                  </>
-                )}
+                <button
+                  type="button"
+                  onClick={clearAllStats}
+                  className="tap-h px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest border border-line text-ink-3 hover:border-loss hover:text-loss transition-colors"
+                >
+                  Delete All Stats
+                </button>
+                <ImportCsvButton
+                  id="stats-import-csv"
+                  label="Import Stats"
+                  onChange={uploadStatsCsv}
+                  hint="GameChanger season stats CSV"
+                />
               </>
             }
           >

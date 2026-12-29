@@ -1,7 +1,7 @@
 // Concurrency-safe finance mutations (docs/FINANCES-AUDIT.md finding 3.2).
 // Every Finances edit used to re-write the WHOLE finances object from
 // screen-captured state (`updateTeam({ finances: { ...finances, ...patch } })`)
-// — two coaches recording money near-simultaneously silently dropped one
+// — money recorded on two devices near-simultaneously silently dropped one
 // side's entry. These ops narrow each mutation to the smallest Firestore
 // write instead:
 //   - append    → arrayUnion on one dotted path (fully concurrency-safe; two
@@ -129,7 +129,7 @@ export const applyFinanceUpdate = (
 // LATEST committed finances (`prev`). Returns null when the write is a
 // successful no-op (removing an id that's already gone, an empty `set`).
 // Dotted paths put only the top-level `finances` key in the rules diff's
-// affectedKeys — exactly what the head-coach gate expects.
+// affectedKeys — exactly what the rules expect of a finance write.
 export const buildFinancePayload = (
   prev: TeamFinances,
   update: FinanceUpdate,

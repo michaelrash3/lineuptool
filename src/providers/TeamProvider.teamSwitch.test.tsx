@@ -151,7 +151,7 @@ const roster = (prefix: string) =>
   }));
 
 // A team doc the provider treats as fully loaded and owned by the test user
-// (ownerId ⇒ realRole "head"), at the current eval schema so the migration
+// (ownerId), at the current eval schema so the migration
 // ladder never fires a write, and with a legal league/age/size/format tuple so
 // the defenseSize auto-correct stays quiet unless a test asks for it.
 const teamDoc = (id: string, over: Record<string, unknown> = {}) => ({

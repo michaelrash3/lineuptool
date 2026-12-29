@@ -16,16 +16,13 @@ import type { Game } from "../../types";
 export const GameFinalizePage = memo(() => {
   const { gameId } = useParams();
   const navigate = useNavigate();
-  const { team, currentRole, finalizeGame, gamesReady } = useTeam();
+  const { team, finalizeGame, gamesReady } = useTeam();
   const { resyncSeasonStats, updateGameAndSeasonStats } = useSeasonStatsSync();
   const back = useBackOrFallback("/schedule");
   const game: Game | undefined = (team.games || []).find(
     (g: Game) => g.id === gameId,
   );
 
-  if (currentRole === "assistant") {
-    return <Navigate to="/schedule" replace />;
-  }
   if (!game) {
     // Games arrive on their own listener after the app's loading gate
     // clears, so "not in the list" on the first frames of a deep link or

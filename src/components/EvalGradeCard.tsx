@@ -8,9 +8,8 @@ import { evalStatHint } from "../utils/helpers";
 
 const DEFAULT_GRADE = EVAL_SCALE_DEFAULT;
 // 11 youth-baseball positions surfaced as a chip row per player so a coach can
-// flag any spots they think this kid should play. Stored on the eval
-// round as `grades[playerId].suggestedPositions`. Used by both the
-// assistant and head-coach grading flows so the shape stays identical.
+// flag any spots they think this kid should play. Stored with the grades as
+// `suggestedPositions`.
 const EVAL_SUGGESTED_POSITIONS = [
   "P",
   "C",
@@ -79,9 +78,8 @@ const GradeChipRow = memo(
   ),
 );
 
-// Per-player card used in the assistant eval tab + head EvaluationTab grid.
-// All write callbacks are optional; when omitted the card renders read-only
-// (used for showing past assistant submissions to the head coach).
+// Per-player grading card: one row per category, a position chip row and a
+// notes box. Used by the tryout signup list.
 interface EvalCategory {
   id: string;
   label: string;
@@ -99,15 +97,13 @@ interface EvalGradeCardProps {
   };
   grades?: Record<string, any> | null;
   activeCategories: EvalCategory[];
-  onGradeChange?: (
+  onGradeChange: (
     playerId: string,
     categoryId: string,
     value: number | null,
   ) => void;
-  onPositionToggle?: (playerId: string, pos: string) => void;
-  onNotesChange?: (playerId: string, notes: string) => void;
-  readOnly?: boolean;
-  rightSlot?: React.ReactNode;
+  onPositionToggle: (playerId: string, pos: string) => void;
+  onNotesChange: (playerId: string, notes: string) => void;
   positions?: string[];
   teamAge?: string;
   // When true, an ungraded 1–5 category renders with NO chip selected instead
@@ -124,8 +120,6 @@ export const EvalGradeCard = memo(
     onGradeChange,
     onPositionToggle,
     onNotesChange,
-    readOnly = false,
-    rightSlot = null,
     // Defense-size-aware position list. Defaults to the legacy 11-position
     // superset for back-compat; callers that know team.defenseSize should
     // pass `getActivePositionList(team.defenseSize)` from lineupEngine.
@@ -136,18 +130,15 @@ export const EvalGradeCard = memo(
     const playerGrades = grades || {};
     return (
       <div className="bg-surface border border-line rounded-lg overflow-hidden">
-        <div className="px-3 py-2.5 flex items-center justify-between gap-2 border-b border-line">
-          <div className="min-w-0">
-            <div className="text-sm font-black uppercase tracking-tight text-ink truncate">
-              {player.name}
-            </div>
-            {player.number != null && player.number !== "" && (
-              <div className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
-                #{player.number}
-              </div>
-            )}
+        <div className="px-3 py-2.5 border-b border-line">
+          <div className="text-sm font-black uppercase tracking-tight text-ink truncate">
+            {player.name}
           </div>
-          {rightSlot}
+          {player.number != null && player.number !== "" && (
+            <div className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest">
+              #{player.number}
+            </div>
+          )}
         </div>
         <div className="px-3 py-2.5 space-y-2.5">
           {activeCategories.map((cat) => {
@@ -179,34 +170,7 @@ export const EvalGradeCard = memo(
                     {cat.description}
                   </div>
                 )}
-                {readOnly ? (
-                  isMph ? (
-                    <div className="text-xl font-black tabular-nums text-ink">
-                      {hasMph ? (
-                        <>
-                          {value}
-                          <span className="text-[10px] text-ink-3 font-bold ml-1">
-                            mph
-                            {mphScore != null
-                              ? ` · ${mphScore}/5 age score`
-                              : ""}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-ink-3">—</span>
-                      )}
-                    </div>
-                  ) : value == null ? (
-                    <div className="text-xl font-black text-ink-3">—</div>
-                  ) : (
-                    <div className="text-xl font-black tabular-nums text-ink">
-                      {value}
-                      <span className="text-[10px] text-ink-3 font-bold ml-1">
-                        / 5
-                      </span>
-                    </div>
-                  )
-                ) : isMph ? (
+                {isMph ? (
                   <div className="flex items-center gap-2 flex-wrap">
                     <input
                       type="number"
@@ -215,7 +179,7 @@ export const EvalGradeCard = memo(
                       max={120}
                       value={value ?? ""}
                       onChange={(e) =>
-                        onGradeChange?.(
+                        onGradeChange(
                           player.id,
                           cat.id,
                           e.target.value === "" ? null : Number(e.target.value),
@@ -234,7 +198,7 @@ export const EvalGradeCard = memo(
                 ) : (
                   <GradeChipRow
                     value={value}
-                    onChange={(v) => onGradeChange?.(player.id, cat.id, v)}
+                    onChange={(v) => onGradeChange(player.id, cat.id, v)}
                     ariaLabel={`${player.name} ${cat.label}`}
                   />
                 )}
@@ -254,9 +218,8 @@ export const EvalGradeCard = memo(
                   <button
                     key={pos}
                     type="button"
-                    disabled={readOnly}
-                    onClick={() => onPositionToggle?.(player.id, pos)}
-                    className="px-2 py-1 text-[11px] font-black rounded-md border transition-all disabled:opacity-90 disabled:cursor-default"
+                    onClick={() => onPositionToggle(player.id, pos)}
+                    className="px-2 py-1 text-[11px] font-black rounded-md border transition-all"
                     style={
                       active
                         ? {
@@ -281,22 +244,14 @@ export const EvalGradeCard = memo(
             <div className="text-[10px] font-extrabold text-ink-3 uppercase tracking-widest mb-1.5">
               Notes
             </div>
-            {readOnly ? (
-              <p className="text-xs text-ink italic leading-snug min-h-[1.25rem]">
-                {playerGrades.notes || (
-                  <span className="text-ink-3 not-italic">—</span>
-                )}
-              </p>
-            ) : (
-              <textarea
-                aria-label={`Notes for ${player.name}`}
-                value={playerGrades.notes || ""}
-                onChange={(e) => onNotesChange?.(player.id, e.target.value)}
-                rows={2}
-                placeholder="Anything worth flagging?"
-                className="w-full p-2.5 text-xs bg-surface text-ink placeholder:text-ink-3 border border-line-strong rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] resize-y"
-              />
-            )}
+            <textarea
+              aria-label={`Notes for ${player.name}`}
+              value={playerGrades.notes || ""}
+              onChange={(e) => onNotesChange(player.id, e.target.value)}
+              rows={2}
+              placeholder="Anything worth flagging?"
+              className="w-full p-2.5 text-xs bg-surface text-ink placeholder:text-ink-3 border border-line-strong rounded-lg outline-none focus:ring-2 focus:ring-[var(--team-primary)] resize-y"
+            />
           </div>
         </div>
       </div>

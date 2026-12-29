@@ -75,7 +75,6 @@ describe("TryoutsTab", () => {
             pitchingFormat: "Kid Pitch",
           },
           user: { uid: "u1" },
-          currentRole: "head",
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
           acceptTryout: jest.fn(),
@@ -86,7 +85,7 @@ describe("TryoutsTab", () => {
     expect(screen.getByText("Tryouts")).toBeInTheDocument();
   });
 
-  it("surfaces the in-tab tryout setup controls for the head (moved out of Settings)", () => {
+  it("surfaces the in-tab tryout setup controls (moved out of Settings)", () => {
     renderWithProviders(
       <MemoryRouter>
         <TryoutsTab />
@@ -101,7 +100,6 @@ describe("TryoutsTab", () => {
             tryoutDates: [],
           },
           user: { uid: "u1" },
-          currentRole: "head",
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
           acceptTryout: jest.fn(),
@@ -142,7 +140,6 @@ describe("TryoutsTab", () => {
             tryoutDates: ["2026-08-01"],
           },
           user: { uid: "u1" },
-          currentRole: "head",
           appendTryoutSignup,
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
@@ -177,7 +174,7 @@ describe("TryoutsTab", () => {
     expect(screen.getByText(/Tryout setup — dates, link/)).toBeInTheDocument();
   });
 
-  it("records a showcase measurement from the expanded card (shared, definitive)", async () => {
+  it("records a showcase measurement from the expanded card", async () => {
     const { fireEvent } = await import("@testing-library/react");
     const saveTryoutMeasurements = jest.fn();
     renderWithProviders(
@@ -202,7 +199,6 @@ describe("TryoutsTab", () => {
             teamAge: "10U",
           },
           user: { uid: "u1" },
-          currentRole: "assistant", // any coach records measured data
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
           acceptTryout: jest.fn(),
@@ -246,7 +242,6 @@ describe("TryoutsTab", () => {
             teamAge: "10U",
           },
           user: { uid: "u1" },
-          currentRole: "head",
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
           acceptTryout: jest.fn(),
@@ -303,7 +298,6 @@ describe("TryoutsTab", () => {
             teamAge: "10U",
           },
           user: { uid: "u1" },
-          currentRole: "head",
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
           acceptTryout: jest.fn(),
@@ -324,73 +318,8 @@ describe("TryoutsTab", () => {
     expect(saveTryoutEvaluation).toHaveBeenCalledWith(
       "s1",
       { approach: 4 },
-      "Head",
       "2026-08-01",
     );
-  });
-
-  it("shows every coach's saved eval on the card — station reads transfer to the whole staff", async () => {
-    const { fireEvent } = await import("@testing-library/react");
-    renderWithProviders(
-      <MemoryRouter>
-        <TryoutsTab />
-      </MemoryRouter>,
-      {
-        team: {
-          team: {
-            tryoutSignups: [
-              {
-                id: "s1",
-                firstName: "Ava",
-                lastName: "Best",
-                submittedAt: "2026-07-01T00:00:00.000Z",
-                tryoutDate: "2026-08-01",
-              },
-            ],
-            tryoutSessions: [
-              {
-                id: "tryout-2026-08-01",
-                date: "2026-08-01",
-                updatedAt: 2,
-                gradesByEvaluator: {
-                  hc: {
-                    coachRole: "Head",
-                    evaluatorId: "hc",
-                    evaluatorName: "Rash",
-                    grades: { s1: { approach: 4, notes: "Barrels it" } },
-                  },
-                  ac: {
-                    coachRole: "Assistant",
-                    evaluatorId: "ac",
-                    evaluatorName: "Lee",
-                    grades: { s1: { approach: 2 } },
-                  },
-                },
-              },
-            ],
-            evaluationEvents: [],
-            defenseSize: 9,
-            pitchingFormat: "Kid Pitch",
-            teamAge: "10U",
-          },
-          user: { uid: "ac" }, // the assistant sees the head's read too
-          currentRole: "assistant",
-          updateTryoutSignup: jest.fn(),
-          deleteTryoutSignup: jest.fn(),
-          acceptTryout: jest.fn(),
-          saveTryoutEvaluation: jest.fn(),
-        },
-      },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(
-      screen.getByText("Coach evals — shared across the staff"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Rash")).toBeInTheDocument();
-    expect(screen.getByText("Lee (you)")).toBeInTheDocument();
-    expect(screen.getByText(/Hitting 4 · Above Avg/)).toBeInTheDocument();
-    expect(screen.getByText(/Hitting 2 · Below Avg/)).toBeInTheDocument();
-    expect(screen.getByText(/Barrels it/)).toBeInTheDocument();
   });
 
   it("exports the ranked board as a sheet with the projection the panel drew", async () => {
@@ -420,7 +349,6 @@ describe("TryoutsTab", () => {
             defenseSize: 9,
           },
           user: { uid: "u1" },
-          currentRole: "head",
           updateTryoutSignup: jest.fn(),
           deleteTryoutSignup: jest.fn(),
           acceptTryout: jest.fn(),
@@ -435,69 +363,6 @@ describe("TryoutsTab", () => {
       arg.projection.recommended.map((c: { name: string }) => c.name),
     ).toEqual(["Ava Best"]);
     expect(arg.projection.slotsRemaining).toBe(11); // 12 cap − 1 locked returner
-  });
-
-  it("keeps the ranking sheet with the board — head-coach planning, not shown to assistants", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <TryoutsTab />
-      </MemoryRouter>,
-      {
-        team: {
-          team: {
-            ...baseTeam(),
-            tryoutSignups: [
-              {
-                id: "s1",
-                firstName: "Ava",
-                lastName: "Best",
-                submittedAt: "2026-07-01T00:00:00.000Z",
-              },
-            ],
-            evaluationEvents: [],
-            defenseSize: 9,
-          },
-          user: { uid: "u1" },
-          currentRole: "assistant",
-          updateTryoutSignup: jest.fn(),
-          deleteTryoutSignup: jest.fn(),
-          acceptTryout: jest.fn(),
-          saveTryoutEvaluation: jest.fn(),
-        },
-      },
-    );
-    // The projection panel itself is head-only, so its export rides with it.
-    expect(screen.queryByText(/Roster Projection/)).toBeNull();
-    expect(
-      screen.queryByLabelText("Download tryout ranking sheet PDF"),
-    ).toBeNull();
-  });
-
-  it("hides the setup controls from assistants", () => {
-    renderWithProviders(
-      <MemoryRouter>
-        <TryoutsTab />
-      </MemoryRouter>,
-      {
-        team: {
-          team: {
-            tryoutSignups: [],
-            evaluationEvents: [],
-            defenseSize: 9,
-            pitchingFormat: "Kid Pitch",
-          },
-          user: { uid: "u1" },
-          currentRole: "assistant",
-          updateTryoutSignup: jest.fn(),
-          deleteTryoutSignup: jest.fn(),
-          acceptTryout: jest.fn(),
-          saveTryoutEvaluation: jest.fn(),
-        },
-      },
-    );
-    expect(
-      screen.queryByText(/Tryout setup — dates, link/),
-    ).not.toBeInTheDocument();
   });
 });
 

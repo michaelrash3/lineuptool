@@ -112,7 +112,7 @@ interface UseTryoutFlowsArgs {
 // deduped (blocks by date+start+end, preferring an entry that carries a
 // reason). Pure add over whatever the player already has, so it can run
 // against the LATEST roster item inside a mapEntries map — a parent
-// re-submitting, or another coach's concurrent edit, only ever accumulates.
+// re-submitting, or a concurrent edit from another device, only ever accumulates.
 //
 // Only WHOLE-DAY dates go into `absences`. A date the parent gave a time
 // window for ("Sat 8–10, dentist") lives in availabilityBlocks alone, where
@@ -330,9 +330,8 @@ export const useTryoutFlows = ({
   }, [db, appId, teamId, teamDataRef, signupWriteFailed]);
 
   // Record showcase-station measurements on a signup. The measurements live on
-  // the SIGNUP (one shared record) — not in any evaluator's grade map — so
-  // whichever coach runs the radar gun, every evaluator sees the same numbers
-  // and they stay exempt from head-vs-assistant grade weighting. Merges the
+  // the SIGNUP — not in a grade map — and override the subjective grades for
+  // their categories. Merges the
   // patch over what's already recorded; pass undefined for a field to leave it
   // untouched (the payload sanitizer scrubs undefined before Firestore).
   const saveTryoutMeasurements = useCallback(
@@ -433,7 +432,7 @@ export const useTryoutFlows = ({
   );
 
   // Promote an interest-survey lead into a real tryout signup. Useful
-  // when tryouts open and the HC wants to seed the signup list from
+  // when tryouts open and the coach wants to seed the signup list from
   // standing interest. Copies fields, marks status:"tryout", and removes the
   // source lead — create + delete ride ONE writeBatch, so the promotion is
   // atomic (a kid can't end up in both lists or neither) yet still queues in
@@ -716,7 +715,7 @@ export const useTryoutFlows = ({
   // (with the name as tie-break) identifies exactly one non-departed roster
   // player. Ambiguous or unmatched
   // submissions are left for the coach to match by hand. Runs on the coach
-  // client (only members can write players) — typically when the Availability
+  // client (only the coach can write players) — typically when the Availability
   // tab mounts. Matching runs on the call-time team snapshot (teamDataRef);
   // the player merges run over the LATEST roster array in one write, and the
   // submission stamps ride one batch of per-doc set()s (the
@@ -815,13 +814,12 @@ export const useTryoutFlows = ({
     return appliedSubIds.size;
   }, [db, appId, teamId, teamDataRef, updateTeamArrays, signupWriteFailed]);
 
-  // Tryout grades: each coach's grade for each kid is its own leaf in the
-  // team doc's tryoutGradeEntries map (see foldTryoutGradeEntries). They used
-  // to be saved by rewriting the WHOLE tryoutSessions array from this
-  // device's copy — so with 3–5 coaches grading on weak signal, whoever saved
-  // last (or came back online last) erased everyone else's grades since. Leaf
-  // writes from different coaches, and from one coach on different kids,
-  // merge on the server. Legacy grades already in tryoutSessions still read
+  // Tryout grades: the grade for each kid is its own leaf in the team doc's
+  // tryoutGradeEntries map (see foldTryoutGradeEntries). They used to be
+  // saved by rewriting the WHOLE tryoutSessions array from this device's copy
+  // — so a device on weak signal that saved last (or came back online last)
+  // erased the grades entered since. Leaf writes for different kids merge on
+  // the server. Legacy grades already in tryoutSessions still read
   // (TeamProvider folds both).
   const tryoutDateFor = (teamData: any, signupId: string, raw?: any) => {
     const signup = (teamData.tryoutSignups || []).find(
@@ -833,7 +831,6 @@ export const useTryoutFlows = ({
   };
   const gradeWrites = (
     uid: string,
-    coachRole: any,
     evaluatorName: string,
     items: Array<{ date: string; signupId: string; grades: any }>,
   ): Array<[string[], unknown]> => {
@@ -850,9 +847,7 @@ export const useTryoutFlows = ({
           [[...base, "sessionId"], sessionId],
           [[...base, "date"], it.date],
           [[...base, "evaluatorId"], uid],
-          [[...base, "coachRole"], coachRole || "Assistant"],
-          // Denormalized so the shared coach-evals panel can show WHO
-          // recorded each read without an auth roundtrip.
+          [[...base, "coachRole"], "Head"],
           [[...base, "evaluatorName"], evaluatorName],
           [[...base, "updatedAt"], now],
         );
@@ -863,11 +858,11 @@ export const useTryoutFlows = ({
   };
 
   const saveTryoutEvaluation = useCallback(
-    (signupId: any, grades: any, coachRole: any, rawDate?: any) => {
+    (signupId: any, grades: any, rawDate?: any) => {
       if (!user || !signupId || !updateTeamFieldPaths) return;
       const date = tryoutDateFor(teamDataRef.current, signupId, rawDate);
       updateTeamFieldPaths(
-        gradeWrites(user.uid, coachRole, coachLastNameOf(user), [
+        gradeWrites(user.uid, coachLastNameOf(user), [
           { date, signupId, grades },
         ]),
       );
@@ -877,7 +872,7 @@ export const useTryoutFlows = ({
   );
 
   const saveTryoutEvaluations = useCallback(
-    (entries: any[], coachRole: any) => {
+    (entries: any[]) => {
       if (!user || !updateTeamFieldPaths) return;
       const teamData = teamDataRef.current;
       const items = (entries || [])
@@ -889,9 +884,7 @@ export const useTryoutFlows = ({
         }));
       if (items.length === 0) return;
       // ONE write for the whole batch.
-      updateTeamFieldPaths(
-        gradeWrites(user.uid, coachRole, coachLastNameOf(user), items),
-      );
+      updateTeamFieldPaths(gradeWrites(user.uid, coachLastNameOf(user), items));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [user, teamDataRef, updateTeamFieldPaths],

@@ -1,7 +1,7 @@
 // Concurrency-safe team-array mutations — the finance granular-write pattern
 // (docs/FINANCES-AUDIT.md finding 3.2) generalized to the top-level team-doc
 // arrays. Roster/schedule/practice edits used to re-write a WHOLE array
-// from screen-captured state (`updateTeam({ players: next })`) — two coaches
+// from screen-captured state (`updateTeam({ players: next })`) — two devices
 // editing near-simultaneously silently dropped one side's change. These ops
 // narrow each mutation to the smallest Firestore write instead:
 //   - append    → arrayUnion on one path (fully concurrency-safe; two

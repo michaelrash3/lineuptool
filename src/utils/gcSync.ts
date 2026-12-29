@@ -110,9 +110,9 @@ export const gcEventGames = (
 // are 0 the returned `games` is reference-equal to the input, so callers can
 // skip the write.
 // The id a feed event's game is created under: a pure function of the feed
-// UID, so every coach's device mints the SAME id for the same event.
+// UID, so every device mints the SAME id for the same event.
 //
-// It used to be a random genId. Two coaches opening the Schedule tab the
+// It used to be a random genId. Two devices open on the Schedule tab the
 // morning a new game appears in the feed both auto-synced, each saw "no game
 // with this gcUid yet", and each created one — two docs for one game, with
 // lineups and scores then split between them. With a derived id both writes

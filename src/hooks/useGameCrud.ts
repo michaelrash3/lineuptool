@@ -18,7 +18,7 @@ import type { TeamArrayUpdate } from "../utils/teamArrayUpdates";
 // persistence (add/update/postpone/finalize/delete a game) with no coupling to
 // the lineup-generation engine or the UI bridge — it writes through the
 // injected updateTeamArrays (narrow per-op Firestore writes so concurrent
-// edits by two coaches can't clobber each other). Lineup generation,
+// edits from two devices can't clobber each other). Lineup generation,
 // templates, and in-game player removal stay in App.tsx because they reach
 // into the engine and UI refs.
 interface UseGameCrudArgs {
@@ -106,7 +106,7 @@ export const useGameCrud = ({
       }
       if (Object.keys(safeUpdates).length === 0) return;
       // mapEntries runs against the LATEST committed games, so a lineup save
-      // racing another coach's edit only clobbers this one array — and two
+      // racing an edit from another device only clobbers this one array — and two
       // edits to different games interleave cleanly on the next snapshot.
       const patch = safeUpdates;
       updateTeamArrays({
@@ -304,7 +304,7 @@ export const useGameCrud = ({
           label: "Undo",
           // Undo puts THIS game back onto the schedule as it is when the
           // coach taps it — never the pre-delete arrays. Writing those back
-          // whole (what this did) deleted any game another coach had added
+          // whole (what this did) deleted any game added on another device
           // in the ten seconds the toast is up, and reverted every score or
           // lineup saved since. So: the game is re-added (if it is still
           // gone), each tournament that still exists gets its link and this

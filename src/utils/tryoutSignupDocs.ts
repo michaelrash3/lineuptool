@@ -44,8 +44,8 @@ import type {
 // subcollection name AND the legacy team-doc array field it replaces. Phase 3
 // (docs/firestore-data-migration.md) widened this union with the two
 // coach-written lanes, `games` (3a) and `players` (3b): same union-read +
-// lazy-backfill + head-only-drop machinery, no public write lane, member-only
-// rules.
+// lazy-backfill + proven-coverage-drop machinery, no public write lane,
+// coach-only rules.
 export type SignupCollectionKey =
   | "tryoutSignups"
   | "interestSignups"
@@ -303,7 +303,7 @@ export const removeLegacySignupEntries = (
 // ---- Migration long tail (docs/firestore-data-migration.md, Phase 1) --------
 // A team not opened since the cutover still carries the legacy arrays on its
 // doc. The helpers below are the self-limiting cleanup: mirror legacy entries
-// into the subcollections, then (head only, coverage proven — see
+// into the subcollections, then (coverage proven — see
 // TeamProvider) delete both array fields.
 
 // What one backfill pass actually accomplished. `written` is the count

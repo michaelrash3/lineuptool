@@ -1,7 +1,7 @@
 // Game and practice DAYS for the parent availability form, so a family marking
 // the dates their player will miss can see which days actually matter.
 //
-// Published only when the head coach turns it on (team.availabilityShowsSchedule),
+// Published only when the coach turns it on (team.availabilityShowsSchedule),
 // and only as bare dates: no times, places, opponents or anything else. It
 // lives in its own doc, portalSchedules/{slug} — keyed by the form link, read
 // by `get` only — and NOT in the public team mirror, which is fetched by team
